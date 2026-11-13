@@ -22,6 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.demu.account.ui.DemuAccountCard
+import com.demu.account.ui.DemuProfile
 import com.demu.account.ui.DemuAccountScreen
 import com.demu.account.ui.DemuAuthApi
 import com.demu.account.ui.DemuAuthSession
@@ -99,41 +101,13 @@ private fun LoggedInPage(
         Spacer(Modifier.height(8.dp))
         SmallTitle("Demu 账户")
 
-        Card(Modifier.fillMaxWidth()) {
-            Row(
-                Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    Icons.Filled.AccountCircle,
-                    null,
-                    tint = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier.size(56.dp),
-                )
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        state.nickname.ifBlank { state.username },
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        "@${state.username}",
-                        fontSize = 12.sp,
-                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                    )
-                    if (state.email.isNotBlank()) {
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            state.email,
-                            fontSize = 11.sp,
-                            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
-                        )
-                    }
-                }
-            }
-        }
+        DemuAccountCard(
+            profile = DemuProfile(
+                nickname = state.nickname,
+                username = state.username,
+                email = state.email,
+            ),
+        )
 
         Spacer(Modifier.height(12.dp))
         SmallTitle("互联")
