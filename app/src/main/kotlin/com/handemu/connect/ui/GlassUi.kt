@@ -3,37 +3,28 @@ package com.handemu.connect.ui
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
 import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.blur
 import top.yukonga.miuix.kmp.blur.drawBackdrop
@@ -110,9 +101,8 @@ private fun BlurBar(
     val shape = RoundedCornerShape(28.dp)
     val container = MiuixTheme.colorScheme.surfaceContainer
 
-    // 与 HyperFlow 的液态胶囊一致：胶囊本身 64dp，图标和文字直接画在胶囊里。
-    // 不再把 Miuix FloatingNavigationBar 塞进固定高度，因为它内部还会加
-    // “16dp + 导航栏 inset” 的下边距，固定 64dp 会把图标整行裁掉（空胶囊）。
+    // 与 HyperFlow 的液态胶囊一致：胶囊 64dp，选中项有独立的高亮胶囊，
+    // 点击交给 Miuix 原生 NavigationBarItem，不再自己写 selectable。
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -128,12 +118,12 @@ private fun BlurBar(
                     backdrop = backdrop,
                     shape = { shape },
                     effects = {
-                        blur(24.dp.toPx(), 24.dp.toPx())
+                        blur(28.dp.toPx(), 28.dp.toPx())
                     },
                     onDrawSurface = {
-                        drawRect(container.copy(alpha = 0.72f))
+                        drawRect(container.copy(alpha = 0.44f))
                         drawLine(
-                            color = Color.White.copy(alpha = 0.16f),
+                            color = Color.White.copy(alpha = 0.18f),
                             start = androidx.compose.ui.geometry.Offset(0f, 0f),
                             end = androidx.compose.ui.geometry.Offset(size.width, 0f),
                             strokeWidth = 1.dp.toPx(),
@@ -141,6 +131,7 @@ private fun BlurBar(
                     },
                 )
         )
+        // 选中项背后的高亮胶囊，放在原生 item 下面，仅作视觉指示。
         Row(
             Modifier
                 .fillMaxSize()
@@ -148,51 +139,43 @@ private fun BlurBar(
             horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            tabs.forEachIndexed { index, _ ->
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (selected == index) {
+                        Box(
+                            Modifier
+                                .width(52.dp)
+                                .height(36.dp)
+                                .background(
+                                    MiuixTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                    RoundedCornerShape(18.dp),
+                                )
+                        )
+                    }
+                }
+            }
+        }
+        NavigationBar(
+            modifier = Modifier.fillMaxSize(),
+            color = Color.Transparent,
+            showDivider = false,
+            defaultWindowInsetsPadding = false,
+        ) {
             tabs.forEachIndexed { index, (label, icon) ->
-                FloatingTabItem(
+                NavigationBarItem(
                     selected = selected == index,
+                    onClick = { onSelect(index) },
                     icon = icon,
                     label = label,
-                    onClick = { onSelect(index) },
+                    badge = null,
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun RowScope.FloatingTabItem(
-    selected: Boolean,
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-) {
-    val tint = if (selected) {
-        MiuixTheme.colorScheme.primary
-    } else {
-        MiuixTheme.colorScheme.onSurface.copy(alpha = 0.58f)
-    }
-    Column(
-        modifier = Modifier
-            .weight(1f)
-            .selectable(
-                selected = selected,
-                onClick = onClick,
-                role = Role.Tab,
-            )
-            .padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(icon, label, tint = tint, modifier = Modifier.size(24.dp))
-        androidx.compose.foundation.layout.Spacer(Modifier.height(3.dp))
-        Text(
-            text = label,
-            color = tint,
-            fontSize = 11.sp,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 
