@@ -48,7 +48,7 @@ Android 端 UI 骨架已完成并可编译：
 - 设备：设备列表、配对入口、设备详情、能力授权、短信转发规则页（假数据）。
 - 设置：**账户卡置顶**，其后为设备与授权、短信默认设置、权限、外观、关于。
 - 全部页面使用 Miuix 组件；`minSdk 24`（Android 7.0+），`compileSdk 37`。
-- v0.1 为保证 Android 8/9 可安装，底部玻璃先用“柔光渐变 + 高光”实现，不依赖 `miuix-blur`；Android 12+ 的实时背景模糊后续作为可选增强。
+- 底部导航样式：Android 13+ 可选“柔光玻璃”（真实背景模糊）、“悬浮”、“默认”；Android 13 以下自动隐藏“柔光玻璃”，只保留“悬浮 / 默认”，不会加载 blur 相关类。
 
 构建：
 
@@ -57,7 +57,7 @@ JAVA_HOME=/path/to/jdk21 ANDROID_HOME=/path/to/Android/Sdk \
   gradle :app:assembleDebug
 ```
 
-产物：`app/build/outputs/apk/debug/app-debug.apk`；压缩后的预览版为 `dist/DemuConnect-0.1.0-ui-android7.apk`（约 1 MB，debug 签名，Android 7.0+ 可直接安装）。
+产物：`app/build/outputs/apk/debug/app-debug.apk`；压缩后的预览版为 `dist/DemuConnect-0.1.1-ui.apk`（约 1 MB，debug 签名，Android 7.0+ 可直接安装）。
 
 ## 状态
 
