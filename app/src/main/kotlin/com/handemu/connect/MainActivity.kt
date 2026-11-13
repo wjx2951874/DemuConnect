@@ -524,8 +524,8 @@ private fun SettingsPage(
             Column {
                 ArrowPreference(
                     title = "版本",
-                    summary = "0.1.9-account",
-                    onClick = { Toast.makeText(ctx, "当前版本 0.1.9-account", Toast.LENGTH_SHORT).show() },
+                    summary = "0.1.10-worker",
+                    onClick = { Toast.makeText(ctx, "当前版本 0.1.10-worker", Toast.LENGTH_SHORT).show() },
                 )
                 ArrowPreference(
                     title = "开源许可",

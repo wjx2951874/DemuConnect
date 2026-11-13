@@ -72,7 +72,7 @@ class DemuAccount(private val context: Context) {
             DLog.i(context, "account login start")
             try {
                 val loginBody = JSONObject()
-                    .put("account", account.trim())
+                    .put("identifier", account.trim())
                     .put("password", password)
                 val response = request("/api/auth/login", "POST", loginBody.toString())
                 val body = runCatching { JSONObject(response.body) }.getOrDefault(JSONObject())
@@ -81,7 +81,7 @@ class DemuAccount(private val context: Context) {
                 val ok = response.code in 200..299 &&
                     (body.optBoolean("success", false) || body.optBoolean("ok", false) ||
                         token.isNotBlank() || hasUser)
-                DLog.i(context, "account login response code=${response.code} ok=$ok token=${token.isNotBlank()} user=$hasUser")
+                DLog.i(context, "account worker login code=${response.code} ok=$ok token=${token.isNotBlank()} user=$hasUser")
                 if (!ok) {
                     throw IllegalMessage(
                         body.optString("message").ifBlank {
@@ -120,13 +120,9 @@ class DemuAccount(private val context: Context) {
     }
 
     fun logout() {
-        val token = prefs.getString("token", null)
-        val cookie = prefs.getString("cookie", null)
-        scope.launch {
-            runCatching { request("/api/auth/logout", "POST", "{}", token, cookie) }
-            clearSession()
-            _state.value = DemuAccountState()
-        }
+        // Worker 账户服务没有 logout 端点；JWT 到期/强制下线由 token_version 处理。
+        clearSession()
+        _state.value = DemuAccountState()
     }
 
     fun clearMessage() {
@@ -171,7 +167,7 @@ class DemuAccount(private val context: Context) {
         if (data != null) {
             return data.optJSONObject("user") ?: data
         }
-        return JSONObject()
+        return if (json.has("username") || json.has("id")) json else JSONObject()
     }
 
     private fun extractToken(json: JSONObject): String {
