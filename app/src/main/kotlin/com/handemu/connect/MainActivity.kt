@@ -39,12 +39,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.drawWithContent
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
@@ -52,11 +54,6 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
-import top.yukonga.miuix.kmp.blur.Backdrop
-import top.yukonga.miuix.kmp.blur.blur
-import top.yukonga.miuix.kmp.blur.drawBackdrop
-import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
@@ -85,14 +82,9 @@ private val bottomTabs = listOf(
 private fun DemuConnectApp() {
     var tab by remember { mutableIntStateOf(0) }
     val surface = MiuixTheme.colorScheme.surface
-    val backdrop = rememberLayerBackdrop {
-        drawRect(surface)
-        drawContent()
-    }
 
     Box(Modifier.fillMaxSize().background(surface)) {
-        // 把页面内容录进 backdrop，底部玻璃条在录制子树之外采样，避免自采递归/黑底。
-        Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
+        Box(Modifier.fillMaxSize()) {
             Scaffold(
                 topBar = {
                     TopAppBar(
@@ -122,7 +114,6 @@ private fun DemuConnectApp() {
         GlassBottomBar(
             selected = tab,
             onSelect = { tab = it },
-            backdrop = backdrop,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
@@ -132,7 +123,6 @@ private fun DemuConnectApp() {
 private fun GlassBottomBar(
     selected: Int,
     onSelect: (Int) -> Unit,
-    backdrop: Backdrop,
     modifier: Modifier = Modifier,
 ) {
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -145,22 +135,21 @@ private fun GlassBottomBar(
         modifier = modifier
             .fillMaxWidth()
             .height(64.dp + navBottom)
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { shape },
-                effects = {
-                    blur(24.dp.toPx(), 24.dp.toPx())
-                },
-                onDrawSurface = {
-                    drawRect(container.copy(alpha = 0.78f))
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.14f),
-                        start = androidx.compose.ui.geometry.Offset(0f, 0f),
-                        end = androidx.compose.ui.geometry.Offset(size.width, 0f),
-                        strokeWidth = 1.dp.toPx(),
-                    )
-                },
+            .background(
+                Brush.verticalGradient(
+                    listOf(container.copy(alpha = 0.94f), container.copy(alpha = 0.80f))
+                ),
+                shape
             )
+            .drawWithContent {
+                drawContent()
+                drawLine(
+                    color = Color.White.copy(alpha = 0.14f),
+                    start = androidx.compose.ui.geometry.Offset(0f, 0f),
+                    end = androidx.compose.ui.geometry.Offset(size.width, 0f),
+                    strokeWidth = 1.dp.toPx(),
+                )
+            }
             .padding(bottom = navBottom),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
