@@ -1,0 +1,40 @@
+# DemuConnect（Demu 互联）
+
+跨 Android、桌面端与网页端的个人设备互联工具：文件互传、剪贴板互贴、屏幕与开关控制、短信转发/反向发送、远程拨号、摄像头互看。UI 采用 Xiaomi HyperOS 风格（Miuix / Compose Multiplatform），云端可选接入 Demu 账户体系。
+
+## 文档
+
+- [可行性分析](docs/01-可行性分析.md)
+- [项目大纲](docs/02-项目大纲.md)
+
+## 技术栈
+
+- Kotlin 2.x + Compose Multiplatform
+- Miuix（HyperOS 风格组件库）：`miuix-ui` / `miuix-preference` / `miuix-icons` / `miuix-blur` / `miuix-nav`
+- Ktor 3、SQLDelight、kotlinx.serialization、Koin
+- Android 特权三档：Root（libsu）/ Shizuku / 普通（MediaProjection + Accessibility）
+- 桌面：Compose Desktop + JavaCV(FFmpeg)
+- Web：Compose Wasm + WebCodecs
+- 云：Cloudflare Workers + Durable Objects + D1 + R2 + Pages（可选）
+
+## 目录规划
+
+```
+composeApp/   CMP 三端入口
+core/         协议、加密、模型、发现、传输、存储
+feature/      文件/剪贴板/远程/短信/通话/摄像头/设备
+platform/     android(root/shizuku/normal)、desktop、wasm
+cloud/        worker、durable、D1 schema
+design/       MIUIX 规范与 tokens
+docs/         设计与协议文档
+```
+
+## 状态
+
+v0.1 方案设计阶段：可行性分析、项目大纲已完成；代码骨架待 M0 启动。
+
+## 说明
+
+- 本项目面向个人自有设备互联，短信/通话能力仅用于本人设备，不提供群发或营销用途。
+- 短信、通话等敏感权限受应用商店政策限制，发布以 GitHub Release / 酷安等 sideload 渠道为主。
+- 内嵌 scrcpy-server（Apache-2.0）时将在“关于”页保留其版权与 NOTICE。
