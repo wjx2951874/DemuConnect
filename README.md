@@ -57,7 +57,7 @@ JAVA_HOME=/path/to/jdk21 ANDROID_HOME=/path/to/Android/Sdk \
   gradle :app:assembleDebug
 ```
 
-产物：`app/build/outputs/apk/debug/app-debug.apk`；压缩后的预览版为 `dist/DemuConnect-0.1.1-ui.apk`（约 1 MB，debug 签名，Android 7.0+ 可直接安装）。
+产物：`app/build/outputs/apk/debug/app-debug.apk`；压缩后的预览版为 `dist/DemuConnect-0.1.2-ui.apk`（约 1 MB，debug 签名，Android 7.0+ 可直接安装）。
 
 ## 状态
 

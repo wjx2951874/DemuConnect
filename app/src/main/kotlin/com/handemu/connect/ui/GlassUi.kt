@@ -2,13 +2,7 @@ package com.handemu.connect.ui
 
 import android.os.Build
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,22 +10,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
+import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
+import top.yukonga.miuix.kmp.basic.NavigationBar
+import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.blur
 import top.yukonga.miuix.kmp.blur.drawBackdrop
@@ -48,10 +37,9 @@ private fun glassAvailable(): Boolean = Build.VERSION.SDK_INT >= 33
 /**
  * 底部导航宿主：
  * - Android 13+ 且选择“柔光玻璃” → 真实背景模糊（miuix-blur）
- * - 其他情况 → 悬浮胶囊 / 默认导航，不加载 blur 类
+ * - 其他情况 → 悬浮 / 默认，均使用 Miuix 原生 NavigationBar
  *
- * blur 相关的类单独放在 BlurShell 中，低版本只执行 LegacyShell 分支，
- * 避免 Android 8/9 在启动时解析 RuntimeShader 相关类。
+ * blur 相关类只出现在 BlurShell 中，低版本不会进入该分支。
  */
 @Composable
 fun AppShell(
@@ -84,7 +72,6 @@ private fun BlurShell(
         drawContent()
     }
     Box(Modifier.fillMaxSize()) {
-        // 页面内容录进 backdrop，底栏在录制子树之外采样，避免自采递归/黑底。
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             content()
         }
@@ -110,7 +97,7 @@ private fun BlurBar(
     val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     val container = MiuixTheme.colorScheme.surfaceContainer
 
-    Row(
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .height(64.dp + navBottom)
@@ -131,9 +118,23 @@ private fun BlurBar(
                 },
             )
             .padding(bottom = navBottom),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        BottomBarItems(selected, tabs, onSelect)
+        NavigationBar(
+            modifier = Modifier.fillMaxWidth().height(64.dp),
+            color = Color.Transparent,
+            showDivider = false,
+            defaultWindowInsetsPadding = false,
+        ) {
+            tabs.forEachIndexed { index, (label, icon) ->
+                NavigationBarItem(
+                    selected = selected == index,
+                    onClick = { onSelect(index) },
+                    icon = icon,
+                    label = label,
+                    badge = null,
+                )
+            }
+        }
     }
 }
 
@@ -147,9 +148,10 @@ private fun LegacyShell(
 ) {
     Box(Modifier.fillMaxSize()) {
         content()
-        when (barMode) {
-            BAR_FLOATING -> FloatingBar(selected, tabs, onSelect, Modifier.align(Alignment.BottomCenter))
-            else -> DefaultBar(selected, tabs, onSelect, Modifier.align(Alignment.BottomCenter))
+        if (barMode == BAR_FLOATING) {
+            FloatingBar(selected, tabs, onSelect, Modifier.align(Alignment.BottomCenter))
+        } else {
+            DefaultBar(selected, tabs, onSelect, Modifier.align(Alignment.BottomCenter))
         }
     }
 }
@@ -161,27 +163,20 @@ private fun DefaultBar(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val surface = MiuixTheme.colorScheme.surface
-    Column(
-        modifier
-            .fillMaxWidth()
-            .background(surface)
+    NavigationBar(
+        modifier = modifier.fillMaxWidth(),
+        color = MiuixTheme.colorScheme.surface,
+        showDivider = true,
+        defaultWindowInsetsPadding = true,
     ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(MiuixTheme.colorScheme.dividerLine)
-        )
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .height(64.dp + navBottom)
-                .padding(bottom = navBottom),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BottomBarItems(selected, tabs, onSelect)
+        tabs.forEachIndexed { index, (label, icon) ->
+            NavigationBarItem(
+                selected = selected == index,
+                onClick = { onSelect(index) },
+                icon = icon,
+                label = label,
+                badge = null,
+            )
         }
     }
 }
@@ -194,76 +189,25 @@ private fun FloatingBar(
     modifier: Modifier = Modifier,
 ) {
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val container = MiuixTheme.colorScheme.surfaceContainer
-    val shape = RoundedCornerShape(30.dp)
-    Box(
-        modifier
+    FloatingNavigationBar(
+        modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp)
             .padding(bottom = navBottom + 12.dp),
-        contentAlignment = Alignment.Center,
+        color = MiuixTheme.colorScheme.surfaceContainer,
+        cornerRadius = 28.dp,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        horizontalOutSidePadding = 24.dp,
+        shadowElevation = 12.dp,
+        showDivider = false,
+        defaultWindowInsetsPadding = false,
     ) {
-        Row(
-            Modifier
-                .width(300.dp)
-                .height(60.dp)
-                .shadow(12.dp, shape)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(container.copy(alpha = 0.98f), container.copy(alpha = 0.92f))
-                    ),
-                    shape,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BottomBarItems(selected, tabs, onSelect)
-        }
-    }
-}
-
-@Composable
-private fun RowScope.BottomBarItems(
-    selected: Int,
-    tabs: List<Pair<String, ImageVector>>,
-    onSelect: (Int) -> Unit,
-) {
-    val primary = MiuixTheme.colorScheme.primary
-    val onSurface = MiuixTheme.colorScheme.onSurface
-
-    tabs.forEachIndexed { index, (label, icon) ->
-        val active = selected == index
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .clickable { onSelect(index) }
-                .padding(vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(
-                modifier = Modifier.size(width = 56.dp, height = 30.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (active) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(30.dp)
-                            .background(primary.copy(alpha = 0.12f), RoundedCornerShape(15.dp))
-                    )
-                }
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = if (active) primary else onSurface.copy(alpha = 0.55f),
-                    modifier = Modifier.size(23.dp),
-                )
-            }
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = label,
-                fontSize = 11.sp,
-                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (active) primary else onSurface.copy(alpha = 0.55f),
+        tabs.forEachIndexed { index, (label, icon) ->
+            FloatingNavigationBarItem(
+                selected = selected == index,
+                onClick = { onSelect(index) },
+                icon = icon,
+                label = label,
+                badge = null,
             )
         }
     }
