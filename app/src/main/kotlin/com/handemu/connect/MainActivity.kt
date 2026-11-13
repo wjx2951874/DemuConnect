@@ -34,7 +34,9 @@ import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,10 +67,17 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
+import com.handemu.connect.account.DemuAccount
+import com.handemu.connect.account.DemuAccountState
+import com.handemu.connect.pairing.PairedPeer
+import com.handemu.connect.pairing.PairingManager
+import com.handemu.connect.ui.AccountScreen
 import com.handemu.connect.ui.AppShell
 import com.handemu.connect.ui.BAR_DEFAULT
 import com.handemu.connect.ui.BAR_FLOATING
 import com.handemu.connect.ui.BAR_GLASS
+import com.handemu.connect.ui.DevicesScreen
+import com.handemu.connect.ui.PairingScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -104,6 +113,23 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     var detail by remember { mutableStateOf<String?>(null) }
     // Android 13 以下没有“柔光玻璃”选项，默认走“默认”导航。
     var barMode by remember { mutableIntStateOf(if (Build.VERSION.SDK_INT >= 33) BAR_GLASS else BAR_DEFAULT) }
+    val context = LocalContext.current.applicationContext
+    val account = remember { DemuAccount(context) }
+    val pairing = remember { PairingManager(context) { account.state.value.accountId.ifBlank { "local" } } }
+    val accountState by account.state.collectAsState()
+    val peers by pairing.peers.collectAsState()
+    val visiblePeers = peers.filter { peer ->
+        if (accountState.loggedIn) {
+            peer.owner == accountState.accountId || peer.owner == "local"
+        } else {
+            peer.owner == "local"
+        }
+    }
+    LaunchedEffect(accountState.loggedIn, accountState.accountId) {
+        if (accountState.loggedIn && accountState.accountId.isNotBlank()) {
+            pairing.moveLocalTo(accountState.accountId)
+        }
+    }
     val topBarScroll = MiuixScrollBehavior()
 
     AppShell(
@@ -132,16 +158,37 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                     .padding(innerPadding)
                     .padding(bottom = 88.dp)
             ) {
-                if (detail != null) {
+                if (detail == "账户登录") {
+                    AccountScreen(account = account, onBack = { detail = null })
+                } else if (detail == "添加设备") {
+                    PairingScreen(manager = pairing, onBack = { detail = null })
+                } else if (detail == "已配对设备") {
+                    DevicesScreen(
+                        peers = visiblePeers,
+                        loggedIn = accountState.loggedIn,
+                        onAdd = { detail = "添加设备" },
+                        onBack = { detail = null },
+                    )
+                } else if (detail != null) {
                     SecondaryPage(detail!!, onBack = { detail = null })
                 } else when (tab) {
-                    0 -> HomePage(onOpen = { detail = it })
-                    1 -> DevicesPage(onOpen = { detail = it })
+                    0 -> HomePage(
+                        accountState = accountState,
+                        peerCount = visiblePeers.size,
+                        onOpen = { detail = it },
+                    )
+                    1 -> DevicesPage(
+                        peers = visiblePeers,
+                        loggedIn = accountState.loggedIn,
+                        onAdd = { detail = "添加设备" },
+                    )
                     else -> SettingsPage(
                         barMode = barMode,
                         onBarModeChange = { barMode = it },
                         themeMode = themeMode,
                         onThemeModeChange = onThemeModeChange,
+                        accountState = accountState,
+                        peerCount = visiblePeers.size,
                         onOpen = { detail = it },
                     )
                 }
@@ -151,13 +198,17 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
 }
 
 @Composable
-private fun HomePage(onOpen: (String) -> Unit) {
+private fun HomePage(
+    accountState: DemuAccountState,
+    peerCount: Int,
+    onOpen: (String) -> Unit,
+) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Spacer(Modifier.height(4.dp))
-        StatusCard()
+        StatusCard(accountState, peerCount)
         QuickActions(onOpen)
         SectionTitle("最近转发")
         RecentForwarding()
@@ -166,24 +217,38 @@ private fun HomePage(onOpen: (String) -> Unit) {
 }
 
 @Composable
-private fun StatusCard() {
+private fun StatusCard(accountState: DemuAccountState, peerCount: Int) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(10.dp).background(Color(0xFF9E9E9E), CircleShape)
+                    Modifier.size(10.dp).background(
+                        if (accountState.loggedIn) Color(0xFF34C759) else Color(0xFF9E9E9E),
+                        CircleShape,
+                    )
                 )
                 Spacer(Modifier.width(8.dp))
-                Text("尚未登录", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (accountState.loggedIn) {
+                        accountState.nickname.ifBlank { accountState.username }
+                    } else {
+                        "未登录"
+                    },
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "登录 Demu 账户后查看已配对设备与连接路径",
+                if (accountState.loggedIn) {
+                    "Demu 账户 · 互联分组 · $peerCount 台已配对设备"
+                } else {
+                    "无需登录也能局域网配对；登录后设备归入 Demu 账户的互联分组"
+                },
                 fontSize = 13.sp,
                 color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
             )
             Spacer(Modifier.height(14.dp))
-
         }
     }
 }
@@ -205,7 +270,7 @@ private fun PathChip(text: String) {
 @Composable
 private fun QuickActions(onOpen: (String) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        QuickAction("添加设备", "扫码配对", Icons.Filled.Add, Modifier.weight(1f), onClick = { onOpen("添加设备") })
+        QuickAction("添加设备", "局域网配对", Icons.Filled.Add, Modifier.weight(1f), onClick = { onOpen("添加设备") })
         QuickAction("短信转发", "尚未配置", Icons.Filled.Smartphone, Modifier.weight(1f), onClick = { onOpen("短信转发设置") })
         QuickAction("文件传输", "连接后可用", Icons.Filled.Devices, Modifier.weight(1f), onClick = { onOpen("文件传输") })
     }
@@ -287,255 +352,12 @@ private fun RecentRow(from: String, content: String, target: String, status: Str
 }
 
 @Composable
-private fun DevicesPage(onOpen: (String) -> Unit) {
-    DeviceList(onAdd = { onOpen("添加设备") })
-}
-
-private data class MockDevice(
-    val name: String,
-    val model: String,
-    val online: Boolean,
-    val battery: Int,
-    val path: String,
-)
-
-private val pairedDevices: List<MockDevice> = emptyList()
-
-@Composable
-private fun DeviceList(onAdd: () -> Unit) {
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Spacer(Modifier.height(4.dp))
-        Button(onClick = onAdd, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("添加设备")
-        }
-        Spacer(Modifier.height(2.dp))
-        if (pairedDevices.isEmpty()) {
-            Card(Modifier.fillMaxWidth()) {
-                EmptyRow("暂无已配对设备", "登录后扫码或输入配对码添加设备")
-            }
-        } else {
-            pairedDevices.forEach { device ->
-                Card(Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier.size(42.dp).background(
-                                MiuixTheme.colorScheme.primary.copy(alpha = 0.10f),
-                                RoundedCornerShape(12.dp)
-                            ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.Filled.Smartphone, device.name, tint = MiuixTheme.colorScheme.primary)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(device.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.height(3.dp))
-                            Text(
-                                "${device.model} · ${if (device.online) "${device.battery}%" else "离线"}",
-                                fontSize = 12.sp,
-                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.58f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        PathChip(device.path)
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-    }
-}
-
-@Composable
-private fun DeviceDetail(device: MockDevice, onBack: () -> Unit) {
-    var showSms by remember { mutableStateOf(false) }
-    if (showSms) {
-        SmsForwardingPage(device = device, onBack = { showSms = false })
-        return
-    }
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Spacer(Modifier.height(4.dp))
-        TextButton(text = "‹ 返回设备列表", onClick = onBack)
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(18.dp)) {
-                Text(device.name, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "${device.model} · ${device.path} · ${if (device.online) "在线" else "离线"}",
-                    fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.58f),
-                )
-                Spacer(Modifier.height(12.dp))
-                PathChip(if (device.online) "端到端加密" else "等待上线")
-            }
-        }
-        SectionTitle("能力与授权")
-        Card(Modifier.fillMaxWidth()) {
-            Column {
-                CapabilityRow("屏幕观看", "已授权", true)
-                CapabilityRow("屏幕控制", "本次会话", true)
-                CapabilityRow("文件传输", "已授权", true)
-                CapabilityRow("剪贴板", "已授权", true)
-                CapabilityRow("短信转发", "2 条规则", true, onClick = { showSms = true })
-                CapabilityRow("媒体互用", "未授权", false)
-            }
-        }
-        SectionTitle("更多")
-        Card(Modifier.fillMaxWidth()) {
-            Column {
-                EntryRow("转发日志", "查看短信转发结果")
-                EntryRow("传输记录", "文件与剪贴板历史")
-                EntryRow("诊断日志", "连接与权限排查")
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-    }
-}
-
-@Composable
-private fun CapabilityRow(
-    title: String,
-    summary: String,
-    enabled: Boolean,
-    onClick: (() -> Unit)? = null,
+private fun DevicesPage(
+    peers: List<com.handemu.connect.pairing.PairedPeer>,
+    loggedIn: Boolean,
+    onAdd: () -> Unit,
 ) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(enabled = onClick != null) { onClick?.invoke() }
-            .padding(horizontal = 16.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp)
-            Spacer(Modifier.height(2.dp))
-            Text(
-                summary,
-                fontSize = 11.sp,
-                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-            )
-        }
-        Text(
-            if (enabled) "已开启" else "未开启",
-            fontSize = 12.sp,
-            color = if (enabled) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.35f),
-        )
-        if (onClick != null) {
-            Icon(
-                Icons.Filled.KeyboardArrowRight,
-                null,
-                tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.3f),
-                modifier = Modifier.size(18.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun EntryRow(title: String, summary: String) {
-    Row(
-        Modifier.fillMaxWidth().clickable { }.padding(horizontal = 16.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp)
-            Spacer(Modifier.height(2.dp))
-            Text(summary, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-        }
-        Icon(
-            Icons.Filled.KeyboardArrowRight,
-            null,
-            tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.3f),
-            modifier = Modifier.size(18.dp),
-        )
-    }
-}
-
-@Composable
-private fun SmsForwardingPage(device: MockDevice, onBack: () -> Unit) {
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Spacer(Modifier.height(4.dp))
-        TextButton(text = "‹ 返回 ${device.name}", onClick = onBack)
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(18.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("短信转发", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            "目标设备：${device.name}",
-                            fontSize = 12.sp,
-                            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                        )
-                    }
-                    Text("已开启", fontSize = 12.sp, color = MiuixTheme.colorScheme.primary)
-                }
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    "需要短信接收权限；离线设备会自动排队，上线后补发。",
-                    fontSize = 11.sp,
-                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                )
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            SectionTitle("转发规则", Modifier.weight(1f), spacer = false)
-            TextButton(text = "新增规则", onClick = {})
-        }
-        Card(Modifier.fillMaxWidth()) {
-            Column {
-                RuleRow("全部短信", "所有来源 → ${device.name}", true)
-                RuleRow("银行通知", "来源包含 95588 → ${device.name}", true)
-                RuleRow("验证码", "内容包含 验证码 → ${device.name}", false)
-            }
-        }
-        SectionTitle("高级设置")
-        Card(Modifier.fillMaxWidth()) {
-            Column {
-                EntryRow("默认模板", "[from]：\\n[content]\\n[time]")
-                EntryRow("免打扰", "23:00 - 07:00")
-                EntryRow("失败重试", "3 次，间隔 30 秒")
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-    }
-}
-
-@Composable
-private fun RuleRow(title: String, summary: String, enabled: Boolean) {
-    Row(
-        Modifier.fillMaxWidth().clickable { }.padding(horizontal = 16.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Spacer(Modifier.height(2.dp))
-            Text(
-                summary,
-                fontSize = 11.sp,
-                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Text(
-            if (enabled) "启用" else "停用",
-            fontSize = 11.sp,
-            color = if (enabled) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.35f),
-        )
-    }
+    DevicesScreen(peers = peers, loggedIn = loggedIn, onAdd = onAdd)
 }
 
 @Composable
@@ -544,6 +366,8 @@ private fun SettingsPage(
     onBarModeChange: (Int) -> Unit,
     themeMode: String,
     onThemeModeChange: (String) -> Unit,
+    accountState: DemuAccountState,
+    peerCount: Int,
     onOpen: (String) -> Unit,
 ) {
     var smsForwardEnabled by remember { mutableStateOf(false) }
@@ -559,7 +383,7 @@ private fun SettingsPage(
 
         SmallTitle("账户")
         Card(Modifier.fillMaxWidth()) {
-            AccountRow(onClick = { onOpen("账户登录") })
+            AccountRow(accountState = accountState, onClick = { onOpen("账户登录") })
         }
 
         SmallTitle("设备与授权")
@@ -567,7 +391,11 @@ private fun SettingsPage(
             Column {
                 ArrowPreference(
                     title = "已配对设备",
-                    summary = "尚未登录",
+                    summary = if (accountState.loggedIn) {
+                        "互联分组 · $peerCount 台"
+                    } else {
+                        "本机 · $peerCount 台"
+                    },
                     onClick = { onOpen("已配对设备") },
                 )
                 ArrowPreference(
@@ -687,8 +515,8 @@ private fun SettingsPage(
             Column {
                 ArrowPreference(
                     title = "版本",
-                    summary = "0.1.1-ui",
-                    onClick = {},
+                    summary = "0.1.5-pairing",
+                    onClick = { Toast.makeText(ctx, "当前版本 0.1.5-pairing", Toast.LENGTH_SHORT).show() },
                 )
                 ArrowPreference(
                     title = "开源许可",
@@ -708,7 +536,7 @@ private fun SettingsPage(
 }
 
 @Composable
-private fun AccountRow(onClick: () -> Unit) {
+private fun AccountRow(accountState: DemuAccountState, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -731,10 +559,22 @@ private fun AccountRow(onClick: () -> Unit) {
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text("未登录", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                if (accountState.loggedIn) {
+                    accountState.nickname.ifBlank { accountState.username }
+                } else {
+                    "未登录"
+                },
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
             Spacer(Modifier.height(3.dp))
             Text(
-                "点击登录 Demu 账户",
+                if (accountState.loggedIn) {
+                    "Demu 账户 · 互联分组"
+                } else {
+                    "点击登录 Demu 账户"
+                },
                 fontSize = 12.sp,
                 color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
             )
@@ -764,19 +604,6 @@ private fun SecondaryPage(title: String, onBack: () -> Unit) {
         Card(Modifier.fillMaxWidth()) {
             Column {
                 when (title) {
-                    "账户登录" -> {
-                        ArrowPreference(title = "状态", summary = "未登录", onClick = { Toast.makeText(ctx, "当前未登录", Toast.LENGTH_SHORT).show() })
-                        ArrowPreference(title = "登录方式", summary = "Demu 账户 · OIDC + PKCE", onClick = { Toast.makeText(ctx, "将使用 Demu 账户 OIDC 登录", Toast.LENGTH_SHORT).show() })
-                        ArrowPreference(title = "回调地址", summary = "connect.handemu.com", onClick = { Toast.makeText(ctx, "OIDC 回调地址：connect.handemu.com", Toast.LENGTH_SHORT).show() })
-                    }
-                    "添加设备" -> {
-                        ArrowPreference(title = "扫码配对", summary = "扫描另一台设备上的配对二维码", onClick = {
-                            Toast.makeText(ctx, "配对功能将在下一阶段接入", Toast.LENGTH_SHORT).show()
-                        })
-                        ArrowPreference(title = "配对码", summary = "输入 6 位数字配对码", onClick = {
-                            Toast.makeText(ctx, "配对功能将在下一阶段接入", Toast.LENGTH_SHORT).show()
-                        })
-                    }
                     "短信转发设置" -> {
                         ArrowPreference(title = "默认模板", summary = "[from]：[content] · [time]", onClick = {
                             Toast.makeText(ctx, "模板编辑将在下一阶段接入", Toast.LENGTH_SHORT).show()
@@ -821,15 +648,6 @@ private fun SecondaryPage(title: String, onBack: () -> Unit) {
                         ArrowPreference(title = "当前状态", summary = "尚未接入", onClick = { Toast.makeText(ctx, "该功能尚未接入", Toast.LENGTH_SHORT).show() })
                     }
                 }
-            }
-        }
-        if (title == "账户登录") {
-            Spacer(Modifier.height(16.dp))
-            Button(
-                onClick = { Toast.makeText(ctx, "Demu 账户 OIDC 登录尚未配置", Toast.LENGTH_SHORT).show() },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("登录 Demu 账户")
             }
         }
         Spacer(Modifier.height(16.dp))
