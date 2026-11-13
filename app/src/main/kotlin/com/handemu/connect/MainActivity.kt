@@ -1,5 +1,6 @@
 package com.handemu.connect
 
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -39,14 +40,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.draw.drawWithContent
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
@@ -57,6 +56,10 @@ import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
+import com.handemu.connect.ui.AppShell
+import com.handemu.connect.ui.BAR_DEFAULT
+import com.handemu.connect.ui.BAR_FLOATING
+import com.handemu.connect.ui.BAR_GLASS
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,125 +73,49 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class BottomTab(val title: String, val icon: ImageVector)
-
 private val bottomTabs = listOf(
-    BottomTab("首页", Icons.Filled.Home),
-    BottomTab("设备", Icons.Filled.Devices),
-    BottomTab("设置", Icons.Filled.Settings),
+    "首页" to Icons.Filled.Home,
+    "设备" to Icons.Filled.Devices,
+    "设置" to Icons.Filled.Settings,
 )
 
 @Composable
 private fun DemuConnectApp() {
     var tab by remember { mutableIntStateOf(0) }
-    val surface = MiuixTheme.colorScheme.surface
+    // Android 13 以下没有“柔光玻璃”选项，默认走“默认”导航。
+    var barMode by remember { mutableIntStateOf(if (Build.VERSION.SDK_INT >= 33) BAR_GLASS else BAR_DEFAULT) }
 
-    Box(Modifier.fillMaxSize().background(surface)) {
-        Box(Modifier.fillMaxSize()) {
-            Scaffold(
-                topBar = {
-                    TopAppBar(
-                        title = bottomTabs[tab].title,
-                        largeTitle = bottomTabs[tab].title,
-                        color = MiuixTheme.colorScheme.surface,
-                        titleColor = MiuixTheme.colorScheme.onSurface,
-                        largeTitleColor = MiuixTheme.colorScheme.onSurface,
-                    )
-                },
-            ) { innerPadding ->
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                        .padding(bottom = 88.dp)
-                ) {
-                    when (tab) {
-                        0 -> HomePage()
-                        1 -> DevicesPage()
-                        else -> SettingsPage()
-                    }
-                }
-            }
-        }
-
-        GlassBottomBar(
-            selected = tab,
-            onSelect = { tab = it },
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
-    }
-}
-
-@Composable
-private fun GlassBottomBar(
-    selected: Int,
-    onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    val container = MiuixTheme.colorScheme.surfaceContainer
-    val primary = MiuixTheme.colorScheme.primary
-    val onSurface = MiuixTheme.colorScheme.onSurface
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(64.dp + navBottom)
-            .background(
-                Brush.verticalGradient(
-                    listOf(container.copy(alpha = 0.94f), container.copy(alpha = 0.80f))
-                ),
-                shape
-            )
-            .drawWithContent {
-                drawContent()
-                drawLine(
-                    color = Color.White.copy(alpha = 0.14f),
-                    start = androidx.compose.ui.geometry.Offset(0f, 0f),
-                    end = androidx.compose.ui.geometry.Offset(size.width, 0f),
-                    strokeWidth = 1.dp.toPx(),
-                )
-            }
-            .padding(bottom = navBottom),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
+    AppShell(
+        barMode = barMode,
+        selected = tab,
+        tabs = bottomTabs,
+        onSelect = { tab = it },
     ) {
-        bottomTabs.forEachIndexed { index, item ->
-            val active = selected == index
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable { onSelect(index) }
-                    .padding(vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = bottomTabs[tab].first,
+                    largeTitle = bottomTabs[tab].first,
+                    color = MiuixTheme.colorScheme.surface,
+                    titleColor = MiuixTheme.colorScheme.onSurface,
+                    largeTitleColor = MiuixTheme.colorScheme.onSurface,
+                )
+            },
+        ) { innerPadding ->
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(bottom = 88.dp)
             ) {
-                Box(
-                    modifier = Modifier.size(width = 56.dp, height = 30.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (active) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(30.dp)
-                                .background(primary.copy(alpha = 0.12f), RoundedCornerShape(15.dp))
-                        )
-                    }
-                    Icon(
-                        imageVector = item.icon,
-                        contentDescription = item.title,
-                        tint = if (active) primary else onSurface.copy(alpha = 0.55f),
-                        modifier = Modifier.size(23.dp),
+                when (tab) {
+                    0 -> HomePage()
+                    1 -> DevicesPage()
+                    else -> SettingsPage(
+                        barMode = barMode,
+                        onBarModeChange = { barMode = it },
                     )
                 }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = item.title,
-                    fontSize = 11.sp,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (active) primary else onSurface.copy(alpha = 0.55f),
-                )
             }
         }
     }
@@ -598,7 +525,7 @@ private fun RuleRow(title: String, summary: String, enabled: Boolean) {
 }
 
 @Composable
-private fun SettingsPage() {
+private fun SettingsPage(barMode: Int, onBarModeChange: (Int) -> Unit) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -633,7 +560,27 @@ private fun SettingsPage() {
         Card(Modifier.fillMaxWidth()) {
             Column {
                 EntryRow("深色模式", "跟随系统")
-                EntryRow("底部柔光玻璃", "已开启 · 可切纯色")
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text("底部导航样式", fontSize = 14.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (Build.VERSION.SDK_INT >= 33) {
+                            ModeChip("柔光玻璃", barMode == BAR_GLASS) { onBarModeChange(BAR_GLASS) }
+                        }
+                        ModeChip("悬浮", barMode == BAR_FLOATING) { onBarModeChange(BAR_FLOATING) }
+                        ModeChip("默认", barMode == BAR_DEFAULT) { onBarModeChange(BAR_DEFAULT) }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        if (Build.VERSION.SDK_INT >= 33) {
+                            "Android 13+ 支持实时背景模糊"
+                        } else {
+                            "当前系统低于 Android 13，不显示柔光玻璃选项"
+                        },
+                        fontSize = 11.sp,
+                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                    )
+                }
             }
         }
         SectionTitle("关于")
@@ -678,6 +625,28 @@ private fun AccountCard() {
                 modifier = Modifier.size(20.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun ModeChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    val primary = MiuixTheme.colorScheme.primary
+    val onSurface = MiuixTheme.colorScheme.onSurface
+    Box(
+        Modifier
+            .background(
+                if (selected) primary.copy(alpha = 0.12f) else MiuixTheme.colorScheme.surfaceVariant,
+                RoundedCornerShape(10.dp)
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 13.dp, vertical = 7.dp)
+    ) {
+        Text(
+            text,
+            fontSize = 12.sp,
+            color = if (selected) primary else onSurface.copy(alpha = 0.62f),
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        )
     }
 }
 
