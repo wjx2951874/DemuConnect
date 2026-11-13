@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.handemu.connect"
-    compileSdk = 37
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.handemu.connect"
