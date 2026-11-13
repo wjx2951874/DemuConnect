@@ -2,6 +2,7 @@ package com.handemu.connect
 
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -40,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -99,6 +101,7 @@ private val bottomTabs = listOf(
 @Composable
 private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Unit) {
     var tab by remember { mutableIntStateOf(0) }
+    var detail by remember { mutableStateOf<String?>(null) }
     // Android 13 以下没有“柔光玻璃”选项，默认走“默认”导航。
     var barMode by remember { mutableIntStateOf(if (Build.VERSION.SDK_INT >= 33) BAR_GLASS else BAR_DEFAULT) }
     val topBarScroll = MiuixScrollBehavior()
@@ -107,15 +110,15 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
         barMode = barMode,
         selected = tab,
         tabs = bottomTabs,
-        onSelect = { tab = it },
+        onSelect = { tab = it; detail = null },
     ) {
         Scaffold(
             modifier = Modifier.nestedScroll(topBarScroll.nestedScrollConnection),
             containerColor = MiuixTheme.colorScheme.surface,
             topBar = {
                 TopAppBar(
-                    title = bottomTabs[tab].first,
-                    largeTitle = bottomTabs[tab].first,
+                    title = detail ?: bottomTabs[tab].first,
+                    largeTitle = detail ?: bottomTabs[tab].first,
                     color = MiuixTheme.colorScheme.surface,
                     titleColor = MiuixTheme.colorScheme.onSurface,
                     largeTitleColor = MiuixTheme.colorScheme.onSurface,
@@ -129,14 +132,17 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                     .padding(innerPadding)
                     .padding(bottom = 88.dp)
             ) {
-                when (tab) {
-                    0 -> HomePage()
-                    1 -> DevicesPage()
+                if (detail != null) {
+                    SecondaryPage(detail!!, onBack = { detail = null })
+                } else when (tab) {
+                    0 -> HomePage(onOpen = { detail = it })
+                    1 -> DevicesPage(onOpen = { detail = it })
                     else -> SettingsPage(
                         barMode = barMode,
                         onBarModeChange = { barMode = it },
                         themeMode = themeMode,
                         onThemeModeChange = onThemeModeChange,
+                        onOpen = { detail = it },
                     )
                 }
             }
@@ -145,14 +151,14 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
 }
 
 @Composable
-private fun HomePage() {
+private fun HomePage(onOpen: (String) -> Unit) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Spacer(Modifier.height(4.dp))
         StatusCard()
-        QuickActions()
+        QuickActions(onOpen)
         SectionTitle("最近转发")
         RecentForwarding()
         Spacer(Modifier.height(8.dp))
@@ -165,23 +171,19 @@ private fun StatusCard() {
         Column(Modifier.padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(10.dp).background(Color(0xFF34C759), CircleShape)
+                    Modifier.size(10.dp).background(Color(0xFF9E9E9E), CircleShape)
                 )
                 Spacer(Modifier.width(8.dp))
-                Text("2 台设备在线", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text("尚未登录", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "当前路径：局域网直连 · 延迟 3 ms",
+                "登录 Demu 账户后查看已配对设备与连接路径",
                 fontSize = 13.sp,
                 color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
             )
             Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PathChip("局域网")
-                PathChip("IPv6")
-                PathChip("中继备用")
-            }
+
         }
     }
 }
@@ -201,11 +203,11 @@ private fun PathChip(text: String) {
 }
 
 @Composable
-private fun QuickActions() {
+private fun QuickActions(onOpen: (String) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        QuickAction("添加设备", "扫码配对", Icons.Filled.Add, Modifier.weight(1f))
-        QuickAction("短信转发", "2 条规则", Icons.Filled.Smartphone, Modifier.weight(1f))
-        QuickAction("文件传输", "暂未连接", Icons.Filled.Devices, Modifier.weight(1f))
+        QuickAction("添加设备", "扫码配对", Icons.Filled.Add, Modifier.weight(1f), onClick = { onOpen("添加设备") })
+        QuickAction("短信转发", "尚未配置", Icons.Filled.Smartphone, Modifier.weight(1f), onClick = { onOpen("短信转发设置") })
+        QuickAction("文件传输", "连接后可用", Icons.Filled.Devices, Modifier.weight(1f), onClick = { onOpen("文件传输") })
     }
 }
 
@@ -215,8 +217,9 @@ private fun QuickAction(
     subtitle: String,
     icon: ImageVector,
     modifier: Modifier = Modifier,
+    onClick: () -> Unit = {},
 ) {
-    Card(modifier) {
+    Card(modifier.clickable(onClick = onClick)) {
         Column(Modifier.padding(14.dp)) {
             Icon(icon, title, tint = MiuixTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
             Spacer(Modifier.height(10.dp))
@@ -236,10 +239,17 @@ private fun QuickAction(
 private fun RecentForwarding() {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(vertical = 4.dp)) {
-            RecentRow("10086", "流量提醒：本月已使用 12.3GB", "小米 15", "已送达")
-            RecentRow("95588", "尾号 1234 账户入账 200.00 元", "红米 Note 12 Turbo", "已送达")
-            RecentRow("1069****", "验证码 483921", "小米 15", "排队中")
+            EmptyRow("暂无转发记录", "配置短信转发并连接设备后显示")
         }
+    }
+}
+
+@Composable
+private fun EmptyRow(title: String, subtitle: String) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp)) {
+        Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text(subtitle, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f))
     }
 }
 
@@ -277,14 +287,8 @@ private fun RecentRow(from: String, content: String, target: String, status: Str
 }
 
 @Composable
-private fun DevicesPage() {
-    var selectedDevice by remember { mutableStateOf<MockDevice?>(null) }
-    val current = selectedDevice
-    if (current == null) {
-        DeviceList(onSelect = { selectedDevice = it })
-    } else {
-        DeviceDetail(device = current, onBack = { selectedDevice = null })
-    }
+private fun DevicesPage(onOpen: (String) -> Unit) {
+    DeviceList(onAdd = { onOpen("添加设备") })
 }
 
 private data class MockDevice(
@@ -295,65 +299,52 @@ private data class MockDevice(
     val path: String,
 )
 
-private val mockDevices = listOf(
-    MockDevice("小米 15", "Xiaomi 15 · HyperOS 4", true, 76, "局域网"),
-    MockDevice("红米 Note 12 Turbo", "Redmi Note 12 Turbo · Root", true, 54, "IPv6"),
-    MockDevice("Windows 主机", "Windows 11 · DemuConnect", false, 0, "离线"),
-)
+private val pairedDevices: List<MockDevice> = emptyList()
 
 @Composable
-private fun DeviceList(onSelect: (MockDevice) -> Unit) {
+private fun DeviceList(onAdd: () -> Unit) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Spacer(Modifier.height(4.dp))
-        Button(onClick = {}, modifier = Modifier.fillMaxWidth()) {
+        Button(onClick = onAdd, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text("添加设备")
         }
         Spacer(Modifier.height(2.dp))
-        mockDevices.forEach { device ->
-            Card(Modifier.fillMaxWidth().clickable { onSelect(device) }) {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(42.dp).background(
-                            MiuixTheme.colorScheme.primary.copy(alpha = 0.10f),
-                            RoundedCornerShape(12.dp)
-                        ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Filled.Smartphone, device.name, tint = MiuixTheme.colorScheme.primary)
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+        if (pairedDevices.isEmpty()) {
+            Card(Modifier.fillMaxWidth()) {
+                EmptyRow("暂无已配对设备", "登录后扫码或输入配对码添加设备")
+            }
+        } else {
+            pairedDevices.forEach { device ->
+                Card(Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.size(42.dp).background(
+                                MiuixTheme.colorScheme.primary.copy(alpha = 0.10f),
+                                RoundedCornerShape(12.dp)
+                            ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.Smartphone, device.name, tint = MiuixTheme.colorScheme.primary)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
                             Text(device.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.width(8.dp))
-                            Box(
-                                Modifier.size(7.dp).background(
-                                    if (device.online) Color(0xFF34C759) else Color(0xFF9E9E9E),
-                                    CircleShape
-                                )
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                "${device.model} · ${if (device.online) "${device.battery}%" else "离线"}",
+                                fontSize = 12.sp,
+                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.58f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            "${device.model} · ${if (device.online) "${device.battery}%" else "离线"}",
-                            fontSize = 12.sp,
-                            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.58f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        PathChip(device.path)
                     }
-                    PathChip(device.path)
-                    Icon(
-                        Icons.Filled.KeyboardArrowRight,
-                        null,
-                        tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.3f),
-                        modifier = Modifier.size(20.dp),
-                    )
                 }
             }
         }
@@ -553,8 +544,10 @@ private fun SettingsPage(
     onBarModeChange: (Int) -> Unit,
     themeMode: String,
     onThemeModeChange: (String) -> Unit,
+    onOpen: (String) -> Unit,
 ) {
     var smsForwardEnabled by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
 
     Column(
         Modifier
@@ -566,7 +559,7 @@ private fun SettingsPage(
 
         SmallTitle("账户")
         Card(Modifier.fillMaxWidth()) {
-            AccountRow()
+            AccountRow(onClick = { onOpen("账户登录") })
         }
 
         SmallTitle("设备与授权")
@@ -574,18 +567,18 @@ private fun SettingsPage(
             Column {
                 ArrowPreference(
                     title = "已配对设备",
-                    summary = "2 台在线 · 1 台离线",
-                    onClick = {},
+                    summary = "尚未登录",
+                    onClick = { onOpen("已配对设备") },
                 )
                 ArrowPreference(
                     title = "授权管理",
                     summary = "本次会话 / 长期授权",
-                    onClick = {},
+                    onClick = { onOpen("授权管理") },
                 )
                 ArrowPreference(
                     title = "审计记录",
                     summary = "配对、授权、敏感操作",
-                    onClick = {},
+                    onClick = { onOpen("审计记录") },
                 )
             }
         }
@@ -602,17 +595,17 @@ private fun SettingsPage(
                 ArrowPreference(
                     title = "默认模板",
                     summary = "[from]：[content] · [time]",
-                    onClick = {},
+                    onClick = { onOpen("短信转发设置") },
                 )
                 ArrowPreference(
                     title = "去重时间窗",
                     summary = "30 秒",
-                    onClick = {},
+                    onClick = { onOpen("短信转发设置") },
                 )
                 ArrowPreference(
                     title = "默认免打扰",
                     summary = "23:00 - 07:00",
-                    onClick = {},
+                    onClick = { onOpen("短信转发设置") },
                 )
             }
         }
@@ -623,17 +616,17 @@ private fun SettingsPage(
                 ArrowPreference(
                     title = "短信权限",
                     summary = "未授权 · 点击去授权",
-                    onClick = {},
+                    onClick = { onOpen("权限") },
                 )
                 ArrowPreference(
                     title = "通知权限",
-                    summary = "已授权",
-                    onClick = {},
+                    summary = "未授权",
+                    onClick = { onOpen("权限") },
                 )
                 ArrowPreference(
                     title = "电池优化",
                     summary = "建议加入白名单",
-                    onClick = {},
+                    onClick = { onOpen("权限") },
                 )
             }
         }
@@ -700,12 +693,12 @@ private fun SettingsPage(
                 ArrowPreference(
                     title = "开源许可",
                     summary = "Miuix / Compose",
-                    onClick = {},
+                    onClick = { onOpen("开源许可") },
                 )
                 ArrowPreference(
                     title = "诊断日志",
                     summary = "导出连接与权限日志",
-                    onClick = {},
+                    onClick = { onOpen("诊断日志") },
                 )
             }
         }
@@ -715,11 +708,11 @@ private fun SettingsPage(
 }
 
 @Composable
-private fun AccountRow() {
+private fun AccountRow(onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable { }
+            .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -729,19 +722,19 @@ private fun AccountRow() {
                 .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.14f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                "翰",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                color = MiuixTheme.colorScheme.primary,
+            Icon(
+                Icons.Filled.Smartphone,
+                null,
+                tint = MiuixTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp),
             )
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text("翰德姆", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text("未登录", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(3.dp))
             Text(
-                "Demu ID：wjx2951874 · 已登录",
+                "点击登录 Demu 账户",
                 fontSize = 12.sp,
                 color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
             )
@@ -752,6 +745,94 @@ private fun AccountRow() {
             tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.3f),
             modifier = Modifier.size(20.dp),
         )
+    }
+}
+
+@Composable
+private fun SecondaryPage(title: String, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp)
+            .padding(bottom = 24.dp)
+    ) {
+        Spacer(Modifier.height(8.dp))
+        TextButton(text = "‹ 返回", onClick = onBack)
+        SmallTitle(title)
+        Card(Modifier.fillMaxWidth()) {
+            Column {
+                when (title) {
+                    "账户登录" -> {
+                        ArrowPreference(title = "状态", summary = "未登录", onClick = {})
+                        ArrowPreference(title = "登录方式", summary = "Demu 账户 · OIDC + PKCE", onClick = {})
+                        ArrowPreference(title = "回调地址", summary = "connect.handemu.com", onClick = {})
+                    }
+                    "添加设备" -> {
+                        ArrowPreference(title = "扫码配对", summary = "扫描另一台设备上的配对二维码", onClick = {
+                            Toast.makeText(ctx, "配对功能将在下一阶段接入", Toast.LENGTH_SHORT).show()
+                        })
+                        ArrowPreference(title = "配对码", summary = "输入 6 位数字配对码", onClick = {
+                            Toast.makeText(ctx, "配对功能将在下一阶段接入", Toast.LENGTH_SHORT).show()
+                        })
+                    }
+                    "短信转发设置" -> {
+                        ArrowPreference(title = "默认模板", summary = "[from]：[content] · [time]", onClick = {
+                            Toast.makeText(ctx, "模板编辑将在下一阶段接入", Toast.LENGTH_SHORT).show()
+                        })
+                        ArrowPreference(title = "去重时间窗", summary = "30 秒", onClick = {
+                            Toast.makeText(ctx, "去重设置将在下一阶段接入", Toast.LENGTH_SHORT).show()
+                        })
+                        ArrowPreference(title = "默认免打扰", summary = "23:00 - 07:00", onClick = {
+                            Toast.makeText(ctx, "免打扰设置将在下一阶段接入", Toast.LENGTH_SHORT).show()
+                        })
+                    }
+                    "已配对设备", "授权管理", "审计记录" -> {
+                        ArrowPreference(title = "当前状态", summary = "暂无数据", onClick = {})
+                        Text(
+                            "登录并完成设备配对后，这里会显示对应记录。",
+                            fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        )
+                    }
+                    "权限" -> {
+                        ArrowPreference(title = "短信权限", summary = "未授权", onClick = {
+                            Toast.makeText(ctx, "请在系统设置中授予短信权限", Toast.LENGTH_SHORT).show()
+                        })
+                        ArrowPreference(title = "通知权限", summary = "未授权", onClick = {
+                            Toast.makeText(ctx, "请在系统设置中授予通知权限", Toast.LENGTH_SHORT).show()
+                        })
+                        ArrowPreference(title = "电池优化", summary = "建议加入白名单", onClick = {
+                            Toast.makeText(ctx, "请在系统设置中将本应用设为不受限制", Toast.LENGTH_SHORT).show()
+                        })
+                    }
+                    "文件传输" -> {
+                        ArrowPreference(title = "当前状态", summary = "暂未连接设备", onClick = {})
+                        ArrowPreference(title = "传输方式", summary = "局域网 / IPv6 / 中继", onClick = {})
+                    }
+                    "开源许可" -> {
+                        ArrowPreference(title = "Miuix", summary = "HyperOS 风格 Compose 组件库", onClick = {})
+                        ArrowPreference(title = "Compose", summary = "Android UI 工具包", onClick = {})
+                        ArrowPreference(title = "scrcpy", summary = "Apache-2.0（后续接入）", onClick = {})
+                    }
+                    else -> {
+                        ArrowPreference(title = "当前状态", summary = "尚未接入", onClick = {})
+                    }
+                }
+            }
+        }
+        if (title == "账户登录") {
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = { Toast.makeText(ctx, "Demu 账户 OIDC 登录尚未配置", Toast.LENGTH_SHORT).show() },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("登录 Demu 账户")
+            }
+        }
+        Spacer(Modifier.height(16.dp))
     }
 }
 
