@@ -31,13 +31,13 @@ jobs:
         with:
           gradle-version: '9.7.1'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install SDK platform
         run: |
-          sdkmanager --install "platforms;android-37" "build-tools;36.0.0" "platform-tools"
-          yes | sdkmanager --licenses >/dev/null || true
+          SDKMANAGER="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools" -name sdkmanager | head -n 1)"
+          echo "Using $SDKMANAGER"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install "platforms;android-37" "build-tools;36.0.0" "platform-tools"
 
       - name: Assemble release
         run: gradle :app:assembleRelease --no-daemon --stacktrace
