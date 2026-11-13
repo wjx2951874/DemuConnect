@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.demu.account.ui.DemuAuthSession
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -59,6 +61,55 @@ class DemuAccount(private val context: Context) {
         if (_state.value.loggedIn) {
             refreshSilently()
         }
+    }
+
+    /**
+     * 给统一 DemuAccountScreen 用的挂起登录：成功返回 session，并把本地登录态更新好。
+     * 失败直接抛异常，UI 在表单内显示，不再靠全局 message 猜。
+     */
+    suspend fun loginSession(account: String, password: String): DemuAuthSession = withContext(Dispatchers.IO) {
+        if (account.isBlank() || password.isBlank()) error("请输入账号和密码")
+        val loginBody = JSONObject()
+            .put("identifier", account.trim())
+            .put("password", password)
+        val response = request("/api/auth/login", "POST", loginBody.toString())
+        val body = runCatching { JSONObject(response.body) }.getOrDefault(JSONObject())
+        if (response.code !in 200..299) {
+            throw IllegalMessage(
+                body.optString("detail").ifBlank {
+                    body.optString("message", "账号或密码错误")
+                }
+            )
+        }
+        val token = extractToken(body)
+        if (token.isBlank()) error("登录成功但没有拿到 token")
+        val cookie = cookieManager.cookieStore.cookies
+            .filter { it.domain?.contains("handemu.com") == true }
+            .joinToString("; ") { "${it.name}=${it.value}" }
+        val user = runCatching { fetchMe(token, cookie) }.getOrNull() ?: parseUser(body)
+        val resolvedName = user.optString("username").ifBlank { account.trim() }
+        val accountId = user.optString("id")
+            .ifBlank { user.optString("uid") }
+            .ifBlank { user.optString("demuUserId") }
+        if (accountId.isBlank()) error("账户信息缺少 id，无法归组设备")
+        val session = DemuAuthSession(
+            token = token,
+            email = user.optString("email"),
+            username = resolvedName,
+            nickname = user.optString("nickname").ifBlank { resolvedName },
+        )
+        val state = DemuAccountState(
+            loggedIn = true,
+            accountId = accountId,
+            username = session.username,
+            nickname = session.nickname,
+            email = session.email,
+            avatarUrl = user.optString("avatar").ifBlank { user.optString("avatarUrl") },
+        )
+        saveSession(token, cookie, state)
+        _state.value = state
+        DLog.i(context, "account loginSession success user=${state.username} id=${state.accountId}")
+        session
     }
 
     fun login(account: String, password: String) {

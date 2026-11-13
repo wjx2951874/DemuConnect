@@ -45,7 +45,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: DemuConnect-0.1.10-worker
+          name: DemuConnect-0.1.11-unified
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 7

@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -64,6 +65,8 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.preference.OverlaySpinnerPreference
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
@@ -155,6 +158,17 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                     titleColor = MiuixTheme.colorScheme.onSurface,
                     largeTitleColor = MiuixTheme.colorScheme.onSurface,
                     scrollBehavior = topBarScroll,
+                    navigationIcon = {
+                        if (detail != null) {
+                            IconButton(onClick = { detail = null }) {
+                                Icon(
+                                    imageVector = MiuixIcons.Back,
+                                    contentDescription = "返回",
+                                    tint = MiuixTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    },
                 )
             },
         ) { innerPadding ->
@@ -217,7 +231,7 @@ private fun HomePage(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Spacer(Modifier.height(4.dp))
-        StatusCard(accountState, peerCount)
+        StatusCard(accountState, peerCount, onClick = { onOpen("账户登录") })
         QuickActions(onOpen)
         SectionTitle("最近转发")
         RecentForwarding()
@@ -226,8 +240,8 @@ private fun HomePage(
 }
 
 @Composable
-private fun StatusCard(accountState: DemuAccountState, peerCount: Int) {
-    Card(Modifier.fillMaxWidth()) {
+private fun StatusCard(accountState: DemuAccountState, peerCount: Int, onClick: () -> Unit) {
+    Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Column(Modifier.padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
@@ -524,8 +538,8 @@ private fun SettingsPage(
             Column {
                 ArrowPreference(
                     title = "版本",
-                    summary = "0.1.10-worker",
-                    onClick = { Toast.makeText(ctx, "当前版本 0.1.10-worker", Toast.LENGTH_SHORT).show() },
+                    summary = "0.1.11-account",
+                    onClick = { Toast.makeText(ctx, "当前版本 0.1.11-account", Toast.LENGTH_SHORT).show() },
                 )
                 ArrowPreference(
                     title = "开源许可",
