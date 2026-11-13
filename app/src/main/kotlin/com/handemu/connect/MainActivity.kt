@@ -82,6 +82,8 @@ import com.handemu.connect.ui.PairingScreen
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DLog.install(this)
+        DLog.i(this, "onCreate")
         enableEdgeToEdge()
         setContent {
             var themeMode by remember { mutableStateOf("system") }
@@ -136,7 +138,11 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
         barMode = barMode,
         selected = tab,
         tabs = bottomTabs,
-        onSelect = { tab = it; detail = null },
+        onSelect = { index ->
+            DLog.i(context, "tab click: index=$index current=$tab detail=$detail")
+            tab = index
+            detail = null
+        },
     ) {
         Scaffold(
             modifier = Modifier.nestedScroll(topBarScroll.nestedScrollConnection),
@@ -184,7 +190,10 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                     )
                     else -> SettingsPage(
                         barMode = barMode,
-                        onBarModeChange = { barMode = it },
+                        onBarModeChange = { mode ->
+                            DLog.i(context, "bar mode change: from=$barMode to=$mode sdk=${Build.VERSION.SDK_INT}")
+                            barMode = mode
+                        },
                         themeMode = themeMode,
                         onThemeModeChange = onThemeModeChange,
                         accountState = accountState,
@@ -515,8 +524,8 @@ private fun SettingsPage(
             Column {
                 ArrowPreference(
                     title = "版本",
-                    summary = "0.1.5-pairing",
-                    onClick = { Toast.makeText(ctx, "当前版本 0.1.5-pairing", Toast.LENGTH_SHORT).show() },
+                    summary = "0.1.8-glass",
+                    onClick = { Toast.makeText(ctx, "当前版本 0.1.8-glass", Toast.LENGTH_SHORT).show() },
                 )
                 ArrowPreference(
                     title = "开源许可",
@@ -525,8 +534,11 @@ private fun SettingsPage(
                 )
                 ArrowPreference(
                     title = "诊断日志",
-                    summary = "导出连接与权限日志",
-                    onClick = { onOpen("诊断日志") },
+                    summary = "复制到剪贴板，可直接发给我",
+                    onClick = {
+                        val file = DLog.exportToClipboard(ctx)
+                        Toast.makeText(ctx, "日志已复制：${file.absolutePath}", Toast.LENGTH_LONG).show()
+                    },
                 )
             }
         }
