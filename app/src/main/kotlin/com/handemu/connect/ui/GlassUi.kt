@@ -94,39 +94,50 @@ private fun BlurBar(
     modifier: Modifier = Modifier,
 ) {
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    val shape = RoundedCornerShape(28.dp)
     val container = MiuixTheme.colorScheme.surfaceContainer
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(64.dp + navBottom)
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { shape },
-                effects = {
-                    blur(24.dp.toPx(), 24.dp.toPx())
-                },
-                onDrawSurface = {
-                    drawRect(container.copy(alpha = 0.78f))
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.14f),
-                        start = androidx.compose.ui.geometry.Offset(0f, 0f),
-                        end = androidx.compose.ui.geometry.Offset(size.width, 0f),
-                        strokeWidth = 1.dp.toPx(),
-                    )
-                },
-            )
-            .padding(bottom = navBottom),
+            .padding(horizontal = 40.dp, vertical = 0.dp)
+            .padding(bottom = navBottom + 12.dp)
+            .height(64.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        NavigationBar(
-            modifier = Modifier.fillMaxWidth().height(64.dp),
+        // 玻璃只画在胶囊背景层；导航项在它上面，且两者都不在录制层内。
+        Box(
+            Modifier
+                .matchParentSize()
+                .drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { shape },
+                    effects = {
+                        blur(24.dp.toPx(), 24.dp.toPx())
+                    },
+                    onDrawSurface = {
+                        drawRect(container.copy(alpha = 0.72f))
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.16f),
+                            start = androidx.compose.ui.geometry.Offset(0f, 0f),
+                            end = androidx.compose.ui.geometry.Offset(size.width, 0f),
+                            strokeWidth = 1.dp.toPx(),
+                        )
+                    },
+                )
+        )
+        FloatingNavigationBar(
+            modifier = Modifier.fillMaxSize(),
             color = Color.Transparent,
+            cornerRadius = 28.dp,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            horizontalOutSidePadding = 0.dp,
+            shadowElevation = 0.dp,
             showDivider = false,
             defaultWindowInsetsPadding = false,
         ) {
             tabs.forEachIndexed { index, (label, icon) ->
-                NavigationBarItem(
+                FloatingNavigationBarItem(
                     selected = selected == index,
                     onClick = { onSelect(index) },
                     icon = icon,
