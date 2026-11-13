@@ -13,6 +13,8 @@
 - [系统级媒体注入方案（Root + LSPosed）](docs/07-系统级媒体注入方案.md)
 - [参考项目分析：Kitea（云鸢）](docs/08-参考项目-Kitea.md)
 - [连接模型与 NAT 穿透设计](docs/09-连接模型与NAT穿透.md)
+- [SMSForwarder 转发实现原理](docs/10-SMS转发实现原理.md)
+- [UI 方案：底部柔光玻璃与页面](docs/11-UI方案-底部柔光玻璃与页面.md)
 
 ## 技术栈
 
