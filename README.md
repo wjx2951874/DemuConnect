@@ -39,9 +39,28 @@ assets/       品牌与 PWA 图标
 docs/         设计与协议文档
 ```
 
+## 当前实现（UI v0.1）
+
+Android 端 UI 骨架已完成并可编译：
+
+- 三 Tab：首页 / 设备 / 设置；底部为贴底全宽柔光玻璃（非悬浮胶囊）。
+- 首页：连接状态、路径徽标、快捷入口、最近转发。
+- 设备：设备列表、配对入口、设备详情、能力授权、短信转发规则页（假数据）。
+- 设置：**账户卡置顶**，其后为设备与授权、短信默认设置、权限、外观、关于。
+- 全部页面使用 Miuix 组件；`minSdk 33`（`miuix-blur` 要求），`compileSdk 37`。
+
+构建：
+
+```bash
+JAVA_HOME=/path/to/jdk21 ANDROID_HOME=/path/to/Android/Sdk \
+  gradle :app:assembleDebug
+```
+
+产物：`app/build/outputs/apk/debug/app-debug.apk`（预览版已复制到 `dist/DemuConnect-0.1.0-ui.apk`）。
+
 ## 状态
 
-v0.2 方案设计阶段：可行性分析、项目大纲、旧版差距盘点已完成；旧仓库 `demu-connect@codex/final-alpha` 的协议、21 张表 schema、品牌资产已迁入本仓库作为基线；代码骨架待 M0 启动（Android 先行）。
+v0.3 UI 先行：方案文档 01~11 已完成；Android UI 骨架 v0.1 已跑通编译。下一步接入 Demu 账户登录、真实配对、短信转发规则引擎。
 
 > 旧仓库 `demu-connect` 保留只读，不再新增分支；后续开发以本仓库为准。
 
