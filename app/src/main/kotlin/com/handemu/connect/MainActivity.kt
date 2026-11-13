@@ -765,9 +765,9 @@ private fun SecondaryPage(title: String, onBack: () -> Unit) {
             Column {
                 when (title) {
                     "账户登录" -> {
-                        ArrowPreference(title = "状态", summary = "未登录", onClick = {})
-                        ArrowPreference(title = "登录方式", summary = "Demu 账户 · OIDC + PKCE", onClick = {})
-                        ArrowPreference(title = "回调地址", summary = "connect.handemu.com", onClick = {})
+                        ArrowPreference(title = "状态", summary = "未登录", onClick = { Toast.makeText(ctx, "当前未登录", Toast.LENGTH_SHORT).show() })
+                        ArrowPreference(title = "登录方式", summary = "Demu 账户 · OIDC + PKCE", onClick = { Toast.makeText(ctx, "将使用 Demu 账户 OIDC 登录", Toast.LENGTH_SHORT).show() })
+                        ArrowPreference(title = "回调地址", summary = "connect.handemu.com", onClick = { Toast.makeText(ctx, "OIDC 回调地址：connect.handemu.com", Toast.LENGTH_SHORT).show() })
                     }
                     "添加设备" -> {
                         ArrowPreference(title = "扫码配对", summary = "扫描另一台设备上的配对二维码", onClick = {
@@ -789,7 +789,7 @@ private fun SecondaryPage(title: String, onBack: () -> Unit) {
                         })
                     }
                     "已配对设备", "授权管理", "审计记录" -> {
-                        ArrowPreference(title = "当前状态", summary = "暂无数据", onClick = {})
+                        ArrowPreference(title = "当前状态", summary = "暂无数据", onClick = { Toast.makeText(ctx, "暂无数据，请先登录并配对", Toast.LENGTH_SHORT).show() })
                         Text(
                             "登录并完成设备配对后，这里会显示对应记录。",
                             fontSize = 12.sp,
@@ -809,16 +809,16 @@ private fun SecondaryPage(title: String, onBack: () -> Unit) {
                         })
                     }
                     "文件传输" -> {
-                        ArrowPreference(title = "当前状态", summary = "暂未连接设备", onClick = {})
-                        ArrowPreference(title = "传输方式", summary = "局域网 / IPv6 / 中继", onClick = {})
+                        ArrowPreference(title = "当前状态", summary = "暂未连接设备", onClick = { Toast.makeText(ctx, "请先在设备页添加并连接设备", Toast.LENGTH_SHORT).show() })
+                        ArrowPreference(title = "传输方式", summary = "局域网 / IPv6 / 中继", onClick = { Toast.makeText(ctx, "连接后按局域网、IPv6、P2P、中继顺序选路", Toast.LENGTH_SHORT).show() })
                     }
                     "开源许可" -> {
-                        ArrowPreference(title = "Miuix", summary = "HyperOS 风格 Compose 组件库", onClick = {})
-                        ArrowPreference(title = "Compose", summary = "Android UI 工具包", onClick = {})
-                        ArrowPreference(title = "scrcpy", summary = "Apache-2.0（后续接入）", onClick = {})
+                        ArrowPreference(title = "Miuix", summary = "HyperOS 风格 Compose 组件库", onClick = { Toast.makeText(ctx, "Miuix：HyperOS 风格 Compose 组件库", Toast.LENGTH_SHORT).show() })
+                        ArrowPreference(title = "Compose", summary = "Android UI 工具包", onClick = { Toast.makeText(ctx, "Compose：Android UI 工具包", Toast.LENGTH_SHORT).show() })
+                        ArrowPreference(title = "scrcpy", summary = "Apache-2.0（后续接入）", onClick = { Toast.makeText(ctx, "scrcpy：Apache-2.0，后续接入", Toast.LENGTH_SHORT).show() })
                     }
                     else -> {
-                        ArrowPreference(title = "当前状态", summary = "尚未接入", onClick = {})
+                        ArrowPreference(title = "当前状态", summary = "尚未接入", onClick = { Toast.makeText(ctx, "该功能尚未接入", Toast.LENGTH_SHORT).show() })
                     }
                 }
             }
