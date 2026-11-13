@@ -1,6 +1,7 @@
 package com.handemu.connect.account
 
 import android.content.Context
+import com.handemu.connect.DLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -68,24 +69,26 @@ class DemuAccount(private val context: Context) {
         if (_state.value.busy) return
         scope.launch {
             _state.update { it.copy(busy = true, message = "") }
+            DLog.i(context, "account login start")
             try {
                 val loginBody = JSONObject()
                     .put("account", account.trim())
                     .put("password", password)
                 val response = request("/api/auth/login", "POST", loginBody.toString())
-                val body = JSONObject(response.body)
+                val body = runCatching { JSONObject(response.body) }.getOrDefault(JSONObject())
+                val token = extractToken(body)
+                val hasUser = parseUser(body).length() > 0
                 val ok = response.code in 200..299 &&
-                    (body.optBoolean("success", false) || body.optBoolean("ok", false))
+                    (body.optBoolean("success", false) || body.optBoolean("ok", false) ||
+                        token.isNotBlank() || hasUser)
+                DLog.i(context, "account login response code=${response.code} ok=$ok token=${token.isNotBlank()} user=$hasUser")
                 if (!ok) {
                     throw IllegalMessage(
-                        body.optString(
-                            "detail",
-                            body.optString("message", "账号或密码错误"),
-                        )
+                        body.optString("message").ifBlank {
+                            body.optString("detail", "账号或密码错误")
+                        }
                     )
                 }
-
-                val token = extractToken(body)
                 val cookie = cookieManager.cookieStore.cookies
                     .filter { it.domain?.contains("handemu.com") == true }
                     .joinToString("; ") { "${it.name}=${it.value}" }
@@ -106,7 +109,9 @@ class DemuAccount(private val context: Context) {
                 )
                 saveSession(token, cookie, state)
                 _state.value = state
+                DLog.i(context, "account login success user=${state.username} id=${state.accountId}")
             } catch (error: Exception) {
+                DLog.e(context, "account login failed", error)
                 _state.update {
                     it.copy(busy = false, message = error.message ?: "登录失败")
                 }
