@@ -6,6 +6,7 @@
 
 - [可行性分析](docs/01-可行性分析.md)
 - [项目大纲](docs/02-项目大纲.md)
+- [旧版盘点与差距](docs/03-旧版盘点与差距.md)
 
 ## 技术栈
 
@@ -24,14 +25,17 @@ composeApp/   CMP 三端入口
 core/         协议、加密、模型、发现、传输、存储
 feature/      文件/剪贴板/远程/短信/通话/摄像头/设备
 platform/     android(root/shizuku/normal)、desktop、wasm
-cloud/        worker、durable、D1 schema
-design/       MIUIX 规范与 tokens
+cloud/        worker、durable、D1 schema、protocol（TS 侧）
+design/       MIUIX 规范与设计令牌
+assets/       品牌与 PWA 图标
 docs/         设计与协议文档
 ```
 
 ## 状态
 
-v0.1 方案设计阶段：可行性分析、项目大纲已完成；代码骨架待 M0 启动。
+v0.2 方案设计阶段：可行性分析、项目大纲、旧版差距盘点已完成；旧仓库 `demu-connect@codex/final-alpha` 的协议、21 张表 schema、品牌资产已迁入本仓库作为基线；代码骨架待 M0 启动（Android 先行）。
+
+> 旧仓库 `demu-connect` 保留只读，不再新增分支；后续开发以本仓库为准。
 
 ## 说明
 

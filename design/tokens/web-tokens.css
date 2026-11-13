@@ -1,0 +1,107 @@
+:root {
+  color-scheme: light;
+  --dc-canvas: #f5f5f7;
+  --dc-surface: #ffffff;
+  --dc-surface-subtle: #eef1ef;
+  --dc-surface-selected: #e2f0eb;
+  --dc-text: #1d1d1f;
+  --dc-text-secondary: #424245;
+  --dc-text-muted: #6e6e73;
+  --dc-border: #d2d2d7;
+  --dc-border-strong: #86868b;
+  --dc-brand: #176b50;
+  --dc-brand-hover: #105b43;
+  --dc-brand-pressed: #0c4936;
+  --dc-brand-soft: #e2f0eb;
+  --dc-info: #356b86;
+  --dc-success: #287a4b;
+  --dc-warning: #9a6415;
+  --dc-danger: #b13b36;
+  --dc-overlay: rgb(20 24 22 / 48%);
+  --dc-shadow: 0 12px 32px rgb(29 29 31 / 12%);
+  --dc-font: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", sans-serif;
+  --dc-space-1: 4px;
+  --dc-space-2: 8px;
+  --dc-space-3: 12px;
+  --dc-space-4: 16px;
+  --dc-space-5: 20px;
+  --dc-space-6: 24px;
+  --dc-space-8: 32px;
+  --dc-space-10: 40px;
+  --dc-space-12: 48px;
+  --dc-radius-badge: 4px;
+  --dc-radius-control: 8px;
+  --dc-radius-container: 8px;
+  --dc-radius-field: 12px;
+  --dc-duration-fast: 120ms;
+  --dc-duration-normal: 200ms;
+  --dc-focus: 0 0 0 3px rgb(23 107 80 / 28%);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --dc-canvas: #111513;
+  --dc-surface: #191f1c;
+  --dc-surface-subtle: #242c28;
+  --dc-surface-selected: #203e32;
+  --dc-text: #f1f4f2;
+  --dc-text-secondary: #cdd4d0;
+  --dc-text-muted: #aab3ae;
+  --dc-border: #3a4540;
+  --dc-border-strong: #738078;
+  --dc-brand: #72c7a4;
+  --dc-brand-hover: #8ad0b3;
+  --dc-brand-pressed: #5eb28f;
+  --dc-brand-soft: #203e32;
+  --dc-info: #8fc8e2;
+  --dc-success: #78c99a;
+  --dc-warning: #e7b665;
+  --dc-danger: #ffb4ab;
+  --dc-overlay: rgb(0 0 0 / 60%);
+  --dc-shadow: 0 12px 32px rgb(0 0 0 / 30%);
+  --dc-focus: 0 0 0 3px rgb(114 199 164 / 32%);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-family: var(--dc-font);
+  letter-spacing: 0;
+  background: var(--dc-canvas);
+  color: var(--dc-text);
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  background: var(--dc-canvas);
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  letter-spacing: 0;
+}
+
+:focus-visible {
+  outline: none;
+  box-shadow: var(--dc-focus);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
