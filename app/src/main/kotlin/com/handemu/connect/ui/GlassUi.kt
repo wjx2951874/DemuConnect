@@ -16,7 +16,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
+import com.handemu.connect.DLog
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -71,6 +74,10 @@ private fun BlurShell(
     content: @Composable () -> Unit,
 ) {
     val surface = MiuixTheme.colorScheme.surface
+    val ctx = LocalContext.current
+    LaunchedEffect(selected) {
+        DLog.i(ctx, "glass bar selected=$selected sdk=${android.os.Build.VERSION.SDK_INT}")
+    }
     val backdrop = rememberLayerBackdrop {
         drawRect(surface)
         drawContent()
@@ -118,10 +125,11 @@ private fun BlurBar(
                     backdrop = backdrop,
                     shape = { shape },
                     effects = {
-                        blur(28.dp.toPx(), 28.dp.toPx())
+                        blur(30.dp.toPx(), 30.dp.toPx())
                     },
                     onDrawSurface = {
-                        drawRect(container.copy(alpha = 0.44f))
+                        drawRect(container.copy(alpha = 0.30f))
+                        drawRect(Color.White.copy(alpha = 0.045f))
                         drawLine(
                             color = Color.White.copy(alpha = 0.18f),
                             start = androidx.compose.ui.geometry.Offset(0f, 0f),
