@@ -1,6 +1,5 @@
 package com.demu.account.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -93,16 +92,6 @@ fun DemuAccountScreen(
     var cooldown by remember { mutableIntStateOf(0) }
     var formError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-
-    BackHandler {
-        if (mode != DemuAuthMode.Login) {
-            mode = DemuAuthMode.Login
-            formError = null
-            password = ""
-        } else {
-            onClose()
-        }
-    }
 
     fun resetError() {
         formError = null

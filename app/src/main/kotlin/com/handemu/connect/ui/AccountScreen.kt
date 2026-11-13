@@ -1,5 +1,6 @@
 package com.handemu.connect.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,6 +40,7 @@ fun AccountScreen(
     onBack: () -> Unit,
 ) {
     val state by account.state.collectAsState()
+    BackHandler { onBack() }
     if (state.loggedIn) {
         LoggedInPage(state, account)
     } else {
