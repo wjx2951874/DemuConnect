@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
@@ -255,8 +256,10 @@ fun DemuAccountScreen(
             ) {
                 Spacer(Modifier.height(8.dp))
                 BrandHeader(subtitle)
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(20.dp))
 
+                Card(Modifier.fillMaxWidth(), cornerRadius = 24.dp) {
+                    Column(Modifier.padding(18.dp)) {
                 Text(
                     text = when (mode) {
                         DemuAuthMode.Login -> "登录你的 Demu 账户"
@@ -476,6 +479,8 @@ fun DemuAccountScreen(
                         )
                     }
                 }
+                }
+            }
             }
 
             if (loading) {
