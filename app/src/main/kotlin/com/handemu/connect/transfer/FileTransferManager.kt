@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
 import java.util.UUID
@@ -121,7 +122,7 @@ class FileTransferManager(
             val part = File(context.cacheDir, "transfers").apply { mkdirs() }
             val target = File(part, "$id.part")
             val digest = MessageDigest.getInstance("SHA-256")
-            incomingFiles[id] = IncomingFile(offer, target, digest)
+            incomingFiles[id] = IncomingFile(offer, target, digest, FileOutputStream(target))
             _transfers.update { it + FileTransferState(
                 id = id,
                 peerId = offer.peerId,
@@ -193,7 +194,10 @@ class FileTransferManager(
             "FILE_ERROR" -> {
                 val id = message.optString("id")
                 updateState(id) { it.copy(status = TransferStatus.Failed, message = message.optString("message", "传输失败")) }
-                incomingFiles.remove(id)?.part?.delete()
+                incomingFiles.remove(id)?.let { incoming ->
+                    runCatching { incoming.output.close() }
+                    incoming.part.delete()
+                }
             }
         }
     }
@@ -205,7 +209,7 @@ class FileTransferManager(
             updateState(id) { it.copy(status = TransferStatus.Transferring, message = "正在发送") }
             context.contentResolver.openInputStream(uri)?.use { input ->
                 var seq = 0
-                val buffer = ByteArray(32 * 1024)
+                val buffer = ByteArray(256 * 1024)
                 while (true) {
                     val read = input.read(buffer)
                     if (read <= 0) break
@@ -246,7 +250,7 @@ class FileTransferManager(
         val incoming = incomingFiles[id] ?: return
         try {
             val bytes = Base64.decode(message.optString("data"), Base64.NO_WRAP)
-            incoming.part.appendBytes(bytes)
+            incoming.output.write(bytes)
             incoming.digest.update(bytes)
             val sent = _transfers.value.firstOrNull { it.id == id }?.sentBytes ?: 0
             updateState(id) { it.copy(sentBytes = sent + bytes.size) }
@@ -260,6 +264,8 @@ class FileTransferManager(
         val id = message.optString("id")
         val incoming = incomingFiles.remove(id) ?: return
         try {
+            incoming.output.flush()
+            incoming.output.close()
             val expected = message.optLong("size", incoming.offer.size)
             val actualSize = incoming.part.length()
             val digest = incoming.digest.digest().joinToString("") { "%02x".format(it) }
@@ -290,7 +296,10 @@ class FileTransferManager(
     }
 
     private fun failIncoming(id: String, message: String) {
-        incomingFiles.remove(id)?.part?.delete()
+        incomingFiles.remove(id)?.let { incoming ->
+            runCatching { incoming.output.close() }
+            incoming.part.delete()
+        }
         updateState(id) { it.copy(status = TransferStatus.Failed, message = message) }
     }
 
@@ -336,5 +345,6 @@ class FileTransferManager(
         val offer: IncomingFileOffer,
         val part: File,
         val digest: MessageDigest,
+        val output: FileOutputStream,
     )
 }
