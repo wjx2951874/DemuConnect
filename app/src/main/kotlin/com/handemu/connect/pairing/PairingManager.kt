@@ -611,7 +611,13 @@ class PairingManager(
             val request = JSONObject(line)
             val type = request.optString("type")
             if (type == "LINK_HELLO") {
-                handleLinkIncoming(socket, reader, writer, request)
+                // 旧配对记录/密钥不一致时对方会收到拒绝，但这不是“当前用户配对失败”。
+                // 只记录日志并关闭连接，不能污染 PairPhase，否则会凭空弹出“配对失败”。
+                runCatching { handleLinkIncoming(socket, reader, writer, request) }
+                    .onFailure {
+                        DLog.i(context, "link rejected peer=${request.optString("id")}: ${it.message}")
+                        runCatching { socket.close() }
+                    }
                 return
             }
             if (session != null || !busy.compareAndSet(false, true)) {

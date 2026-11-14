@@ -315,12 +315,20 @@ private fun PairingDialog(
             }
 
             PairPhase.Error -> {
-                Text("配对失败", fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    "配对失败",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
+                )
                 Spacer(Modifier.height(8.dp))
                 Text(
                     state.message.ifBlank { "无法连接对方，请重试" },
                     fontSize = 13.sp,
                     color = MiuixTheme.colorScheme.error,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(20.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
