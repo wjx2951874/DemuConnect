@@ -570,14 +570,24 @@ private fun SettingsPage(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 12.dp)
     ) {
-        GroupTitle("Demu 账户")
+        Text(
+            "设置",
+            fontSize = 32.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 4.dp),
+        )
+        GroupTitle("Demu账户")
         Card(Modifier.fillMaxWidth()) {
             ArrowPreference(
-                title = "Demu 账户",
-                summary = if (accountState.loggedIn) {
+                title = if (accountState.loggedIn) {
                     accountState.nickname.ifBlank { accountState.username }
                 } else {
-                    "未登录"
+                    "登录 / 注册 Demu 账户"
+                },
+                summary = if (accountState.loggedIn) {
+                    "云端同步已开启 · 设备归入互联分组"
+                } else {
+                    "邮箱验证码注册，云端同步与会员功能"
                 },
                 onClick = { onOpen("账户登录") },
             )
