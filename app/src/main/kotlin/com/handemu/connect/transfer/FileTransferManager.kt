@@ -71,7 +71,7 @@ class FileTransferManager(
     private val incomingFiles = ConcurrentHashMap<String, IncomingFile>()
 
     init {
-        pairing.linkMessageHandler = { peerId, message -> onLinkMessage(peerId, message) }
+        pairing.addLinkMessageHandler { peerId, message -> onLinkMessage(peerId, message) }
     }
 
     fun sendFile(peerId: String, uri: Uri) {

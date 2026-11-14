@@ -5,6 +5,8 @@ import com.handemu.connect.account.DemuAccount
 import com.handemu.connect.account.DemuCloudDevice
 import com.handemu.connect.pairing.PairingManager
 import com.handemu.connect.transfer.FileTransferManager
+import com.handemu.connect.sync.ClipboardSyncManager
+import com.handemu.connect.sync.SmsSyncManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,6 +25,10 @@ class DemuApp : Application() {
         private set
     lateinit var transfers: FileTransferManager
         private set
+    lateinit var clipboardSync: ClipboardSyncManager
+        private set
+    lateinit var smsSync: SmsSyncManager
+        private set
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
@@ -33,6 +39,8 @@ class DemuApp : Application() {
             account.state.value.accountId.ifBlank { "local" }
         }
         transfers = FileTransferManager(this, pairing)
+        clipboardSync = ClipboardSyncManager(this, pairing)
+        smsSync = SmsSyncManager(this, pairing)
         pairing.start()
         // 登录态变化时自动把本机配对记录并入账户，并拉取账户设备。
         // 不依赖当前页面是否打开，退后台/重进也能补同步。
