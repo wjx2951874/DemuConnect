@@ -166,7 +166,7 @@ class DeviceIdentity(context: Context) {
                 .apply()
         }
         val storedName = prefs.getString("device_name", null)
-        name = if (storedName != null && storedName != Build.MODEL) {
+        name = if (storedName != null && storedName != Build.MODEL?.trim().orEmpty()) {
             storedName
         } else {
             marketingName(context).also {
