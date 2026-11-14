@@ -200,6 +200,28 @@ class PairingManager(
         if (!started) start()
     }
 
+    /** Android 16+ 本地网络权限授予后，重启发现与 NSD，避免启动时绑定失败后一直不可见。 */
+    fun refreshAfterPermission() {
+        discovered.clear()
+        publishNearby()
+        if (!started) {
+            start()
+            return
+        }
+        discoveryJob?.cancel()
+        listenerSocket?.close()
+        senderSocket?.close()
+        v6SenderSocket?.close()
+        v6ListenerSocket?.close()
+        listenerSocket = null
+        senderSocket = null
+        v6SenderSocket = null
+        v6ListenerSocket = null
+        stopNsd()
+        startDiscovery()
+        startNsd()
+    }
+
     fun requestPair(peer: DiscoveredPeer) {
         if (!busy.compareAndSet(false, true)) return
         session?.close()
@@ -310,7 +332,9 @@ class PairingManager(
                         message = "已保存配对设备",
                     )
                 }
-                current.close()
+                // 配对用的 TCP 通道已经双向认证，直接升级为信任连接，
+                // 不再等下一轮 UDP 发现，否则会短暂显示离线、也拿不到电量。
+                startLink(current.peer.id, current.socket, current.reader, current.writer)
                 session = null
                 busy.set(false)
             } catch (error: Exception) {
@@ -468,6 +492,8 @@ class PairingManager(
                 while (isActive) {
                     delay(20_000)
                     session.send(JSONObject().put("type", "PING"))
+                    // 每 20 秒双向拉一次，电量变化不需要重新打开详情页。
+                    session.send(JSONObject().put("type", "INFO_REQ"))
                 }
             } catch (_: Exception) {
                 session.close()
@@ -532,6 +558,7 @@ class PairingManager(
             network = message.optString("network", "未知网络"),
             ip = message.optString("ip", "未知"),
             model = message.optString("model", "Android 设备"),
+            updatedAt = System.currentTimeMillis(),
         )
         _remoteInfo.update { it + (peerId to info) }
     }

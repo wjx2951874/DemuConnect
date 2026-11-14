@@ -337,7 +337,7 @@ private fun PairingDialog(
                 Text("配对完成", fontSize = 18.sp, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "「$connectedName」已加入设备列表，之后靠近会自动重连。",
+                    "「$connectedName」已加入设备列表，正在同步电量和网络信息。",
                     fontSize = 13.sp,
                     color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
                 )

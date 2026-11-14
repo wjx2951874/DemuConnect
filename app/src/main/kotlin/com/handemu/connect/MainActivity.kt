@@ -144,10 +144,13 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     val pairing = remember { PairingManager(context) { account.state.value.accountId.ifBlank { "local" } } }
     val localNetworkPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { granted -> DLog.i(context, "local network permission granted=$granted") }
+    ) { granted ->
+        DLog.i(context, "local network permission granted=$granted")
+        if (granted) pairing.refreshAfterPermission()
+    }
     LaunchedEffect(Unit) {
-        // Android 16+ 的局域网权限：只声明不请求，UDP 广播/TCP 仍可能被系统拒绝。
-        if (Build.VERSION.SDK_INT >= 37 &&
+        // Android 16+ 的局域网权限：不请求时 UDP 广播/NSD 可能被系统拒绝。
+        if (Build.VERSION.SDK_INT >= 36 &&
             context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) !=
             PackageManager.PERMISSION_GRANTED
         ) {

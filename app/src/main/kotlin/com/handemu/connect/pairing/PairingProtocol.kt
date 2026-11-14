@@ -49,6 +49,7 @@ data class RemoteDeviceInfo(
     val network: String,
     val ip: String,
     val model: String,
+    val updatedAt: Long = System.currentTimeMillis(),
 )
 
 data class PairingUiState(
