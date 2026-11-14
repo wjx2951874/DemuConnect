@@ -47,7 +47,9 @@ fun AppShell(
             Modifier
                 .fillMaxSize()
                 .background(surface)
-                .then(if (glass) Modifier.layerBackdrop(glassBackdrop) else Modifier),
+                // 玻璃/悬浮/默认切换时不再反复摘挂 layerBackdrop：从启动起就保持录制，
+                // 避免部分机型在重新 attach 时直接闪退。
+                .then(if (glassAvailable()) Modifier.layerBackdrop(glassBackdrop) else Modifier),
         ) {
             content()
         }
