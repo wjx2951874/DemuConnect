@@ -616,10 +616,14 @@ class PairingManager(
             val sender = runCatching { DatagramSocket().apply { broadcast = true } }.getOrNull()
             senderSocket = sender
             v6SenderSocket = runCatching {
-                MulticastSocket().apply {
+                MulticastSocket(null).apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(InetAddress.getByName("::"), 0))
                     timeToLive = 1
                     loopbackMode = false
                 }
+            }.onFailure {
+                DLog.i(context, "IPv6 sender bind failed: ${it.message}")
             }.getOrNull()
 
             if (v4 == null && v6 == null) {
@@ -770,6 +774,14 @@ class PairingManager(
             return
         }
         nsdManager = manager
+        if (serverPort <= 0 && serverPort6 <= 0) {
+            DLog.i(context, "NSD deferred: server ports not ready")
+            scope.launch {
+                delay(600)
+                if (serverPort > 0 || serverPort6 > 0) startNsd()
+            }
+            return
+        }
         if (serverPort > 0) registerNsd(manager, NSD_TYPE_V4, serverPort, "4")
         if (serverPort6 > 0) registerNsd(manager, NSD_TYPE_V6, serverPort6, "6")
         discoverNsd(manager, NSD_TYPE_V4)
