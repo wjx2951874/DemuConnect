@@ -67,9 +67,6 @@ fun DevicesScreen(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Spacer(Modifier.height(8.dp))
-        if (onBack != null) {
-            TextButton(text = "‹ 返回", onClick = onBack)
-        }
         Button(onClick = onAdd, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))

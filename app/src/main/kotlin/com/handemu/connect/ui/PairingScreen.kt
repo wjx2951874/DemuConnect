@@ -44,6 +44,7 @@ import com.handemu.connect.pairing.PairingUiState
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -73,7 +74,6 @@ fun PairingScreen(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Spacer(Modifier.height(8.dp))
-        TextButton(text = "‹ 返回", onClick = onBack)
 
         SmallTitle("添加设备")
         Card(Modifier.fillMaxWidth()) {
@@ -95,7 +95,17 @@ fun PairingScreen(
         Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             SmallTitle("附近设备", Modifier.weight(1f))
-            TextButton(text = "刷新", onClick = { manager.refresh() })
+            IconButton(
+                onClick = { manager.refresh() },
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    Icons.Filled.Refresh,
+                    contentDescription = "刷新附近设备",
+                    tint = MiuixTheme.colorScheme.primary,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
         }
 
         if (state.nearby.isEmpty()) {

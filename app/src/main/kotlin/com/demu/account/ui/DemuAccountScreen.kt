@@ -79,6 +79,7 @@ fun DemuAccountScreen(
     showRegister: Boolean = true,
     showReset: Boolean = true,
     embedded: Boolean = false,
+    showBrandHeader: Boolean = true,
 ) {
     var mode by remember { mutableStateOf(initialMode) }
     var identifier by remember { mutableStateOf("") }
@@ -258,8 +259,10 @@ fun DemuAccountScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Spacer(Modifier.height(4.dp))
-                BrandHeader(subtitle)
-                Spacer(Modifier.height(16.dp))
+                if (showBrandHeader) {
+                    BrandHeader(subtitle)
+                    Spacer(Modifier.height(16.dp))
+                }
 
                 Card(Modifier.fillMaxWidth(), cornerRadius = 24.dp) {
                     Column(Modifier.padding(20.dp)) {
