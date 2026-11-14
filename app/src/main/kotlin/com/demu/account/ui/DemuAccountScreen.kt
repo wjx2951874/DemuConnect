@@ -242,12 +242,6 @@ fun DemuAccountScreen(
                             tint = MiuixTheme.colorScheme.onSurface,
                         )
                     }
-                    Text(
-                        "Demu 账户",
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MiuixTheme.colorScheme.onSurface,
-                    )
                 }
             } else {
                 TopAppBar(
@@ -283,7 +277,23 @@ fun DemuAccountScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Spacer(Modifier.height(4.dp))
-                if (showBrandHeader) {
+                if (compactTitle && mode == DemuAuthMode.Login) {
+                    Text(
+                        "Demu 账户",
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MiuixTheme.colorScheme.onBackground,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "登录你的 Demu 账户",
+                        fontSize = 14.sp,
+                        color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(16.dp))
+                } else if (showBrandHeader) {
                     BrandHeader(subtitle)
                     Spacer(Modifier.height(16.dp))
                 }
@@ -292,7 +302,7 @@ fun DemuAccountScreen(
                     Column(Modifier.padding(20.dp)) {
                 Text(
                     text = when (mode) {
-                        DemuAuthMode.Login -> "登录Demu账户"
+                        DemuAuthMode.Login -> "登录你的 Demu 账户"
                         DemuAuthMode.Register -> "注册Demu账户"
                         DemuAuthMode.Reset -> "重置密码"
                     },
