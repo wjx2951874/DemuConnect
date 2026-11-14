@@ -1,5 +1,18 @@
 package com.handemu.connect.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -26,6 +40,7 @@ import com.handemu.connect.pairing.PairedPeer
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -39,8 +54,10 @@ fun DevicesScreen(
     peers: List<PairedPeer>,
     loggedIn: Boolean,
     onAdd: () -> Unit,
+    onDelete: (PairedPeer) -> Unit,
     onBack: (() -> Unit)? = null,
 ) {
+    var pendingDelete by remember { mutableStateOf<PairedPeer?>(null) }
     Column(
         Modifier
             .fillMaxSize()
@@ -60,7 +77,7 @@ fun DevicesScreen(
         }
         Spacer(Modifier.height(8.dp))
 
-        SmallTitle(if (loggedIn) "互联分组" else "本机配对")
+        SmallTitle("已配对设备")
         if (peers.isEmpty()) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
@@ -104,16 +121,87 @@ fun DevicesScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Text(
-                            if (peer.owner == "local") "本机" else "互联",
-                            fontSize = 11.sp,
-                            color = MiuixTheme.colorScheme.primary,
-                        )
+                        IconButton(
+                            onClick = { pendingDelete = peer },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.Delete,
+                                contentDescription = "删除设备",
+                                tint = MiuixTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
             }
         }
         Spacer(Modifier.height(8.dp))
+    }
+
+    pendingDelete?.let { peer ->
+        DeleteDeviceDialog(
+            name = peer.name.ifBlank { "Android 设备" },
+            onDismiss = { pendingDelete = null },
+            onConfirm = {
+                onDelete(peer)
+                pendingDelete = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun DeleteDeviceDialog(
+    name: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.42f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Card(
+                Modifier
+                    .padding(horizontal = 32.dp)
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {},
+            ) {
+                Column(
+                    Modifier.padding(horizontal = 24.dp, vertical = 22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("删除设备", fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "确定移除「$name」吗？移除后需要重新配对才能自动连接。",
+                        fontSize = 13.sp,
+                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                    )
+                    Spacer(Modifier.height(18.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TextButton(text = "取消", onClick = onDismiss, modifier = Modifier.weight(1f))
+                        Button(onClick = onConfirm, modifier = Modifier.weight(1f)) {
+                            Text("删除")
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
