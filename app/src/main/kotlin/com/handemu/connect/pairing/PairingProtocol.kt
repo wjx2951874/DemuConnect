@@ -165,10 +165,47 @@ class DeviceIdentity(context: Context) {
                 .putString("device_id", id)
                 .apply()
         }
-        name = prefs.getString("device_name", null)
-            ?: (Build.MODEL?.trim().takeUnless { it.isNullOrEmpty() } ?: "Android 设备").also {
+        val storedName = prefs.getString("device_name", null)
+        name = if (storedName != null && storedName != Build.MODEL) {
+            storedName
+        } else {
+            marketingName(context).also {
                 prefs.edit().putString("device_name", it).apply()
             }
+        }
+    }
+
+    /** 优先取系统市场名（小米 HyperOS 的 ro.product.marketname），其次机型映射，最后才用型号串号。 */
+    private fun marketingName(context: Context): String {
+        val model = Build.MODEL?.trim().orEmpty()
+        val globalName = runCatching {
+            android.provider.Settings.Global.getString(
+                context.contentResolver,
+                android.provider.Settings.Global.DEVICE_NAME,
+            )
+        }.getOrNull()?.trim().orEmpty()
+        val marketName = systemProperty("ro.product.marketname")
+            ?: systemProperty("ro.product.vendor.marketname")
+            ?: systemProperty("ro.product.model")
+        val mapped = MODEL_NAMES.entries.firstOrNull { model.startsWith(it.key, ignoreCase = true) }?.value
+        return listOf(globalName, marketName, mapped, model)
+            .firstOrNull { it.isNotBlank() && it != "Android" }
+            ?: "Android 设备"
+    }
+
+    private fun systemProperty(key: String): String? = runCatching {
+        val clazz = Class.forName("android.os.SystemProperties")
+        val get = clazz.getMethod("get", String::class.java)
+        (get.invoke(null, key) as? String)?.trim().takeUnless { it.isNullOrBlank() }
+    }.getOrNull()
+
+    private companion object {
+        // 只补常见的小米/红米型号；读不到市场名时至少不把串号直接丢给用户。
+        val MODEL_NAMES = mapOf(
+            "24129PN74" to "小米 15",
+            "23127PN0" to "小米 14",
+            "23049RAD8" to "Redmi Note 12 Turbo",
+        )
     }
 
     private fun decodePrivate(text: String): PrivateKey =
@@ -209,6 +246,10 @@ class PeerStore(context: Context) {
                 }
             }
         }.getOrDefault(emptyList())
+    }
+
+    fun remove(peerId: String) {
+        save(load().filterNot { it.id == peerId })
     }
 
     fun upsert(peer: PairedPeer) {

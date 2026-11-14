@@ -81,8 +81,20 @@ class PairingManager(
     private var session: PairSession? = null
     private val busy = AtomicBoolean(false)
     private var started = false
+    /** 删除设备后通知外部（登录时同时删云端记录）。 */
+    var onPeerRemoved: ((String) -> Unit)? = null
 
     fun loadPeers(): List<PairedPeer> = _peers.value
+
+    fun removePeer(peerId: String) {
+        links.remove(peerId)?.close()
+        store.remove(peerId)
+        discovered.remove(peerId)
+        _connected.value = _connected.value - peerId
+        _peers.value = store.load()
+        publishNearby()
+        onPeerRemoved?.invoke(peerId)
+    }
 
     fun moveLocalTo(owner: String) {
         store.moveLocalTo(owner)

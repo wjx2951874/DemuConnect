@@ -45,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +86,7 @@ import com.handemu.connect.ui.AppShell
 import com.handemu.connect.ui.BAR_DEFAULT
 import com.handemu.connect.ui.BAR_FLOATING
 import com.handemu.connect.ui.BAR_GLASS
+import kotlinx.coroutines.launch
 import com.handemu.connect.ui.DevicesScreen
 import com.handemu.connect.ui.PairingScreen
 
@@ -149,6 +151,15 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     // 未登录时不显示首页：只有设备和设置两个入口。
     val tabs = if (accountState.loggedIn) bottomTabs else bottomTabs.drop(1)
     val tabIndex = if (accountState.loggedIn) tab else (tab - 1).coerceAtLeast(0)
+    val appScope = rememberCoroutineScope()
+    pairing.onPeerRemoved = { peerId ->
+        if (accountState.loggedIn) {
+            appScope.launch {
+                runCatching { account.removeCloudDevice(peerId) }
+                    .onFailure { DLog.i(context, "cloud device delete failed: ${it.message}") }
+            }
+        }
+    }
     val visiblePeers = peers.filter { peer ->
         if (accountState.loggedIn) {
             peer.owner == accountState.accountId || peer.owner == "local"
@@ -240,6 +251,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         peers = visiblePeers,
                         loggedIn = accountState.loggedIn,
                         onAdd = { detail = "添加设备" },
+                        onDelete = { peer -> pairing.removePeer(peer.id) },
                         onBack = { detail = null },
                     )
                 } else if (detail != null) {
@@ -256,12 +268,14 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                             peers = visiblePeers,
                             loggedIn = false,
                             onAdd = { detail = "添加设备" },
+                            onDelete = { peer -> pairing.removePeer(peer.id) },
                         )
                     }
                     1 -> DevicesPage(
                         peers = visiblePeers,
                         loggedIn = accountState.loggedIn,
                         onAdd = { detail = "添加设备" },
+                        onDelete = { peer -> pairing.removePeer(peer.id) },
                     )
                     else -> SettingsPage(
                         barMode = barMode,
@@ -440,8 +454,9 @@ private fun DevicesPage(
     peers: List<com.handemu.connect.pairing.PairedPeer>,
     loggedIn: Boolean,
     onAdd: () -> Unit,
+    onDelete: (com.handemu.connect.pairing.PairedPeer) -> Unit,
 ) {
-    DevicesScreen(peers = peers, loggedIn = loggedIn, onAdd = onAdd)
+    DevicesScreen(peers = peers, loggedIn = loggedIn, onAdd = onAdd, onDelete = onDelete)
 }
 
 @Composable
