@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
@@ -197,6 +198,8 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
         }
     }
     val topBarScroll = MiuixScrollBehavior()
+    // 二级页系统返回：优先回上级页面，不再直接 finish 整个 Activity。
+    BackHandler(enabled = detail != null) { detail = null }
 
     Scaffold(
         modifier = Modifier.nestedScroll(topBarScroll.nestedScrollConnection),
@@ -724,9 +727,7 @@ private fun SecondaryPage(title: String, onBack: () -> Unit) {
             .padding(horizontal = 12.dp)
             .padding(bottom = 24.dp)
     ) {
-        Spacer(Modifier.height(8.dp))
-        TextButton(text = "‹ 返回", onClick = onBack)
-        SmallTitle(title)
+        Spacer(Modifier.height(12.dp))
         Card(Modifier.fillMaxWidth()) {
             Column {
                 when (title) {
