@@ -72,6 +72,7 @@ import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 import com.handemu.connect.account.DemuAccount
+import com.handemu.connect.account.DemuCloudDevice
 import com.handemu.connect.account.DemuAccountState
 import com.handemu.connect.pairing.PairedPeer
 import com.handemu.connect.pairing.PairingManager
@@ -142,8 +143,28 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     LaunchedEffect(accountState.loggedIn, accountState.accountId) {
         if (accountState.loggedIn && accountState.accountId.isNotBlank()) {
             pairing.moveLocalTo(accountState.accountId)
+            runCatching { pairing.mergeCloudDevices(account.listCloudDevices()) }
+                .onFailure { DLog.i(context, "cloud devices pull failed: ${it.message}") }
         } else if (!accountState.loggedIn && tab == 0) {
             tab = 1
+        }
+    }
+    LaunchedEffect(accountState.loggedIn, accountState.accountId, visiblePeers) {
+        if (accountState.loggedIn && visiblePeers.isNotEmpty()) {
+            runCatching {
+                account.syncCloudDevices(
+                    visiblePeers.map { peer ->
+                        DemuCloudDevice(
+                            id = peer.id,
+                            name = peer.name,
+                            publicKey = peer.publicKey,
+                            lastIp = peer.lastIp,
+                            lastPort = peer.lastPort,
+                            pairedAt = peer.pairedAt,
+                        )
+                    }
+                )
+            }.onFailure { DLog.i(context, "cloud devices sync failed: ${it.message}") }
         }
     }
     val topBarScroll = MiuixScrollBehavior()
