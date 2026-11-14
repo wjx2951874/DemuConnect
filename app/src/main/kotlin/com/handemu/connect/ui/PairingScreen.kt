@@ -17,7 +17,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,11 +43,6 @@ fun PairingScreen(
     onBack: () -> Unit,
 ) {
     val state by manager.state.collectAsState()
-
-    DisposableEffect(manager) {
-        manager.start()
-        onDispose { manager.stop() }
-    }
 
     Column(
         Modifier
@@ -134,7 +128,7 @@ fun PairingScreen(
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                "${peer.ip}:${peer.port}",
+                                "${peer.ip}:${if (peer.port6 > 0) peer.port6 else peer.port}",
                                 fontSize = 11.sp,
                                 color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
                             )

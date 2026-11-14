@@ -5,6 +5,7 @@ import android.os.Build
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.InetAddress
 import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
@@ -25,6 +26,8 @@ data class DiscoveredPeer(
     val publicKey: String,
     val ip: String,
     val port: Int,
+    val port6: Int = 0,
+    val address: InetAddress? = null,
 )
 
 data class PairedPeer(
