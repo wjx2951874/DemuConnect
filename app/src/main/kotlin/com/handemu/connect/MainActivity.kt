@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
@@ -121,6 +122,11 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     val context = LocalContext.current.applicationContext
     val account = remember { DemuAccount(context) }
     val pairing = remember { PairingManager(context) { account.state.value.accountId.ifBlank { "local" } } }
+    DisposableEffect(pairing) {
+        // 配对发现/监听跟着应用生命周期走，不再只在配对页里开。
+        pairing.start()
+        onDispose { pairing.stop() }
+    }
     val accountState by account.state.collectAsState()
     val peers by pairing.peers.collectAsState()
     // 未登录时不显示首页：只有设备和设置两个入口。
