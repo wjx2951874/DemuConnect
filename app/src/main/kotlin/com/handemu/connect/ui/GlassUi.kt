@@ -32,6 +32,7 @@ fun AppShell(
     selected: Int,
     tabs: List<Pair<String, ImageVector>>,
     onSelect: (Int) -> Unit,
+    showBar: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val surface = MiuixTheme.colorScheme.surface
@@ -50,15 +51,17 @@ fun AppShell(
         ) {
             content()
         }
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-            LiquidNavBar(
-                selectedTabIndex = selected,
-                onTabSelected = onSelect,
-                items = tabs.map { it.second to it.first },
-                floatEnabled = barMode != BAR_DEFAULT,
-                glassEnabled = glass,
-                backdrop = if (glass) glassBackdrop else null,
-            )
+        if (showBar) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                LiquidNavBar(
+                    selectedTabIndex = selected,
+                    onTabSelected = onSelect,
+                    items = tabs.map { it.second to it.first },
+                    floatEnabled = barMode != BAR_DEFAULT,
+                    glassEnabled = glass,
+                    backdrop = if (glass) glassBackdrop else null,
+                )
+            }
         }
     }
 }

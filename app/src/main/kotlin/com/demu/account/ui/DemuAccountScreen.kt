@@ -80,6 +80,7 @@ fun DemuAccountScreen(
     showReset: Boolean = true,
     embedded: Boolean = false,
     showBrandHeader: Boolean = true,
+    compactTitle: Boolean = false,
 ) {
     var mode by remember { mutableStateOf(initialMode) }
     var identifier by remember { mutableStateOf("") }
@@ -229,7 +230,7 @@ fun DemuAccountScreen(
         if (!embedded) {
             TopAppBar(
                 title = "Demu 账户",
-                largeTitle = "Demu 账户",
+                largeTitle = if (compactTitle) null else "Demu 账户",
                 scrollBehavior = scroll,
                 navigationIcon = {
                     IconButton(onClick = onClose) {
