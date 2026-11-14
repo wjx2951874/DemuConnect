@@ -153,25 +153,29 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
             modifier = Modifier.nestedScroll(topBarScroll.nestedScrollConnection),
             containerColor = MiuixTheme.colorScheme.surface,
             topBar = {
-                TopAppBar(
-                    title = detail ?: bottomTabs[tab].first,
-                    largeTitle = detail ?: bottomTabs[tab].first,
-                    color = MiuixTheme.colorScheme.surface,
-                    titleColor = MiuixTheme.colorScheme.onSurface,
-                    largeTitleColor = MiuixTheme.colorScheme.onSurface,
-                    scrollBehavior = topBarScroll,
-                    navigationIcon = {
-                        if (detail != null) {
-                            IconButton(onClick = { detail = null }) {
-                                Icon(
-                                    imageVector = MiuixIcons.Back,
-                                    contentDescription = "返回",
-                                    tint = MiuixTheme.colorScheme.onSurface,
-                                )
+                // 账户页使用共享 DemuAccountPage / DemuAccountScreen 自带的 TopAppBar，
+                // 外层不再叠一层，避免双标题栏。
+                if (detail != "账户登录") {
+                    TopAppBar(
+                        title = detail ?: bottomTabs[tab].first,
+                        largeTitle = detail ?: bottomTabs[tab].first,
+                        color = MiuixTheme.colorScheme.surface,
+                        titleColor = MiuixTheme.colorScheme.onSurface,
+                        largeTitleColor = MiuixTheme.colorScheme.onSurface,
+                        scrollBehavior = topBarScroll,
+                        navigationIcon = {
+                            if (detail != null) {
+                                IconButton(onClick = { detail = null }) {
+                                    Icon(
+                                        imageVector = MiuixIcons.Back,
+                                        contentDescription = "返回",
+                                        tint = MiuixTheme.colorScheme.onSurface,
+                                    )
+                                }
                             }
-                        }
-                    },
-                )
+                        },
+                    )
+                }
             },
         ) { innerPadding ->
             val glassBackdrop = LocalGlassBackdrop.current
