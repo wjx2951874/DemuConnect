@@ -228,11 +228,13 @@ fun DemuAccountScreen(
     ) {
         val scroll = MiuixScrollBehavior()
         if (!embedded) {
-            TopAppBar(
-                title = "Demu 账户",
-                largeTitle = if (compactTitle) null else "Demu 账户",
-                scrollBehavior = scroll,
-                navigationIcon = {
+            if (compactTitle) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 4.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     IconButton(onClick = onClose) {
                         Icon(
                             imageVector = MiuixIcons.Back,
@@ -240,8 +242,29 @@ fun DemuAccountScreen(
                             tint = MiuixTheme.colorScheme.onSurface,
                         )
                     }
-                },
-            )
+                    Text(
+                        "Demu 账户",
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MiuixTheme.colorScheme.onSurface,
+                    )
+                }
+            } else {
+                TopAppBar(
+                    title = "Demu 账户",
+                    largeTitle = "Demu 账户",
+                    scrollBehavior = scroll,
+                    navigationIcon = {
+                        IconButton(onClick = onClose) {
+                            Icon(
+                                imageVector = MiuixIcons.Back,
+                                contentDescription = "返回",
+                                tint = MiuixTheme.colorScheme.onSurface,
+                            )
+                        }
+                    },
+                )
+            }
         }
 
         Box(
