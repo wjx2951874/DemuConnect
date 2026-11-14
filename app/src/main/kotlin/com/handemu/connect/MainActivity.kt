@@ -348,11 +348,10 @@ private fun SheetPickerPreference(
             }
             Spacer(Modifier.height(10.dp))
             TextButton(
+                text = "取消",
                 onClick = { expanded = false },
                 modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("取消")
-            }
+            )
         }
     }
 }
