@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowRight
@@ -87,6 +88,7 @@ import com.handemu.connect.ui.BAR_DEFAULT
 import com.handemu.connect.ui.BAR_FLOATING
 import com.handemu.connect.ui.BAR_GLASS
 import kotlinx.coroutines.launch
+import com.handemu.connect.ui.DemuBottomSheet
 import com.handemu.connect.ui.DevicesScreen
 import com.handemu.connect.ui.PairingScreen
 
@@ -288,6 +290,68 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         onOpen = { detail = it },
                     )
                 }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun SheetPickerPreference(
+    title: String,
+    summary: String,
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    ArrowPreference(
+        title = title,
+        summary = summary,
+        onClick = { expanded = true },
+    )
+    if (expanded) {
+        DemuBottomSheet(onDismiss = { expanded = false }) {
+            Text(
+                title,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MiuixTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(6.dp))
+            options.forEachIndexed { index, option ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onSelect(index)
+                            expanded = false
+                        }
+                        .padding(vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        option,
+                        modifier = Modifier.weight(1f),
+                        fontSize = 16.sp,
+                        color = MiuixTheme.colorScheme.onSurface,
+                    )
+                    if (index == selectedIndex) {
+                        Icon(
+                            Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = MiuixTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            TextButton(
+                onClick = { expanded = false },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("取消")
             }
         }
     }
@@ -579,18 +643,12 @@ private fun SettingsPage(
                 val themeOptions = listOf("跟随系统", "浅色", "深色")
                 val themeValues = listOf("system", "light", "dark")
                 val themeIndex = themeValues.indexOf(themeMode).coerceAtLeast(0)
-                OverlaySpinnerPreference(
+                SheetPickerPreference(
                     title = "界面外观",
                     summary = themeOptions[themeIndex],
-                    items = themeOptions.mapIndexed { index, label ->
-                        DropdownItem(
-                            text = label,
-                            selected = index == themeIndex,
-                            onClick = { onThemeModeChange(themeValues[index]) },
-                        )
-                    },
+                    options = themeOptions,
                     selectedIndex = themeIndex,
-                    onSelectedIndexChange = { onThemeModeChange(themeValues[it]) },
+                    onSelect = { onThemeModeChange(themeValues[it]) },
                 )
 
                 val barOptions = if (Build.VERSION.SDK_INT >= 33) {
@@ -604,22 +662,12 @@ private fun SettingsPage(
                     listOf(BAR_FLOATING, BAR_DEFAULT)
                 }
                 val barIndex = barValues.indexOf(barMode).coerceAtLeast(0)
-                OverlaySpinnerPreference(
+                SheetPickerPreference(
                     title = "底栏形态",
-                    summary = if (Build.VERSION.SDK_INT >= 33) {
-                        "柔光玻璃带背景模糊；悬浮为胶囊样式"
-                    } else {
-                        "当前系统低于 Android 13，不提供柔光玻璃"
-                    },
-                    items = barOptions.mapIndexed { index, label ->
-                        DropdownItem(
-                            text = label,
-                            selected = index == barIndex,
-                            onClick = { onBarModeChange(barValues[index]) },
-                        )
-                    },
+                    summary = barOptions[barIndex],
+                    options = barOptions,
                     selectedIndex = barIndex,
-                    onSelectedIndexChange = { onBarModeChange(barValues[it]) },
+                    onSelect = { onBarModeChange(barValues[it]) },
                 )
             }
         }
