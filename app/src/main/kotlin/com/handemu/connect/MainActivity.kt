@@ -68,7 +68,9 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.OverlaySpinnerPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -483,20 +485,7 @@ private fun SettingsPage(
     onOpen: (String) -> Unit,
 ) {
     var smsForwardEnabled by remember { mutableStateOf(false) }
-    var settingsPicker by remember { mutableStateOf<String?>(null) }
     val ctx = LocalContext.current
-    val themeOptions = listOf("跟随系统", "浅色", "深色")
-    val themeValues = listOf("system", "light", "dark")
-    val barOptions = if (Build.VERSION.SDK_INT >= 33) {
-        listOf("柔光玻璃", "悬浮", "默认")
-    } else {
-        listOf("悬浮", "默认")
-    }
-    val barValues = if (Build.VERSION.SDK_INT >= 33) {
-        listOf(BAR_GLASS, BAR_FLOATING, BAR_DEFAULT)
-    } else {
-        listOf(BAR_FLOATING, BAR_DEFAULT)
-    }
 
     Column(
         Modifier
@@ -593,17 +582,52 @@ private fun SettingsPage(
         GroupTitle("主题")
         Card(Modifier.fillMaxWidth()) {
             Column {
+                // 外观：跟随系统 / 浅色 / 深色（页内 Overlay 气泡，Scaffold 默认宿主托管）
+                val themeOptions = listOf("跟随系统", "浅色", "深色")
+                val themeValues = listOf("system", "light", "dark")
                 val themeIndex = themeValues.indexOf(themeMode).coerceAtLeast(0)
-                ArrowPreference(
+                OverlaySpinnerPreference(
                     title = "界面外观",
-                    summary = themeOptions[themeIndex],
-                    onClick = { settingsPicker = "theme" },
+                    summary = "可单独设置App的界面外观",
+                    items = themeOptions.mapIndexed { i, label ->
+                        DropdownItem(
+                            text = label,
+                            selected = i == themeIndex,
+                            onClick = { onThemeModeChange(themeValues[i]) },
+                        )
+                    },
+                    selectedIndex = themeIndex,
+                    onSelectedIndexChange = { i -> onThemeModeChange(themeValues[i]) },
                 )
+
+                // 底栏形态：默认 / 悬浮 / 液态玻璃（外观同款 OverlaySpinnerPreference 勾选式）
+                val barOptions = if (Build.VERSION.SDK_INT >= 33) {
+                    listOf("柔光玻璃", "悬浮", "默认")
+                } else {
+                    listOf("悬浮", "默认")
+                }
+                val barValues = if (Build.VERSION.SDK_INT >= 33) {
+                    listOf(BAR_GLASS, BAR_FLOATING, BAR_DEFAULT)
+                } else {
+                    listOf(BAR_FLOATING, BAR_DEFAULT)
+                }
                 val barIndex = barValues.indexOf(barMode).coerceAtLeast(0)
-                ArrowPreference(
+                OverlaySpinnerPreference(
                     title = "底栏形态",
-                    summary = barOptions[barIndex],
-                    onClick = { settingsPicker = "bar" },
+                    summary = if (Build.VERSION.SDK_INT >= 33) {
+                        "柔光玻璃带模糊背景，悬浮为胶囊样式"
+                    } else {
+                        "悬浮导航栏为胶囊样式"
+                    },
+                    items = barOptions.mapIndexed { i, label ->
+                        DropdownItem(
+                            text = label,
+                            selected = i == barIndex,
+                            onClick = { onBarModeChange(barValues[i]) },
+                        )
+                    },
+                    selectedIndex = barIndex,
+                    onSelectedIndexChange = { i -> onBarModeChange(barValues[i]) },
                 )
             }
         }
@@ -634,71 +658,6 @@ private fun SettingsPage(
 
         Spacer(Modifier.height(16.dp))
 
-        settingsPicker?.let { picker ->
-            val isTheme = picker == "theme"
-            val labels = if (isTheme) themeOptions else barOptions
-            val values = if (isTheme) themeValues else barValues
-            val selected = if (isTheme) {
-                themeValues.indexOf(themeMode).coerceAtLeast(0)
-            } else {
-                barValues.indexOf(barMode).coerceAtLeast(0)
-            }
-            DemuBottomSheet(onDismiss = { settingsPicker = null }) {
-                Text(
-                    if (isTheme) "界面外观" else "底栏形态",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MiuixTheme.colorScheme.onBackground,
-                )
-                Spacer(Modifier.height(10.dp))
-                labels.forEachIndexed { index, label ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(
-                                if (index == selected) {
-                                    MiuixTheme.colorScheme.primary.copy(alpha = 0.10f)
-                                } else {
-                                    Color.Transparent
-                                },
-                                RoundedCornerShape(16.dp),
-                            )
-                            .clickable {
-                                if (isTheme) {
-                                    onThemeModeChange(values[index] as String)
-                                } else {
-                                    onBarModeChange(values[index] as Int)
-                                }
-                                settingsPicker = null
-                            }
-                            .padding(horizontal = 14.dp, vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            label,
-                            fontSize = 16.sp,
-                            color = MiuixTheme.colorScheme.onBackground,
-                        )
-                        Spacer(Modifier.weight(1f))
-                        if (index == selected) {
-                            Icon(
-                                Icons.Filled.Check,
-                                contentDescription = null,
-                                tint = MiuixTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                    if (index != labels.lastIndex) Spacer(Modifier.height(4.dp))
-                }
-                Spacer(Modifier.height(8.dp))
-                TextButton(
-                    text = "取消",
-                    onClick = { settingsPicker = null },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
     }
 }
 
