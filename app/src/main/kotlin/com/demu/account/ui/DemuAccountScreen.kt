@@ -276,24 +276,8 @@ fun DemuAccountScreen(
                     .padding(top = 4.dp, bottom = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Spacer(Modifier.height(4.dp))
-                if (compactTitle && mode == DemuAuthMode.Login) {
-                    Text(
-                        "Demu 账户",
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MiuixTheme.colorScheme.onBackground,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "登录你的 Demu 账户",
-                        fontSize = 14.sp,
-                        color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.55f),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(16.dp))
-                } else if (showBrandHeader) {
+                Spacer(Modifier.height(if (compactTitle) 12.dp else 4.dp))
+                if (!compactTitle && showBrandHeader) {
                     BrandHeader(subtitle)
                     Spacer(Modifier.height(16.dp))
                 }

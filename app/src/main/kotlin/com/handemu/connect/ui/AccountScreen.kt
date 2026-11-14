@@ -41,8 +41,8 @@ fun AccountScreen(
         DemuAccountScreen(
             api = ConnectAuthApi(account),
             embedded = false,
-            showRegister = false,
-            showReset = false,
+            showRegister = true,
+            showReset = true,
             showBrandHeader = false,
             compactTitle = true,
             subtitle = "登录后设备归入 Demu 账户的互联分组；不登录也能局域网配对",
@@ -52,16 +52,13 @@ fun AccountScreen(
     }
 }
 
-/**
- * Connect 只开放登录。注册、找回密码走 account.handemu.com 网页，
- * 不在配对工具里塞完整账户流程。
- */
+/** Connect 登录页直接接入注册与找回密码，不再跳网页。 */
 private class ConnectAuthApi(private val account: DemuAccount) : DemuAuthApi {
     override suspend fun login(identifier: String, password: String): DemuAuthSession =
         account.loginSession(identifier, password)
 
     override suspend fun sendCode(email: String) {
-        error("请在 account.handemu.com 网页注册")
+        account.sendCode(email)
     }
 
     override suspend fun register(
@@ -70,12 +67,12 @@ private class ConnectAuthApi(private val account: DemuAccount) : DemuAuthApi {
         username: String,
         code: String,
         nickname: String,
-    ): DemuAuthSession = error("请在 account.handemu.com 网页注册")
+    ): DemuAuthSession = account.register(email, password, username, code, nickname)
 
     override suspend fun forgotCode(identifier: String) {
-        error("请在 account.handemu.com 网页找回密码")
+        account.forgotCode(identifier)
     }
 
     override suspend fun resetPassword(identifier: String, code: String, password: String): DemuAuthSession =
-        error("请在 account.handemu.com 网页找回密码")
+        account.resetPassword(identifier, code, password)
 }
