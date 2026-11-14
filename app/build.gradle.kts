@@ -19,11 +19,20 @@ android {
         compose = true
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = rootProject.file("keystore/demu-release.jks")
+            storePassword = "***REMOVED***"
+            keyAlias = "demu"
+            keyPassword = "***REMOVED***"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

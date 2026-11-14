@@ -4,6 +4,8 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -123,6 +125,18 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     val context = LocalContext.current.applicationContext
     val account = remember { DemuAccount(context) }
     val pairing = remember { PairingManager(context) { account.state.value.accountId.ifBlank { "local" } } }
+    val localNetworkPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> DLog.i(context, "local network permission granted=$granted") }
+    LaunchedEffect(Unit) {
+        // Android 16+ 的局域网权限：只声明不请求，UDP 广播/TCP 仍可能被系统拒绝。
+        if (Build.VERSION.SDK_INT >= 37 &&
+            context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            localNetworkPermission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+        }
+    }
     DisposableEffect(pairing) {
         // 配对发现/监听跟着应用生命周期走，不再只在配对页里开。
         pairing.start()

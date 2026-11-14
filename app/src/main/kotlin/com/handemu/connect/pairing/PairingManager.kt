@@ -655,7 +655,7 @@ class PairingManager(
             val group = InetAddress.getByName(IPV6_GROUP)
             val socket = MulticastSocket(null).apply {
                 reuseAddress = true
-                bind(InetSocketAddress(DISCOVERY_PORT_V6))
+                bind(InetSocketAddress(InetAddress.getByName("::"), DISCOVERY_PORT_V6))
                 soTimeout = 1_200
                 timeToLive = 1
             }
