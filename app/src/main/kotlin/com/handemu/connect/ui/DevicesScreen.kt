@@ -131,10 +131,20 @@ fun DevicesScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Spacer(Modifier.height(3.dp))
+                            val isConnected = connected.contains(peer.id)
+                            val info = infos[peer.id]
+                            val batteryText = info?.let {
+                                "${it.battery}%${if (it.charging) " · 充电中" else ""}"
+                            }
                             Text(
-                                if (connected.contains(peer.id)) "已连接 · 点击查看设备信息" else "离线 · 长按删除",
+                                when {
+                                    isConnected && batteryText != null -> "已连接 · $batteryText"
+                                    isConnected -> "已连接 · 正在同步电量"
+                                    batteryText != null -> "离线 · 上次 $batteryText"
+                                    else -> "离线 · 长按删除"
+                                },
                                 fontSize = 11.sp,
-                                color = if (connected.contains(peer.id)) {
+                                color = if (isConnected) {
                                     MiuixTheme.colorScheme.primary
                                 } else {
                                     MiuixTheme.colorScheme.onSurface.copy(alpha = 0.52f)
@@ -289,6 +299,12 @@ private fun DeviceDetailSheet(
                     InfoRow("IP 地址", info.ip)
                     Spacer(Modifier.height(10.dp))
                     InfoRow("设备型号", info.model)
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "信息更新于 ${formatTime(info.updatedAt)}",
+                        fontSize = 11.sp,
+                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                    )
                 }
             }
         }
@@ -350,4 +366,9 @@ private fun DeleteDeviceSheet(
 private fun formatDate(millis: Long): String {
     if (millis <= 0) return "未知时间"
     return SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date(millis))
+}
+
+private fun formatTime(millis: Long): String {
+    if (millis <= 0) return "未知时间"
+    return SimpleDateFormat("HH:mm:ss", Locale.CHINA).format(Date(millis))
 }
