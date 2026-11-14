@@ -89,8 +89,21 @@ class PairingManager(
     /** 删除设备后通知外部（登录时同时删云端记录）。 */
     var onPeerRemoved: ((String) -> Unit)? = null
 
-    /** 文件/剪贴板等上层协议的消息入口，由 FileTransferManager 注册。 */
-    var linkMessageHandler: ((String, JSONObject) -> Unit)? = null
+    // 文件、剪贴板、短信等多个上层协议共用同一条链路，按注册顺序分发。
+    private val linkMessageHandlers = java.util.concurrent.CopyOnWriteArrayList<(String, JSONObject) -> Unit>()
+    private val linkConnectedListeners = java.util.concurrent.CopyOnWriteArrayList<(String) -> Unit>()
+
+    fun addLinkMessageHandler(handler: (String, JSONObject) -> Unit) {
+        linkMessageHandlers.add(handler)
+    }
+
+    fun addLinkConnectedListener(listener: (String) -> Unit) {
+        linkConnectedListeners.add(listener)
+    }
+
+    fun sendToAll(message: JSONObject): Int = connectedPeers().count { sendToPeer(it, message) }
+
+    fun connectedPeers(): List<String> = links.keys.toList()
 
     fun loadPeers(): List<PairedPeer> = _peers.value
 
@@ -490,6 +503,9 @@ class PairingManager(
         val session = LinkSession(socket, reader, writer)
         links.put(peerId, session)?.close()
         _connected.update { it + peerId }
+        linkConnectedListeners.forEach { listener ->
+            runCatching { listener(peerId) }
+        }
         scope.launch {
             delay(150)
             requestDeviceInfo(peerId)
@@ -515,7 +531,10 @@ class PairingManager(
                         "PING" -> session.send(JSONObject().put("type", "PONG"))
                         "INFO_REQ" -> session.send(localInfoPayload())
                         "INFO_RES" -> applyRemoteInfo(peerId, message)
-                        else -> linkMessageHandler?.invoke(peerId, message)
+                        else -> linkMessageHandlers.forEach { handler ->
+                            runCatching { handler(peerId, message) }
+                                .onFailure { DLog.i(context, "link handler failed: ${it.message}") }
+                        }
                     }
                 }
             } catch (_: Exception) {

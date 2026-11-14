@@ -1,6 +1,8 @@
 package com.handemu.connect
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -87,6 +89,7 @@ import com.handemu.connect.account.DemuAccountState
 import com.handemu.connect.pairing.PairedPeer
 import com.handemu.connect.transfer.FileTransferState
 import com.handemu.connect.transfer.IncomingFileOffer
+import com.handemu.connect.sync.SyncedSms
 import com.handemu.connect.pairing.PairingManager
 import com.handemu.connect.ui.AccountScreen
 import com.handemu.connect.ui.AppShell
@@ -160,6 +163,13 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted -> DLog.i(context, "notification permission granted=$granted") }
+    var smsGranted by remember { mutableStateOf(app.smsSync.hasPermission()) }
+    val smsPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        smsGranted = result[Manifest.permission.READ_SMS] == true
+        if (smsGranted) app.smsSync.refresh()
+    }
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
@@ -181,6 +191,25 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     val connectedPeers by pairing.connected.collectAsState()
     val fileTransfers by app.transfers.transfers.collectAsState()
     val incomingFile by app.transfers.incoming.collectAsState()
+    val smsMessages by app.smsSync.messages.collectAsState()
+    val smsEnabled by app.smsSync.enabled.collectAsState()
+    val clipboardEnabled by app.clipboardSync.enabled.collectAsState()
+    LaunchedEffect(Unit) {
+        if (app.smsSync.hasPermission()) app.smsSync.refresh()
+    }
+    // Android 10 起后台读剪贴板受限，监听放在前台 Activity 的组合生命周期里。
+    DisposableEffect(Unit) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val listener = ClipboardManager.OnPrimaryClipChangedListener {
+            val text = runCatching {
+                clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
+            }.getOrNull().orEmpty()
+            if (text.isNotBlank()) app.clipboardSync.onLocalClipboard(text)
+        }
+        clipboard.addPrimaryClipChangedListener(listener)
+        onDispose { clipboard.removePrimaryClipChangedListener(listener) }
+    }
+
     // 未登录也保留首页入口：首页 / 设备 / 设置。
     val tabs = bottomTabs
     val tabIndex = tab
@@ -295,11 +324,22 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         onBack = { detail = null },
                     )
                 } else if (detail != null) {
-                    SecondaryPage(detail!!, onBack = { detail = null })
+                    SecondaryPage(
+                        title = detail!!,
+                        onBack = { detail = null },
+                        smsMessages = smsMessages,
+                        smsEnabled = smsEnabled,
+                        smsGranted = smsGranted,
+                        onRequestSmsPermission = {
+                            smsPermission.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS))
+                        },
+                        onRefreshSms = { app.smsSync.refresh() },
+                    )
                 } else when (tab) {
                     0 -> HomePage(
                         accountState = accountState,
                         peerCount = visiblePeers.size,
+                        smsMessages = smsMessages,
                         onOpen = { detail = it },
                     )
                     1 -> DevicesPage(
@@ -324,6 +364,15 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         onThemeModeChange = onThemeModeChange,
                         accountState = accountState,
                         peerCount = visiblePeers.size,
+                        smsEnabled = smsEnabled,
+                        onSmsEnabledChange = { app.smsSync.setEnabled(it); if (it) app.smsSync.refresh() },
+                        clipboardEnabled = clipboardEnabled,
+                        onClipboardEnabledChange = { app.clipboardSync.setEnabled(it) },
+                        smsGranted = smsGranted,
+                        smsCount = smsMessages.size,
+                        onRequestSmsPermission = {
+                            smsPermission.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS))
+                        },
                         onOpen = { detail = it },
                     )
                 }
@@ -374,6 +423,7 @@ private fun formatSize(bytes: Long): String = when {
 private fun HomePage(
     accountState: DemuAccountState,
     peerCount: Int,
+    smsMessages: List<SyncedSms>,
     onOpen: (String) -> Unit,
 ) {
     Column(
@@ -382,9 +432,9 @@ private fun HomePage(
     ) {
         Spacer(Modifier.height(4.dp))
         StatusCard(accountState, peerCount, onClick = { onOpen("账户登录") })
-        QuickActions(onOpen)
+        QuickActions(smsMessages.size, onOpen)
         SectionTitle("最近转发")
-        RecentForwarding()
+        RecentForwarding(smsMessages, onOpen)
         Spacer(Modifier.height(8.dp))
     }
 }
@@ -441,10 +491,16 @@ private fun PathChip(text: String) {
 }
 
 @Composable
-private fun QuickActions(onOpen: (String) -> Unit) {
+private fun QuickActions(smsCount: Int, onOpen: (String) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         QuickAction("添加设备", "局域网配对", Icons.Filled.Add, Modifier.weight(1f), onClick = { onOpen("添加设备") })
-        QuickAction("短信同步", "尚未配置", Icons.Filled.Smartphone, Modifier.weight(1f), onClick = { onOpen("短信同步设置") })
+        QuickAction(
+            "短信同步",
+            if (smsCount > 0) "$smsCount 条已同步" else "连接后自动同步",
+            Icons.Filled.Smartphone,
+            Modifier.weight(1f),
+            onClick = { onOpen("短信同步") },
+        )
         QuickAction("文件传输", "连接后可用", Icons.Filled.Devices, Modifier.weight(1f), onClick = { onOpen("文件传输") })
     }
 }
@@ -474,10 +530,21 @@ private fun QuickAction(
 }
 
 @Composable
-private fun RecentForwarding() {
-    Card(Modifier.fillMaxWidth()) {
+private fun RecentForwarding(smsMessages: List<SyncedSms>, onOpen: (String) -> Unit) {
+    Card(Modifier.fillMaxWidth().clickable { onOpen("短信同步") }) {
         Column(Modifier.padding(vertical = 4.dp)) {
-            EmptyRow("暂无同步记录", "配置短信同步并连接设备后显示")
+            if (smsMessages.isEmpty()) {
+                EmptyRow("暂无同步记录", "连接设备并授权短信后，这里显示最近消息")
+            } else {
+                smsMessages.take(3).forEach { sms ->
+                    RecentRow(
+                        from = sms.sourceName.ifBlank { sms.address },
+                        content = sms.body.replace("\n", " "),
+                        target = sms.address,
+                        status = "已同步",
+                    )
+                }
+            }
         }
     }
 }
@@ -488,6 +555,35 @@ private fun EmptyRow(title: String, subtitle: String) {
         Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
         Text(subtitle, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f))
+    }
+}
+
+@Composable
+private fun SmsRow(sms: SyncedSms) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                sms.address,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                sms.sourceName.ifBlank { "本机" },
+                fontSize = 11.sp,
+                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(sms.body, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(java.util.Date(sms.date)),
+            fontSize = 11.sp,
+            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.40f),
+        )
     }
 }
 
@@ -559,9 +655,15 @@ private fun SettingsPage(
     onThemeModeChange: (String) -> Unit,
     accountState: DemuAccountState,
     peerCount: Int,
+    smsEnabled: Boolean,
+    onSmsEnabledChange: (Boolean) -> Unit,
+    clipboardEnabled: Boolean,
+    onClipboardEnabledChange: (Boolean) -> Unit,
+    smsGranted: Boolean,
+    smsCount: Int,
+    onRequestSmsPermission: () -> Unit,
     onOpen: (String) -> Unit,
 ) {
-    var smsForwardEnabled by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
 
     Column(
@@ -618,29 +720,25 @@ private fun SettingsPage(
             }
         }
 
-        GroupTitle("通知同步")
+        GroupTitle("跨设备同步")
         Card(Modifier.fillMaxWidth()) {
             Column {
                 SwitchPreference(
-                    title = "短信同步总开关",
+                    title = "剪贴板同步",
+                    summary = "复制文本后同步到已配对设备",
+                    checked = clipboardEnabled,
+                    onCheckedChange = onClipboardEnabledChange,
+                )
+                SwitchPreference(
+                    title = "短信同步",
                     summary = "收到短信后同步到已配对设备",
-                    checked = smsForwardEnabled,
-                    onCheckedChange = { smsForwardEnabled = it },
+                    checked = smsEnabled,
+                    onCheckedChange = onSmsEnabledChange,
                 )
                 ArrowPreference(
-                    title = "默认模板",
-                    summary = "[from]：[content] · [time]",
-                    onClick = { onOpen("短信同步设置") },
-                )
-                ArrowPreference(
-                    title = "去重时间窗",
-                    summary = "30 秒",
-                    onClick = { onOpen("短信同步设置") },
-                )
-                ArrowPreference(
-                    title = "默认免打扰",
-                    summary = "23:00 - 07:00",
-                    onClick = { onOpen("短信同步设置") },
+                    title = "已同步短信",
+                    summary = if (smsCount > 0) "$smsCount 条" else "暂无记录",
+                    onClick = { onOpen("短信同步") },
                 )
             }
         }
@@ -650,8 +748,8 @@ private fun SettingsPage(
             Column {
                 ArrowPreference(
                     title = "短信权限",
-                    summary = "未授权 · 点击去授权",
-                    onClick = { onOpen("权限") },
+                    summary = if (smsGranted) "已授权 · 可读取收件箱" else "未授权 · 点击去授权",
+                    onClick = { if (smsGranted) onOpen("短信同步") else onRequestSmsPermission() },
                 )
                 ArrowPreference(
                     title = "通知权限",
@@ -812,8 +910,19 @@ private fun GroupTitle(text: String) {
 }
 
 @Composable
-private fun SecondaryPage(title: String, onBack: () -> Unit) {
+private fun SecondaryPage(
+    title: String,
+    onBack: () -> Unit,
+    smsMessages: List<SyncedSms>,
+    smsEnabled: Boolean,
+    smsGranted: Boolean,
+    onRequestSmsPermission: () -> Unit,
+    onRefreshSms: () -> Unit,
+) {
     val ctx = LocalContext.current
+    LaunchedEffect(title, smsGranted) {
+        if (title == "短信同步" && !smsGranted) onRequestSmsPermission()
+    }
     Column(
         Modifier
             .fillMaxSize()
@@ -825,16 +934,37 @@ private fun SecondaryPage(title: String, onBack: () -> Unit) {
         Card(Modifier.fillMaxWidth()) {
             Column {
                 when (title) {
-                    "短信同步设置" -> {
-                        ArrowPreference(title = "默认模板", summary = "[from]：[content] · [time]", onClick = {
-                            Toast.makeText(ctx, "模板编辑将在下一阶段接入", Toast.LENGTH_SHORT).show()
-                        })
-                        ArrowPreference(title = "去重时间窗", summary = "30 秒", onClick = {
-                            Toast.makeText(ctx, "去重设置将在下一阶段接入", Toast.LENGTH_SHORT).show()
-                        })
-                        ArrowPreference(title = "默认免打扰", summary = "23:00 - 07:00", onClick = {
-                            Toast.makeText(ctx, "免打扰设置将在下一阶段接入", Toast.LENGTH_SHORT).show()
-                        })
+                    "短信同步" -> {
+                        if (!smsGranted) {
+                            Text(
+                                "需要短信读取权限，才能把本机收件箱同步到已配对设备。",
+                                fontSize = 13.sp,
+                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                                modifier = Modifier.padding(16.dp),
+                            )
+                            Button(
+                                onClick = onRequestSmsPermission,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                            ) { Text("授权短信权限") }
+                            Spacer(Modifier.height(14.dp))
+                        } else {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    if (smsMessages.isEmpty()) "暂无短信记录" else "已同步 ${smsMessages.size} 条",
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(text = "刷新", onClick = onRefreshSms)
+                            }
+                            if (smsMessages.isEmpty()) {
+                                EmptyRow("还没有短信", if (smsEnabled) "连接设备后会自动同步最近短信" else "先打开短信同步总开关")
+                            } else {
+                                smsMessages.take(100).forEach { SmsRow(it) }
+                            }
+                        }
                     }
                     "已配对设备", "授权管理", "审计记录" -> {
                         ArrowPreference(title = "当前状态", summary = "暂无数据", onClick = { Toast.makeText(ctx, "暂无数据，请先登录并配对", Toast.LENGTH_SHORT).show() })
