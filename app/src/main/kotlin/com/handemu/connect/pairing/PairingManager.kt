@@ -1,9 +1,12 @@
 package com.handemu.connect.pairing
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
+import android.os.BatteryManager
 import com.handemu.connect.DLog
 import com.handemu.connect.account.DemuCloudDevice
 import kotlinx.coroutines.CoroutineScope
@@ -59,6 +62,8 @@ class PairingManager(
     val peers = _peers.asStateFlow()
     private val _connected = MutableStateFlow<Set<String>>(emptySet())
     val connected = _connected.asStateFlow()
+    private val _remoteInfo = MutableStateFlow<Map<String, RemoteDeviceInfo>>(emptyMap())
+    val remoteInfo = _remoteInfo.asStateFlow()
     private val links = ConcurrentHashMap<String, LinkSession>()
     private val reconnectAttempts = ConcurrentHashMap<String, Long>()
 
@@ -405,8 +410,11 @@ class PairingManager(
     ) {
         val peerId = request.optString("id")
         val peerPublicText = request.optString("pub")
+        val normalizedPeerKey = runCatching { PairCrypto.normalizePublic(peerPublicText) }.getOrNull()
         val stored = store.load().firstOrNull {
-            it.id == peerId && it.publicKey == peerPublicText
+            it.id == peerId && runCatching {
+                PairCrypto.normalizePublic(it.publicKey) == normalizedPeerKey
+            }.getOrDefault(false)
         } ?: error("未配对设备")
         val nonceA = request.optString("nonce")
         val nonceB = PairCrypto.randomNonce()
@@ -452,11 +460,14 @@ class PairingManager(
         links.put(peerId, session)?.close()
         _connected.update { it + peerId }
         scope.launch {
+            delay(150)
+            requestDeviceInfo(peerId)
+        }
+        scope.launch {
             try {
                 while (isActive) {
                     delay(20_000)
-                    writer.write(JSONObject().put("type", "PING").toString() + "\n")
-                    writer.flush()
+                    session.send(JSONObject().put("type", "PING"))
                 }
             } catch (_: Exception) {
                 session.close()
@@ -467,9 +478,10 @@ class PairingManager(
                 while (isActive) {
                     val line = reader.readLine() ?: break
                     val message = runCatching { JSONObject(line) }.getOrNull() ?: continue
-                    if (message.optString("type") == "PING") {
-                        writer.write(JSONObject().put("type", "PONG").toString() + "\n")
-                        writer.flush()
+                    when (message.optString("type")) {
+                        "PING" -> session.send(JSONObject().put("type", "PONG"))
+                        "INFO_REQ" -> session.send(localInfoPayload())
+                        "INFO_RES" -> applyRemoteInfo(peerId, message)
                     }
                 }
             } catch (_: Exception) {
@@ -480,6 +492,48 @@ class PairingManager(
                 session.close()
             }
         }
+    }
+
+    fun requestDeviceInfo(peerId: String) {
+        links[peerId]?.send(JSONObject().put("type", "INFO_REQ"))
+    }
+
+    private fun localInfoPayload(): JSONObject {
+        val batteryManager = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        val battery = batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 0
+        val charging = batteryManager?.isCharging ?: false
+        val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val capabilities = connectivity?.getNetworkCapabilities(connectivity.activeNetwork)
+        val network = when {
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "Wi-Fi"
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "移动网络"
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "以太网"
+            else -> "未知网络"
+        }
+        val ip = runCatching {
+            connectivity?.getLinkProperties(connectivity.activeNetwork)
+                ?.linkAddresses
+                ?.firstOrNull { !it.address.isLoopbackAddress }
+                ?.address?.hostAddress
+        }.getOrNull() ?: "未知"
+        return JSONObject()
+            .put("type", "INFO_RES")
+            .put("battery", battery)
+            .put("charging", charging)
+            .put("network", network)
+            .put("ip", ip)
+            .put("model", identity.name)
+    }
+
+    private fun applyRemoteInfo(peerId: String, message: JSONObject) {
+        val info = RemoteDeviceInfo(
+            battery = message.optInt("battery"),
+            charging = message.optBoolean("charging"),
+            network = message.optString("network", "未知网络"),
+            ip = message.optString("ip", "未知"),
+            model = message.optString("model", "Android 设备"),
+        )
+        _remoteInfo.update { it + (peerId to info) }
     }
 
     private fun startServer() {
@@ -918,6 +972,13 @@ class PairingManager(
         val reader: BufferedReader,
         val writer: BufferedWriter,
     ) {
+        fun send(message: JSONObject) {
+            synchronized(writer) {
+                writer.write(message.toString() + "\n")
+                writer.flush()
+            }
+        }
+
         fun close() {
             runCatching { socket.close() }
         }
