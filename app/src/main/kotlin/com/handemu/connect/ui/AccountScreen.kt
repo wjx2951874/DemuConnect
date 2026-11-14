@@ -8,7 +8,6 @@ import com.demu.account.ui.DemuAccountPage
 import com.demu.account.ui.DemuAccountScreen
 import com.demu.account.ui.DemuAuthApi
 import com.demu.account.ui.DemuAuthSession
-import com.demu.account.ui.DemuProfile
 import com.handemu.connect.account.DemuAccount
 
 @Composable
@@ -20,14 +19,22 @@ fun AccountScreen(
     BackHandler { onBack() }
     if (state.loggedIn) {
         DemuAccountPage(
-            profile = DemuProfile(
-                username = state.username,
-                nickname = state.nickname,
-                email = state.email,
-                avatarUrl = state.avatarUrl,
-            ),
+            profile = account.profile(),
             onBack = onBack,
             onLogout = { account.logout() },
+            onSendEmailCode = { target, newEmail ->
+                account.sendChangeEmailCode(target, newEmail)
+            },
+            onChangeEmail = { oldCode, newCode, newEmail ->
+                account.changeEmail(oldCode, newCode, newEmail)
+            },
+            onChangePassword = { oldPassword, newPassword ->
+                account.changePassword(oldPassword, newPassword)
+            },
+            onSendResetCode = { account.sendResetCode() },
+            onResetPassword = { code, newPassword ->
+                account.resetPassword(code, newPassword)
+            },
             logoutHint = "退出只清除本机登录态，配对记录仍保存在本机。",
         )
     } else {
