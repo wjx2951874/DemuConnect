@@ -43,6 +43,14 @@ data class PairedPeer(
 
 enum class PairPhase { Idle, Connecting, Confirm, Waiting, Success, Error }
 
+data class RemoteDeviceInfo(
+    val battery: Int,
+    val charging: Boolean,
+    val network: String,
+    val ip: String,
+    val model: String,
+)
+
 data class PairingUiState(
     val phase: PairPhase = PairPhase.Idle,
     val nearby: List<DiscoveredPeer> = emptyList(),

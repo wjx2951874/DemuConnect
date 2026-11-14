@@ -148,9 +148,11 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     }
     val accountState by account.state.collectAsState()
     val peers by pairing.peers.collectAsState()
-    // 未登录时不显示首页：只有设备和设置两个入口。
-    val tabs = if (accountState.loggedIn) bottomTabs else bottomTabs.drop(1)
-    val tabIndex = if (accountState.loggedIn) tab else (tab - 1).coerceAtLeast(0)
+    val remoteInfos by pairing.remoteInfo.collectAsState()
+    val connectedPeers by pairing.connected.collectAsState()
+    // 未登录也保留首页入口：首页 / 设备 / 设置。
+    val tabs = bottomTabs
+    val tabIndex = tab
     val appScope = rememberCoroutineScope()
     pairing.onPeerRemoved = { peerId ->
         if (accountState.loggedIn) {
@@ -172,8 +174,6 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
             pairing.moveLocalTo(accountState.accountId)
             runCatching { pairing.mergeCloudDevices(account.listCloudDevices()) }
                 .onFailure { DLog.i(context, "cloud devices pull failed: ${it.message}") }
-        } else if (!accountState.loggedIn && tab == 0) {
-            tab = 1
         }
     }
     LaunchedEffect(accountState.loggedIn, accountState.accountId, visiblePeers) {
@@ -233,7 +233,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
             tabs = tabs,
             onSelect = { index ->
                 DLog.i(context, "tab click: index=$index current=$tab loggedIn=${accountState.loggedIn} detail=$detail")
-                tab = if (accountState.loggedIn) index else index + 1
+                tab = index
                 detail = null
             },
         ) {
@@ -250,32 +250,29 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                     DevicesScreen(
                         peers = visiblePeers,
                         loggedIn = accountState.loggedIn,
+                        infos = remoteInfos,
+                        connected = connectedPeers,
                         onAdd = { detail = "添加设备" },
                         onDelete = { peer -> pairing.removePeer(peer.id) },
+                        onRequestInfo = { peer -> pairing.requestDeviceInfo(peer.id) },
                         onBack = { detail = null },
                     )
                 } else if (detail != null) {
                     SecondaryPage(detail!!, onBack = { detail = null })
                 } else when (tab) {
-                    0 -> if (accountState.loggedIn) {
-                        HomePage(
-                            accountState = accountState,
-                            peerCount = visiblePeers.size,
-                            onOpen = { detail = it },
-                        )
-                    } else {
-                        DevicesPage(
-                            peers = visiblePeers,
-                            loggedIn = false,
-                            onAdd = { detail = "添加设备" },
-                            onDelete = { peer -> pairing.removePeer(peer.id) },
-                        )
-                    }
+                    0 -> HomePage(
+                        accountState = accountState,
+                        peerCount = visiblePeers.size,
+                        onOpen = { detail = it },
+                    )
                     1 -> DevicesPage(
                         peers = visiblePeers,
                         loggedIn = accountState.loggedIn,
+                        infos = remoteInfos,
+                        connected = connectedPeers,
                         onAdd = { detail = "添加设备" },
                         onDelete = { peer -> pairing.removePeer(peer.id) },
+                        onRequestInfo = { peer -> pairing.requestDeviceInfo(peer.id) },
                     )
                     else -> SettingsPage(
                         barMode = barMode,
@@ -453,10 +450,21 @@ private fun RecentRow(from: String, content: String, target: String, status: Str
 private fun DevicesPage(
     peers: List<com.handemu.connect.pairing.PairedPeer>,
     loggedIn: Boolean,
+    infos: Map<String, com.handemu.connect.pairing.RemoteDeviceInfo>,
+    connected: Set<String>,
     onAdd: () -> Unit,
     onDelete: (com.handemu.connect.pairing.PairedPeer) -> Unit,
+    onRequestInfo: (com.handemu.connect.pairing.PairedPeer) -> Unit,
 ) {
-    DevicesScreen(peers = peers, loggedIn = loggedIn, onAdd = onAdd, onDelete = onDelete)
+    DevicesScreen(
+        peers = peers,
+        loggedIn = loggedIn,
+        infos = infos,
+        connected = connected,
+        onAdd = onAdd,
+        onDelete = onDelete,
+        onRequestInfo = onRequestInfo,
+    )
 }
 
 @Composable

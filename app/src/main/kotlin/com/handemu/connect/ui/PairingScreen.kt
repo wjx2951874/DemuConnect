@@ -1,6 +1,5 @@
 package com.handemu.connect.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -29,14 +28,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.handemu.connect.pairing.DiscoveredPeer
 import com.handemu.connect.pairing.PairPhase
 import com.handemu.connect.pairing.PairingManager
@@ -236,151 +232,118 @@ private fun PairingDialog(
     onDone: () -> Unit,
 ) {
     val name = peer?.name ?: state.peerName.ifBlank { connectedName.ifBlank { "这台设备" } }
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-        ),
-    ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.42f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Card(
-                Modifier
-                    .padding(horizontal = 28.dp)
-                    .fillMaxWidth()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) {},
-            ) {
-                Column(
-                    Modifier.padding(horizontal = 24.dp, vertical = 22.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    when (state.phase) {
-                        PairPhase.Idle -> {
-                            Text("配对设备", fontSize = 18.sp, fontWeight = FontWeight.Medium)
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                "与「$name」配对？两台设备会显示同一个 6 位确认码。",
-                                fontSize = 13.sp,
-                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
-                                textAlign = TextAlign.Center,
-                            )
-                            Spacer(Modifier.height(18.dp))
-                            Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) {
-                                Text("开始配对")
-                            }
-                            TextButton(text = "取消", onClick = onDismiss, modifier = Modifier.fillMaxWidth())
-                        }
+    DemuBottomSheet(onDismiss = onDismiss) {
+        when (state.phase) {
+            PairPhase.Idle -> {
+                Text("配对设备", fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "与「$name」配对？两台设备会显示同一个 6 位确认码。",
+                    fontSize = 13.sp,
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                )
+                Spacer(Modifier.height(20.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(text = "取消", onClick = onDismiss, modifier = Modifier.weight(1f))
+                    Button(onClick = onStart, modifier = Modifier.weight(1f)) {
+                        Text("开始配对")
+                    }
+                }
+            }
 
-                        PairPhase.Connecting -> {
-                            Text("正在连接", fontSize = 18.sp, fontWeight = FontWeight.Medium)
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                "正在和「$name」建立加密通道…",
-                                fontSize = 13.sp,
-                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
-                                textAlign = TextAlign.Center,
-                            )
-                            Spacer(Modifier.height(16.dp))
-                            TextButton(text = "取消", onClick = onDismiss, modifier = Modifier.fillMaxWidth())
-                        }
+            PairPhase.Connecting -> {
+                Text("正在连接", fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "正在和「$name」建立加密通道…",
+                    fontSize = 13.sp,
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                )
+                Spacer(Modifier.height(20.dp))
+                TextButton(text = "取消", onClick = onDismiss, modifier = Modifier.fillMaxWidth())
+            }
 
-                        PairPhase.Confirm -> {
-                            Text("确认配对", fontSize = 18.sp, fontWeight = FontWeight.Medium)
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                "与「$name」",
-                                fontSize = 13.sp,
-                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
-                            )
-                            Spacer(Modifier.height(14.dp))
-                            Text(
-                                state.code,
-                                fontSize = 40.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 7.sp,
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                "两台设备显示相同数字才确认",
-                                fontSize = 12.sp,
-                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                                textAlign = TextAlign.Center,
-                            )
-                            Spacer(Modifier.height(18.dp))
-                            Button(onClick = onConfirm, modifier = Modifier.fillMaxWidth()) {
-                                Icon(Icons.Filled.Check, null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("确认配对")
-                            }
-                            TextButton(text = "取消", onClick = onDismiss, modifier = Modifier.fillMaxWidth())
-                        }
+            PairPhase.Confirm -> {
+                Text("确认配对", fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "与「$name」",
+                    fontSize = 13.sp,
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                )
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    state.code,
+                    fontSize = 40.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 7.sp,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "两台设备显示相同数字才确认",
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                )
+                Spacer(Modifier.height(20.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(text = "取消", onClick = onDismiss, modifier = Modifier.weight(1f))
+                    Button(onClick = onConfirm, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Filled.Check, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("确认配对")
+                    }
+                }
+            }
 
-                        PairPhase.Waiting -> {
-                            Text("等待对方确认", fontSize = 18.sp, fontWeight = FontWeight.Medium)
-                            Spacer(Modifier.height(14.dp))
-                            Text(
-                                state.code,
-                                fontSize = 40.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 7.sp,
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                "已在这台设备确认，请在另一台设备点“确认配对”",
-                                fontSize = 12.sp,
-                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                                textAlign = TextAlign.Center,
-                            )
-                            Spacer(Modifier.height(16.dp))
-                            TextButton(text = "取消", onClick = onDismiss, modifier = Modifier.fillMaxWidth())
-                        }
+            PairPhase.Waiting -> {
+                Text("等待对方确认", fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    state.code,
+                    fontSize = 40.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 7.sp,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "已在这台设备确认，请在另一台设备点“确认配对”",
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                )
+                Spacer(Modifier.height(20.dp))
+                TextButton(text = "取消", onClick = onDismiss, modifier = Modifier.fillMaxWidth())
+            }
 
-                        PairPhase.Error -> {
-                            Text("配对失败", fontSize = 18.sp, fontWeight = FontWeight.Medium)
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                state.message.ifBlank { "无法连接对方，请重试" },
-                                fontSize = 13.sp,
-                                color = MiuixTheme.colorScheme.error,
-                                textAlign = TextAlign.Center,
-                            )
-                            Spacer(Modifier.height(18.dp))
-                            if (peer != null) {
-                                Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
-                                    Text("重试")
-                                }
-                            }
-                            TextButton(text = "关闭", onClick = onDismiss, modifier = Modifier.fillMaxWidth())
-                        }
-
-                        PairPhase.Success -> {
-                            Text("配对完成", fontSize = 18.sp, fontWeight = FontWeight.Medium)
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                "「$connectedName」已加入设备列表，之后靠近会自动重连。",
-                                fontSize = 13.sp,
-                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
-                                textAlign = TextAlign.Center,
-                            )
-                            Spacer(Modifier.height(18.dp))
-                            Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) {
-                                Text("完成")
-                            }
+            PairPhase.Error -> {
+                Text("配对失败", fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    state.message.ifBlank { "无法连接对方，请重试" },
+                    fontSize = 13.sp,
+                    color = MiuixTheme.colorScheme.error,
+                )
+                Spacer(Modifier.height(20.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(text = "关闭", onClick = onDismiss, modifier = Modifier.weight(1f))
+                    if (peer != null) {
+                        Button(onClick = onRetry, modifier = Modifier.weight(1f)) {
+                            Text("重试")
                         }
                     }
+                }
+            }
+
+            PairPhase.Success -> {
+                Text("配对完成", fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "「$connectedName」已加入设备列表，之后靠近会自动重连。",
+                    fontSize = 13.sp,
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                )
+                Spacer(Modifier.height(20.dp))
+                Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) {
+                    Text("完成")
                 }
             }
         }
