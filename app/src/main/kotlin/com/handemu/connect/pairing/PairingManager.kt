@@ -483,6 +483,10 @@ class PairingManager(
         writer: BufferedWriter,
     ) {
         socket.soTimeout = 0
+        runCatching {
+            socket.tcpNoDelay = true
+            socket.sendBufferSize = 1 shl 20
+        }
         val session = LinkSession(socket, reader, writer)
         links.put(peerId, session)?.close()
         _connected.update { it + peerId }
