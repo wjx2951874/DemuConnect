@@ -463,13 +463,13 @@ class PairingManager(
 
     private fun ipv6Interfaces(): List<NetworkInterface> = runCatching {
         Collections.list(NetworkInterface.getNetworkInterfaces()).filter { network ->
-            network.isUp && !network.isLoopback && network.supportsMulticast &&
+            network.isUp && !network.isLoopback && network.supportsMulticast() &&
                 network.interfaceAddresses.any { it.address is Inet6Address }
         }
     }.getOrDefault(emptyList())
 
     private fun receiveLoop(socket: DatagramSocket) {
-        while (isActive) {
+        while (true) {
             try {
                 val packet = DatagramPacket(ByteArray(2048), 2048)
                 socket.receive(packet)
