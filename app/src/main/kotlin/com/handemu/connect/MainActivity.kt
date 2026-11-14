@@ -123,6 +123,9 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     val pairing = remember { PairingManager(context) { account.state.value.accountId.ifBlank { "local" } } }
     val accountState by account.state.collectAsState()
     val peers by pairing.peers.collectAsState()
+    // 未登录时不显示首页：只有设备和设置两个入口。
+    val tabs = if (accountState.loggedIn) bottomTabs else bottomTabs.drop(1)
+    val tabIndex = if (accountState.loggedIn) tab else (tab - 1).coerceAtLeast(0)
     val visiblePeers = peers.filter { peer ->
         if (accountState.loggedIn) {
             peer.owner == accountState.accountId || peer.owner == "local"
@@ -133,6 +136,8 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     LaunchedEffect(accountState.loggedIn, accountState.accountId) {
         if (accountState.loggedIn && accountState.accountId.isNotBlank()) {
             pairing.moveLocalTo(accountState.accountId)
+        } else if (!accountState.loggedIn && tab == 0) {
+            tab = 1
         }
     }
     val topBarScroll = MiuixScrollBehavior()
@@ -145,8 +150,8 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
             // 外层不再叠一层，避免双标题栏。
             if (detail != "账户登录") {
                 TopAppBar(
-                    title = detail ?: bottomTabs[tab].first,
-                    largeTitle = detail ?: bottomTabs[tab].first,
+                    title = detail ?: tabs[tabIndex].first,
+                    largeTitle = detail ?: tabs[tabIndex].first,
                     color = MiuixTheme.colorScheme.surface,
                     titleColor = MiuixTheme.colorScheme.onSurface,
                     largeTitleColor = MiuixTheme.colorScheme.onSurface,
@@ -170,11 +175,11 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
         // 这样玻璃采样坐标正确；弹窗宿主在 Scaffold 的 popupHost 槽，不会被录进 backdrop。
         AppShell(
             barMode = barMode,
-            selected = tab,
-            tabs = bottomTabs,
+            selected = tabIndex,
+            tabs = tabs,
             onSelect = { index ->
-                DLog.i(context, "tab click: index=$index current=$tab detail=$detail")
-                tab = index
+                DLog.i(context, "tab click: index=$index current=$tab loggedIn=${accountState.loggedIn} detail=$detail")
+                tab = if (accountState.loggedIn) index else index + 1
                 detail = null
             },
         ) {
@@ -182,7 +187,6 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                 Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .padding(bottom = 88.dp)
             ) {
                 if (detail == "账户登录") {
                     AccountScreen(account = account, onBack = { detail = null })
@@ -198,11 +202,19 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                 } else if (detail != null) {
                     SecondaryPage(detail!!, onBack = { detail = null })
                 } else when (tab) {
-                    0 -> HomePage(
-                        accountState = accountState,
-                        peerCount = visiblePeers.size,
-                        onOpen = { detail = it },
-                    )
+                    0 -> if (accountState.loggedIn) {
+                        HomePage(
+                            accountState = accountState,
+                            peerCount = visiblePeers.size,
+                            onOpen = { detail = it },
+                        )
+                    } else {
+                        DevicesPage(
+                            peers = visiblePeers,
+                            loggedIn = false,
+                            onAdd = { detail = "添加设备" },
+                        )
+                    }
                     1 -> DevicesPage(
                         peers = visiblePeers,
                         loggedIn = accountState.loggedIn,
@@ -300,7 +312,7 @@ private fun PathChip(text: String) {
 private fun QuickActions(onOpen: (String) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         QuickAction("添加设备", "局域网配对", Icons.Filled.Add, Modifier.weight(1f), onClick = { onOpen("添加设备") })
-        QuickAction("短信转发", "尚未配置", Icons.Filled.Smartphone, Modifier.weight(1f), onClick = { onOpen("短信转发设置") })
+        QuickAction("短信同步", "尚未配置", Icons.Filled.Smartphone, Modifier.weight(1f), onClick = { onOpen("短信同步设置") })
         QuickAction("文件传输", "连接后可用", Icons.Filled.Devices, Modifier.weight(1f), onClick = { onOpen("文件传输") })
     }
 }
@@ -333,7 +345,7 @@ private fun QuickAction(
 private fun RecentForwarding() {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(vertical = 4.dp)) {
-            EmptyRow("暂无转发记录", "配置短信转发并连接设备后显示")
+            EmptyRow("暂无同步记录", "配置短信同步并连接设备后显示")
         }
     }
 }
@@ -408,9 +420,17 @@ private fun SettingsPage(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 12.dp)
     ) {
-        GroupTitle("Demu账户")
+        GroupTitle("Demu 账户")
         Card(Modifier.fillMaxWidth()) {
-            AccountRow(accountState = accountState, onClick = { onOpen("账户登录") })
+            ArrowPreference(
+                title = "Demu 账户",
+                summary = if (accountState.loggedIn) {
+                    accountState.nickname.ifBlank { accountState.username }
+                } else {
+                    "未登录"
+                },
+                onClick = { onOpen("账户登录") },
+            )
         }
 
         GroupTitle("设备与授权")
@@ -442,25 +462,25 @@ private fun SettingsPage(
         Card(Modifier.fillMaxWidth()) {
             Column {
                 SwitchPreference(
-                    title = "短信转发总开关",
-                    summary = "收到短信后转发到已配对设备",
+                    title = "短信同步总开关",
+                    summary = "收到短信后同步到已配对设备",
                     checked = smsForwardEnabled,
                     onCheckedChange = { smsForwardEnabled = it },
                 )
                 ArrowPreference(
                     title = "默认模板",
                     summary = "[from]：[content] · [time]",
-                    onClick = { onOpen("短信转发设置") },
+                    onClick = { onOpen("短信同步设置") },
                 )
                 ArrowPreference(
                     title = "去重时间窗",
                     summary = "30 秒",
-                    onClick = { onOpen("短信转发设置") },
+                    onClick = { onOpen("短信同步设置") },
                 )
                 ArrowPreference(
                     title = "默认免打扰",
                     summary = "23:00 - 07:00",
-                    onClick = { onOpen("短信转发设置") },
+                    onClick = { onOpen("短信同步设置") },
                 )
             }
         }
@@ -644,7 +664,7 @@ private fun SecondaryPage(title: String, onBack: () -> Unit) {
         Card(Modifier.fillMaxWidth()) {
             Column {
                 when (title) {
-                    "短信转发设置" -> {
+                    "短信同步设置" -> {
                         ArrowPreference(title = "默认模板", summary = "[from]：[content] · [time]", onClick = {
                             Toast.makeText(ctx, "模板编辑将在下一阶段接入", Toast.LENGTH_SHORT).show()
                         })
