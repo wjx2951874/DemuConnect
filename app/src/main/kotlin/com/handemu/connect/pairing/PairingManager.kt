@@ -89,6 +89,9 @@ class PairingManager(
     /** 删除设备后通知外部（登录时同时删云端记录）。 */
     var onPeerRemoved: ((String) -> Unit)? = null
 
+    /** 文件/剪贴板等上层协议的消息入口，由 FileTransferManager 注册。 */
+    var linkMessageHandler: ((String, JSONObject) -> Unit)? = null
+
     fun loadPeers(): List<PairedPeer> = _peers.value
 
     fun removePeer(peerId: String) {
@@ -508,6 +511,7 @@ class PairingManager(
                         "PING" -> session.send(JSONObject().put("type", "PONG"))
                         "INFO_REQ" -> session.send(localInfoPayload())
                         "INFO_RES" -> applyRemoteInfo(peerId, message)
+                        else -> linkMessageHandler?.invoke(peerId, message)
                     }
                 }
             } catch (_: Exception) {
@@ -517,6 +521,18 @@ class PairingManager(
                 if (links[peerId] == null) _connected.update { it - peerId }
                 session.close()
             }
+        }
+    }
+
+    /** 给上层协议发送一条消息；失败时关闭坏连接，不把异常抛给 UI。 */
+    fun sendToPeer(peerId: String, message: JSONObject): Boolean {
+        val session = links[peerId] ?: return false
+        return runCatching { session.send(message); true }.getOrElse { error ->
+            DLog.i(context, "send to peer failed peer=$peerId: ${error.message}")
+            links.remove(peerId, session)
+            if (links[peerId] == null) _connected.update { it - peerId }
+            session.close()
+            false
         }
     }
 

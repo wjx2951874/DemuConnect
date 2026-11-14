@@ -2,7 +2,15 @@ package com.handemu.connect
 
 import android.app.Application
 import com.handemu.connect.account.DemuAccount
+import com.handemu.connect.account.DemuCloudDevice
 import com.handemu.connect.pairing.PairingManager
+import com.handemu.connect.transfer.FileTransferManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /**
  * 应用级连接宿主：配对/发现/长连接不再跟着 Activity 走。
@@ -13,6 +21,9 @@ class DemuApp : Application() {
         private set
     lateinit var pairing: PairingManager
         private set
+    lateinit var transfers: FileTransferManager
+        private set
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
@@ -21,7 +32,41 @@ class DemuApp : Application() {
         pairing = PairingManager(this) {
             account.state.value.accountId.ifBlank { "local" }
         }
+        transfers = FileTransferManager(this, pairing)
         pairing.start()
+        // 登录态变化时自动把本机配对记录并入账户，并拉取账户设备。
+        // 不依赖当前页面是否打开，退后台/重进也能补同步。
+        scope.launch {
+            account.state
+                .map { it.loggedIn to it.accountId }
+                .distinctUntilChanged()
+                .collect { (loggedIn, accountId) ->
+                    if (!loggedIn || accountId.isBlank()) return@collect
+                    runCatching {
+                        pairing.moveLocalTo(accountId)
+                        pairing.mergeCloudDevices(account.listCloudDevices())
+                        val localPeers = pairing.loadPeers().filter {
+                            it.owner == accountId || it.owner == "local"
+                        }
+                        if (localPeers.isNotEmpty()) {
+                            account.syncCloudDevices(
+                                localPeers.map { peer ->
+                                    DemuCloudDevice(
+                                        id = peer.id,
+                                        name = peer.name,
+                                        publicKey = peer.publicKey,
+                                        lastIp = peer.lastIp,
+                                        lastPort = peer.lastPort,
+                                        pairedAt = peer.pairedAt,
+                                    )
+                                }
+                            )
+                        }
+                    }.onFailure {
+                        DLog.i(this@DemuApp, "account auto sync failed: ${it.message}")
+                    }
+                }
+        }
         DLog.i(this, "application started, pairing service running")
     }
 }

@@ -85,6 +85,8 @@ import com.handemu.connect.account.DemuAccount
 import com.handemu.connect.account.DemuCloudDevice
 import com.handemu.connect.account.DemuAccountState
 import com.handemu.connect.pairing.PairedPeer
+import com.handemu.connect.transfer.FileTransferState
+import com.handemu.connect.transfer.IncomingFileOffer
 import com.handemu.connect.pairing.PairingManager
 import com.handemu.connect.ui.AccountScreen
 import com.handemu.connect.ui.AppShell
@@ -92,6 +94,7 @@ import com.handemu.connect.ui.BAR_DEFAULT
 import com.handemu.connect.ui.BAR_FLOATING
 import com.handemu.connect.ui.BAR_GLASS
 import kotlinx.coroutines.launch
+import java.util.Locale
 import com.handemu.connect.ui.DemuBottomSheet
 import com.handemu.connect.ui.DevicesScreen
 import com.handemu.connect.ui.PairingScreen
@@ -176,6 +179,8 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     val peers by pairing.peers.collectAsState()
     val remoteInfos by pairing.remoteInfo.collectAsState()
     val connectedPeers by pairing.connected.collectAsState()
+    val fileTransfers by app.transfers.transfers.collectAsState()
+    val incomingFile by app.transfers.incoming.collectAsState()
     // 未登录也保留首页入口：首页 / 设备 / 设置。
     val tabs = bottomTabs
     val tabIndex = tab
@@ -281,9 +286,12 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         loggedIn = accountState.loggedIn,
                         infos = remoteInfos,
                         connected = connectedPeers,
+                        transfers = fileTransfers,
                         onAdd = { detail = "添加设备" },
                         onDelete = { peer -> pairing.removePeer(peer.id) },
                         onRequestInfo = { peer -> pairing.requestDeviceInfo(peer.id) },
+                        onSendFile = { peer, uri -> app.transfers.sendFile(peer.id, uri) },
+                        onOpenReceived = { path -> app.transfers.openSaved(path) },
                         onBack = { detail = null },
                     )
                 } else if (detail != null) {
@@ -299,9 +307,12 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         loggedIn = accountState.loggedIn,
                         infos = remoteInfos,
                         connected = connectedPeers,
+                        transfers = fileTransfers,
                         onAdd = { detail = "添加设备" },
                         onDelete = { peer -> pairing.removePeer(peer.id) },
                         onRequestInfo = { peer -> pairing.requestDeviceInfo(peer.id) },
+                        onSendFile = { peer, uri -> app.transfers.sendFile(peer.id, uri) },
+                        onOpenReceived = { path -> app.transfers.openSaved(path) },
                     )
                     else -> SettingsPage(
                         barMode = barMode,
@@ -319,6 +330,43 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
             }
         }
     }
+
+    incomingFile?.let { offer ->
+        IncomingFileDialog(
+            offer = offer,
+            onAccept = { app.transfers.accept(offer) },
+            onReject = { app.transfers.reject(offer) },
+        )
+    }
+}
+
+
+@Composable
+private fun IncomingFileDialog(
+    offer: IncomingFileOffer,
+    onAccept: () -> Unit,
+    onReject: () -> Unit,
+) {
+    DemuBottomSheet(onDismiss = onReject) {
+        Text("接收文件", fontSize = 18.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "「${offer.name}」 · ${formatSize(offer.size)}",
+            fontSize = 13.sp,
+            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+        )
+        Spacer(Modifier.height(18.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TextButton(text = "拒绝", onClick = onReject, modifier = Modifier.weight(1f))
+            Button(onClick = onAccept, modifier = Modifier.weight(1f)) { Text("接收") }
+        }
+    }
+}
+
+private fun formatSize(bytes: Long): String = when {
+    bytes >= 1024L * 1024L -> String.format(Locale.CHINA, "%.1f MB", bytes / 1024.0 / 1024.0)
+    bytes >= 1024L -> String.format(Locale.CHINA, "%.0f KB", bytes / 1024.0)
+    else -> "$bytes B"
 }
 
 
@@ -482,18 +530,24 @@ private fun DevicesPage(
     loggedIn: Boolean,
     infos: Map<String, com.handemu.connect.pairing.RemoteDeviceInfo>,
     connected: Set<String>,
+    transfers: List<FileTransferState>,
     onAdd: () -> Unit,
     onDelete: (com.handemu.connect.pairing.PairedPeer) -> Unit,
     onRequestInfo: (com.handemu.connect.pairing.PairedPeer) -> Unit,
+    onSendFile: (com.handemu.connect.pairing.PairedPeer, android.net.Uri) -> Unit,
+    onOpenReceived: (String) -> Unit,
 ) {
     DevicesScreen(
         peers = peers,
         loggedIn = loggedIn,
         infos = infos,
         connected = connected,
+        transfers = transfers,
         onAdd = onAdd,
         onDelete = onDelete,
         onRequestInfo = onRequestInfo,
+        onSendFile = onSendFile,
+        onOpenReceived = onOpenReceived,
     )
 }
 

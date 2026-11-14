@@ -20,6 +20,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.net.Uri
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Devices
@@ -37,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.handemu.connect.pairing.PairedPeer
 import com.handemu.connect.pairing.RemoteDeviceInfo
+import com.handemu.connect.transfer.FileTransferState
+import com.handemu.connect.transfer.TransferStatus
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
@@ -55,9 +60,12 @@ fun DevicesScreen(
     loggedIn: Boolean,
     infos: Map<String, RemoteDeviceInfo>,
     connected: Set<String>,
+    transfers: List<FileTransferState>,
     onAdd: () -> Unit,
     onDelete: (PairedPeer) -> Unit,
     onRequestInfo: (PairedPeer) -> Unit,
+    onSendFile: (PairedPeer, Uri) -> Unit,
+    onOpenReceived: (String) -> Unit,
     onBack: (() -> Unit)? = null,
 ) {
     var pendingDelete by remember { mutableStateOf<PairedPeer?>(null) }
@@ -90,6 +98,7 @@ fun DevicesScreen(
             }
         } else {
             peers.forEach { peer ->
+                val transfer = transfers.lastOrNull { it.peerId == peer.id }
                 Card(
                     Modifier
                         .fillMaxWidth()
@@ -138,6 +147,8 @@ fun DevicesScreen(
                             }
                             Text(
                                 when {
+                                    transfer != null && transfer.status == TransferStatus.Transferring ->
+                                        "${if (transfer.direction.name == "Send") "正在发送" else "正在接收"} ${(transfer.progress * 100).toInt()}% · ${transfer.name}"
                                     isConnected && batteryText != null -> "已连接 · $batteryText"
                                     isConnected -> "已连接 · 正在同步电量"
                                     batteryText != null -> "离线 · 上次 $batteryText"
@@ -163,7 +174,10 @@ fun DevicesScreen(
             peer = peer,
             info = infos[peer.id],
             connected = connected.contains(peer.id),
+            transfer = transfers.lastOrNull { it.peerId == peer.id },
             onRequestInfo = { onRequestInfo(peer) },
+            onSendFile = { uri -> onSendFile(peer, uri) },
+            onOpenReceived = onOpenReceived,
             onDismiss = { detailPeer = null },
         )
     }
@@ -232,9 +246,15 @@ private fun DeviceDetailSheet(
     peer: PairedPeer,
     info: RemoteDeviceInfo?,
     connected: Boolean,
+    transfer: FileTransferState?,
     onRequestInfo: () -> Unit,
+    onSendFile: (Uri) -> Unit,
+    onOpenReceived: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onSendFile(uri)
+    }
     DemuBottomSheet(onDismiss = onDismiss) {
         Text(
             peer.name.ifBlank { "Android 设备" },
@@ -309,12 +329,71 @@ private fun DeviceDetailSheet(
             }
         }
 
+        if (transfer != null) {
+            Spacer(Modifier.height(12.dp))
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        "${if (transfer.direction.name == "Send") "发送" else "接收"} · ${transfer.name}",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        when (transfer.status) {
+                            TransferStatus.Waiting -> transfer.message.ifBlank { "等待对方接收" }
+                            TransferStatus.Transferring -> "${(transfer.progress * 100).toInt()}% · ${transfer.message}"
+                            TransferStatus.Done -> transfer.message.ifBlank { "已完成" }
+                            TransferStatus.Rejected -> transfer.message.ifBlank { "对方拒绝" }
+                            TransferStatus.Failed -> transfer.message.ifBlank { "传输失败" }
+                        },
+                        fontSize = 12.sp,
+                        color = if (transfer.status == TransferStatus.Failed) {
+                            MiuixTheme.colorScheme.error
+                        } else {
+                            MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                        },
+                    )
+                    if (transfer.totalBytes > 0) {
+                        Spacer(Modifier.height(8.dp))
+                        Box(
+                            Modifier.fillMaxWidth().height(6.dp).background(
+                                MiuixTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                                RoundedCornerShape(3.dp),
+                            ),
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth(transfer.progress)
+                                    .height(6.dp)
+                                    .background(MiuixTheme.colorScheme.primary, RoundedCornerShape(3.dp)),
+                            )
+                        }
+                    }
+                    if (transfer.status == TransferStatus.Done && transfer.savedPath.isNotBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        TextButton(
+                            text = "打开文件",
+                            onClick = { onOpenReceived(transfer.savedPath) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        }
+
         Spacer(Modifier.height(10.dp))
         Text(
             "配对时间 ${formatDate(peer.pairedAt)}",
             fontSize = 11.sp,
             color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
         )
+        if (connected) {
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = { pickFile.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
+                Text("发送文件")
+            }
+        }
         Spacer(Modifier.height(18.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TextButton(text = "关闭", onClick = onDismiss, modifier = Modifier.weight(1f))
