@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.demu.account.ui.DemuAuthSession
 import com.demu.account.ui.DemuProfile
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -21,6 +22,15 @@ import java.net.CookieManager
 import java.net.CookiePolicy
 import java.net.HttpURLConnection
 import java.net.URL
+
+data class DemuCloudDevice(
+    val id: String,
+    val name: String,
+    val publicKey: String,
+    val lastIp: String,
+    val lastPort: Int,
+    val pairedAt: Long,
+)
 
 data class DemuAccountState(
     val loggedIn: Boolean = false,
@@ -125,6 +135,58 @@ class DemuAccount(private val context: Context) {
             avatarUrl = s.avatarUrl,
             createdAt = s.createdAt,
         )
+    }
+
+    /** 拉取账户下已配对设备（只含元数据和公钥，不含私钥）。 */
+    suspend fun listCloudDevices(): List<DemuCloudDevice> = withContext(Dispatchers.IO) {
+        val response = authorizedRequest("/api/devices", "GET", null)
+        parseDevices(okJson(response, "读取设备列表失败"))
+    }
+
+    /** 把本机配对设备注册到账户；登录后才调用。 */
+    suspend fun syncCloudDevices(devices: List<DemuCloudDevice>): List<DemuCloudDevice> = withContext(Dispatchers.IO) {
+        val array = JSONArray()
+        devices.forEach { device ->
+            array.put(
+                JSONObject()
+                    .put("device_id", device.id)
+                    .put("name", device.name)
+                    .put("public_key", device.publicKey)
+                    .put("last_ip", device.lastIp)
+                    .put("last_port", device.lastPort)
+                    .put("paired_at", device.pairedAt)
+            )
+        }
+        val body = JSONObject().put("devices", array)
+        val response = authorizedRequest("/api/devices", "POST", body.toString())
+        parseDevices(okJson(response, "同步设备失败"))
+    }
+
+    suspend fun removeCloudDevice(deviceId: String) = withContext(Dispatchers.IO) {
+        val response = authorizedRequest("/api/devices/${java.net.URLEncoder.encode(deviceId, "UTF-8")}", "DELETE", null)
+        okJson(response, "删除设备失败")
+        Unit
+    }
+
+    private fun parseDevices(json: JSONObject): List<DemuCloudDevice> {
+        val array = json.optJSONArray("devices") ?: JSONArray()
+        return buildList {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val id = item.optString("device_id")
+                if (id.isBlank()) continue
+                add(
+                    DemuCloudDevice(
+                        id = id,
+                        name = item.optString("name"),
+                        publicKey = item.optString("public_key"),
+                        lastIp = item.optString("last_ip"),
+                        lastPort = item.optInt("last_port"),
+                        pairedAt = item.optLong("paired_at"),
+                    )
+                )
+            }
+        }
     }
 
     /** 换绑邮箱：给旧邮箱 target="old" 或新邮箱 target="new" 发验证码。 */

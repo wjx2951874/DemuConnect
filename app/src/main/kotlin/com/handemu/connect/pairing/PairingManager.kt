@@ -5,6 +5,7 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import com.handemu.connect.DLog
+import com.handemu.connect.account.DemuCloudDevice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -86,6 +87,33 @@ class PairingManager(
     fun moveLocalTo(owner: String) {
         store.moveLocalTo(owner)
         _peers.value = store.load()
+    }
+
+    /** 合并账户云端设备表；只补本地没有的，不覆盖本机已有的最新地址/公钥。 */
+    fun mergeCloudDevices(devices: List<DemuCloudDevice>) {
+        val owner = ownerProvider()
+        var changed = false
+        devices.forEach { device ->
+            val existing = store.load().firstOrNull { it.id == device.id }
+            if (existing == null) {
+                store.upsert(
+                    PairedPeer(
+                        id = device.id,
+                        name = device.name,
+                        publicKey = device.publicKey,
+                        lastIp = device.lastIp,
+                        lastPort = device.lastPort,
+                        pairedAt = device.pairedAt,
+                        owner = owner,
+                    )
+                )
+                changed = true
+            } else if (existing.owner == "local" && owner != "local") {
+                store.assignOwner(existing.id, owner)
+                changed = true
+            }
+        }
+        if (changed) _peers.value = store.load()
     }
 
     fun start() {
