@@ -402,14 +402,12 @@ private fun SettingsPage(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 12.dp)
     ) {
-        Spacer(Modifier.height(8.dp))
-
-        SmallTitle("账户")
+        GroupTitle("Demu账户")
         Card(Modifier.fillMaxWidth()) {
             AccountRow(accountState = accountState, onClick = { onOpen("账户登录") })
         }
 
-        SmallTitle("设备与授权")
+        GroupTitle("设备与授权")
         Card(Modifier.fillMaxWidth()) {
             Column {
                 ArrowPreference(
@@ -434,7 +432,7 @@ private fun SettingsPage(
             }
         }
 
-        SmallTitle("短信转发")
+        GroupTitle("通知同步")
         Card(Modifier.fillMaxWidth()) {
             Column {
                 SwitchPreference(
@@ -461,7 +459,7 @@ private fun SettingsPage(
             }
         }
 
-        SmallTitle("权限")
+        GroupTitle("权限")
         Card(Modifier.fillMaxWidth()) {
             Column {
                 ArrowPreference(
@@ -482,7 +480,7 @@ private fun SettingsPage(
             }
         }
 
-        SmallTitle("外观")
+        GroupTitle("主题")
         Card(Modifier.fillMaxWidth()) {
             Column {
                 val themeOptions = listOf("跟随系统", "浅色", "深色")
@@ -533,7 +531,7 @@ private fun SettingsPage(
             }
         }
 
-        SmallTitle("关于")
+        GroupTitle("关于")
         Card(Modifier.fillMaxWidth()) {
             Column {
                 ArrowPreference(
@@ -612,6 +610,16 @@ private fun AccountRow(accountState: DemuAccountState, onClick: () -> Unit) {
             modifier = Modifier.size(20.dp),
         )
     }
+}
+
+@Composable
+private fun GroupTitle(text: String) {
+    Text(
+        text,
+        style = MiuixTheme.textStyles.body2,
+        color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.5f),
+        modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp),
+    )
 }
 
 @Composable
