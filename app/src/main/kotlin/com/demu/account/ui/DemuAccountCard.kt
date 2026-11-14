@@ -1,10 +1,15 @@
 package com.demu.account.ui
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -14,8 +19,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,6 +42,8 @@ data class DemuProfile(
     val username: String = "",
     val nickname: String = "",
     val email: String = "",
+    /** users.avatar：账号 Worker 存 data URL（base64），为空时回退首字母头像 */
+    val avatarUrl: String = "",
     val createdAt: String = "",
     val vip: Boolean = false,
     val vipExpire: Long = 0L,
@@ -118,6 +128,15 @@ private fun LoginRow(title: String, subtitle: String) {
     }
 }
 
+/** users.avatar 是 data URL（base64 PNG/JPEG），解码成 Bitmap；失败返回 null 走首字母兜底 */
+private fun demuDecodeAvatar(url: String): Bitmap? = runCatching {
+    if (url.isBlank()) return null
+    val base64 = if (url.startsWith("data:")) url.substringAfter("base64,", "") else ""
+    if (base64.isBlank()) return null
+    val bytes = Base64.decode(base64, Base64.DEFAULT)
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+}.getOrNull()
+
 @Composable
 private fun ProfileRow(
     profile: DemuProfile,
@@ -135,6 +154,7 @@ private fun ProfileRow(
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val bitmap = remember(profile.avatarUrl) { demuDecodeAvatar(profile.avatarUrl) }
         Box(
             modifier = Modifier
                 .size(avatarSize)
@@ -144,6 +164,13 @@ private fun ProfileRow(
         ) {
             if (avatar != null) {
                 avatar(avatarSize)
+            } else if (bitmap != null) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = profile.displayName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
             } else {
                 Text(
                     text = profile.displayName.take(1).ifBlank { "D" },
