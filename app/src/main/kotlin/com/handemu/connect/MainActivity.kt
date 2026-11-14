@@ -70,7 +70,7 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.preference.OverlaySpinnerPreference
+import top.yukonga.miuix.kmp.preference.WindowSpinnerPreference
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
@@ -295,66 +295,6 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     }
 }
 
-
-@Composable
-private fun SheetPickerPreference(
-    title: String,
-    summary: String,
-    options: List<String>,
-    selectedIndex: Int,
-    onSelect: (Int) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    ArrowPreference(
-        title = title,
-        summary = summary,
-        onClick = { expanded = true },
-    )
-    if (expanded) {
-        DemuBottomSheet(onDismiss = { expanded = false }) {
-            Text(
-                title,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MiuixTheme.colorScheme.onSurface,
-            )
-            Spacer(Modifier.height(6.dp))
-            options.forEachIndexed { index, option ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            onSelect(index)
-                            expanded = false
-                        }
-                        .padding(vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        option,
-                        modifier = Modifier.weight(1f),
-                        fontSize = 16.sp,
-                        color = MiuixTheme.colorScheme.onSurface,
-                    )
-                    if (index == selectedIndex) {
-                        Icon(
-                            Icons.Filled.Check,
-                            contentDescription = null,
-                            tint = MiuixTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            TextButton(
-                text = "取消",
-                onClick = { expanded = false },
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-    }
-}
 
 @Composable
 private fun HomePage(
@@ -642,12 +582,18 @@ private fun SettingsPage(
                 val themeOptions = listOf("跟随系统", "浅色", "深色")
                 val themeValues = listOf("system", "light", "dark")
                 val themeIndex = themeValues.indexOf(themeMode).coerceAtLeast(0)
-                SheetPickerPreference(
+                WindowSpinnerPreference(
                     title = "界面外观",
                     summary = themeOptions[themeIndex],
-                    options = themeOptions,
+                    items = themeOptions.mapIndexed { index, label ->
+                        DropdownItem(
+                            text = label,
+                            selected = index == themeIndex,
+                            onClick = { onThemeModeChange(themeValues[index]) },
+                        )
+                    },
                     selectedIndex = themeIndex,
-                    onSelect = { onThemeModeChange(themeValues[it]) },
+                    onSelectedIndexChange = { onThemeModeChange(themeValues[it]) },
                 )
 
                 val barOptions = if (Build.VERSION.SDK_INT >= 33) {
@@ -661,12 +607,18 @@ private fun SettingsPage(
                     listOf(BAR_FLOATING, BAR_DEFAULT)
                 }
                 val barIndex = barValues.indexOf(barMode).coerceAtLeast(0)
-                SheetPickerPreference(
+                WindowSpinnerPreference(
                     title = "底栏形态",
                     summary = barOptions[barIndex],
-                    options = barOptions,
+                    items = barOptions.mapIndexed { index, label ->
+                        DropdownItem(
+                            text = label,
+                            selected = index == barIndex,
+                            onClick = { onBarModeChange(barValues[index]) },
+                        )
+                    },
                     selectedIndex = barIndex,
-                    onSelect = { onBarModeChange(barValues[it]) },
+                    onSelectedIndexChange = { onBarModeChange(barValues[it]) },
                 )
             }
         }
