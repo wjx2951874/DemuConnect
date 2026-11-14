@@ -1,6 +1,8 @@
 package com.handemu.connect.pairing
 
 import android.content.Context
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import com.handemu.connect.DLog
 import kotlinx.coroutines.CoroutineScope
@@ -44,6 +46,8 @@ class PairingManager(
         const val DISCOVERY_PORT_V6 = 47822
         private const val PROTOCOL = "demu-pair-v1"
         private const val IPV6_GROUP = "ff02::1:9"
+        private const val NSD_TYPE_V4 = "_demu-pair._tcp."
+        private const val NSD_TYPE_V6 = "_demu-pair6._tcp."
     }
 
     private val identity = DeviceIdentity(context)
@@ -52,6 +56,10 @@ class PairingManager(
     val state = _state.asStateFlow()
     private val _peers = MutableStateFlow(store.load())
     val peers = _peers.asStateFlow()
+    private val _connected = MutableStateFlow<Set<String>>(emptySet())
+    val connected = _connected.asStateFlow()
+    private val links = ConcurrentHashMap<String, LinkSession>()
+    private val reconnectAttempts = ConcurrentHashMap<String, Long>()
 
     private var scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val discovered = ConcurrentHashMap<String, DiscoveredPeer>()
@@ -66,6 +74,9 @@ class PairingManager(
     private var serverPort = 0
     private var serverPort6 = 0
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var nsdManager: NsdManager? = null
+    private val nsdRegistrations = mutableListOf<NsdManager.RegistrationListener>()
+    private val nsdDiscoveries = mutableListOf<NsdManager.DiscoveryListener>()
     private var session: PairSession? = null
     private val busy = AtomicBoolean(false)
     private var started = false
@@ -83,8 +94,27 @@ class PairingManager(
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         startServer()
         scope.launch {
-            delay(120)
+            delay(150)
             startDiscovery()
+            delay(300)
+            startNsd()
+            delay(700)
+            // 上次地址兜底：即使暂时没收到广播，也先试一遍已保存的地址。
+            store.load().forEach { peer ->
+                runCatching {
+                    val address = InetAddress.getByName(peer.lastIp)
+                    tryReconnect(
+                        DiscoveredPeer(
+                            id = peer.id,
+                            name = peer.name,
+                            publicKey = peer.publicKey,
+                            ip = peer.lastIp,
+                            port = peer.lastPort,
+                            address = address,
+                        )
+                    )
+                }
+            }
         }
     }
 
@@ -110,7 +140,11 @@ class PairingManager(
         serverSocket6 = null
         multicastLock?.let { lock -> if (lock.isHeld) lock.release() }
         multicastLock = null
+        stopNsd()
         scope.cancel()
+        links.values.forEach { it.close() }
+        links.clear()
+        _connected.value = emptySet()
         discovered.clear()
         _state.value = PairingUiState()
     }
@@ -263,6 +297,151 @@ class PairingManager(
         }
     }
 
+    private fun tryReconnect(peer: DiscoveredPeer) {
+        if (links[peer.id] != null) return
+        val now = System.currentTimeMillis()
+        val last = reconnectAttempts[peer.id] ?: 0L
+        if (now - last < 5_000) return
+        reconnectAttempts[peer.id] = now
+        scope.launch { reconnect(peer) }
+    }
+
+    private suspend fun reconnect(peer: DiscoveredPeer) {
+        val stored = store.load().firstOrNull { it.id == peer.id } ?: return
+        val target = peer.address ?: runCatching { InetAddress.getByName(peer.ip) }.getOrNull() ?: return
+        val targetPort = if (target is Inet6Address && peer.port6 > 0) peer.port6 else peer.port
+        if (targetPort <= 0) return
+        val socket = Socket()
+        try {
+            socket.connect(InetSocketAddress(target, targetPort), 6_000)
+            socket.soTimeout = 8_000
+            val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+            val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream()))
+            val nonceA = PairCrypto.randomNonce()
+            val hello = JSONObject()
+                .put("type", "LINK_HELLO")
+                .put("protocol", PROTOCOL)
+                .put("id", identity.id)
+                .put("name", identity.name)
+                .put("pub", identity.publicKey)
+                .put("nonce", nonceA)
+                .put("port", serverPort)
+                .put("port6", serverPort6)
+            writer.write(hello.toString() + "\n")
+            writer.flush()
+
+            val challengeLine = reader.readLine() ?: error("重连无响应")
+            val challenge = JSONObject(challengeLine)
+            if (challenge.optString("type") != "LINK_CHALLENGE") error("重连挑战无效")
+            val nonceB = challenge.getString("nonce")
+            val proof = PairCrypto.sign(identity.privateKey, "link:$nonceA:$nonceB")
+            val auth = JSONObject().put("type", "LINK_AUTH").put("proof", proof)
+            writer.write(auth.toString() + "\n")
+            writer.flush()
+
+            val okLine = reader.readLine() ?: error("重连确认无响应")
+            val ok = JSONObject(okLine)
+            if (ok.optString("type") != "LINK_OK") error(ok.optString("message", "重连被拒绝"))
+            val peerPublic = PairCrypto.decodePublic(stored.publicKey)
+            if (!PairCrypto.verify(peerPublic, "link-ok:$nonceA:$nonceB", ok.getString("proof"))) {
+                error("对方身份校验失败")
+            }
+
+            store.upsert(stored.copy(lastIp = peer.ip, lastPort = targetPort))
+            _peers.value = store.load()
+            startLink(peer.id, socket, reader, writer)
+            DLog.i(context, "trusted reconnect success peer=${peer.name} $target:$targetPort")
+        } catch (error: Exception) {
+            runCatching { socket.close() }
+            DLog.i(context, "trusted reconnect failed peer=${peer.name}: ${error.message}")
+        }
+    }
+
+    private suspend fun handleLinkIncoming(
+        socket: Socket,
+        reader: BufferedReader,
+        writer: BufferedWriter,
+        request: JSONObject,
+    ) {
+        val peerId = request.optString("id")
+        val peerPublicText = request.optString("pub")
+        val stored = store.load().firstOrNull {
+            it.id == peerId && it.publicKey == peerPublicText
+        } ?: error("未配对设备")
+        val nonceA = request.optString("nonce")
+        val nonceB = PairCrypto.randomNonce()
+        writer.write(
+            JSONObject()
+                .put("type", "LINK_CHALLENGE")
+                .put("nonce", nonceB)
+                .toString() + "\n"
+        )
+        writer.flush()
+
+        val authLine = reader.readLine() ?: error("重连认证无响应")
+        val auth = JSONObject(authLine)
+        if (auth.optString("type") != "LINK_AUTH") error("重连认证无效")
+        if (!PairCrypto.verify(
+                PairCrypto.decodePublic(stored.publicKey),
+                "link:$nonceA:$nonceB",
+                auth.optString("proof"),
+            )
+        ) {
+            error("重连签名校验失败")
+        }
+        val proof = PairCrypto.sign(identity.privateKey, "link-ok:$nonceA:$nonceB")
+        writer.write(
+            JSONObject()
+                .put("type", "LINK_OK")
+                .put("proof", proof)
+                .toString() + "\n"
+        )
+        writer.flush()
+        startLink(stored.id, socket, reader, writer)
+        DLog.i(context, "trusted link accepted peer=${stored.name}")
+    }
+
+    private fun startLink(
+        peerId: String,
+        socket: Socket,
+        reader: BufferedReader,
+        writer: BufferedWriter,
+    ) {
+        socket.soTimeout = 0
+        val session = LinkSession(socket, reader, writer)
+        links.put(peerId, session)?.close()
+        _connected.update { it + peerId }
+        scope.launch {
+            try {
+                while (isActive) {
+                    delay(20_000)
+                    writer.write(JSONObject().put("type", "PING").toString() + "\n")
+                    writer.flush()
+                }
+            } catch (_: Exception) {
+                session.close()
+            }
+        }
+        scope.launch {
+            try {
+                while (isActive) {
+                    val line = reader.readLine() ?: break
+                    val message = runCatching { JSONObject(line) }.getOrNull() ?: continue
+                    if (message.optString("type") == "PING") {
+                        writer.write(JSONObject().put("type", "PONG").toString() + "\n")
+                        writer.flush()
+                    }
+                }
+            } catch (_: Exception) {
+                // 对端断开
+            } finally {
+                links.remove(peerId, session)
+                if (links[peerId] == null) _connected.update { it - peerId }
+                session.close()
+            }
+        }
+    }
+
     private fun startServer() {
         scope.launch {
             // IPv4 监听
@@ -303,17 +482,22 @@ class PairingManager(
     }
 
     private suspend fun handleIncoming(socket: Socket) {
-        if (session != null || !busy.compareAndSet(false, true)) {
-            socket.close()
-            return
-        }
         try {
             socket.soTimeout = 60_000
             val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
             val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream()))
             val line = reader.readLine() ?: error("空配对请求")
             val request = JSONObject(line)
-            if (request.optString("type") != "PAIR_REQ") error("配对请求类型无效")
+            val type = request.optString("type")
+            if (type == "LINK_HELLO") {
+                handleLinkIncoming(socket, reader, writer, request)
+                return
+            }
+            if (session != null || !busy.compareAndSet(false, true)) {
+                socket.close()
+                return
+            }
+            if (type != "PAIR_REQ") error("配对请求类型无效")
 
             val peerId = request.getString("id")
             val peerName = request.optString("name", "Android 设备")
@@ -529,7 +713,7 @@ class PairingManager(
         if (port <= 0 && port6 <= 0) return
 
         val ip = packet.address?.hostAddress ?: return
-        discovered[peerId] = DiscoveredPeer(
+        val peer = DiscoveredPeer(
             id = peerId,
             name = json.optString("name", "Android 设备"),
             publicKey = json.optString("pub"),
@@ -538,13 +722,124 @@ class PairingManager(
             port6 = port6,
             address = packet.address,
         )
+        discovered[peerId] = peer
         publishNearby()
+        if (store.load().any { it.id == peerId }) {
+            tryReconnect(peer)
+        }
     }
 
     private fun publishNearby() {
         _state.update {
             it.copy(nearby = discovered.values.sortedBy { peer -> peer.name })
         }
+    }
+
+    private fun startNsd() {
+        val manager = context.applicationContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
+        if (manager == null) {
+            DLog.i(context, "NSD unavailable")
+            return
+        }
+        nsdManager = manager
+        if (serverPort > 0) registerNsd(manager, NSD_TYPE_V4, serverPort, "4")
+        if (serverPort6 > 0) registerNsd(manager, NSD_TYPE_V6, serverPort6, "6")
+        discoverNsd(manager, NSD_TYPE_V4)
+        discoverNsd(manager, NSD_TYPE_V6)
+    }
+
+    private fun registerNsd(manager: NsdManager, type: String, port: Int, suffix: String) {
+        val info = NsdServiceInfo().apply {
+            serviceName = "Demu-${identity.id.take(10)}-$suffix"
+            serviceType = type
+            this.port = port
+            setAttribute("id", identity.id)
+            setAttribute("name", identity.name)
+            setAttribute("pub", identity.publicKey)
+            setAttribute("port", serverPort.toString())
+            setAttribute("port6", serverPort6.toString())
+        }
+        val listener = object : NsdManager.RegistrationListener {
+            override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {
+                DLog.i(context, "NSD registered ${serviceInfo.serviceName} $type:$port")
+            }
+
+            override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                DLog.i(context, "NSD register failed $type:$port code=$errorCode")
+            }
+
+            override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {}
+
+            override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
+        }
+        nsdRegistrations += listener
+        runCatching { manager.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener) }
+            .onFailure { DLog.i(context, "NSD register exception: ${it.message}") }
+    }
+
+    private fun discoverNsd(manager: NsdManager, type: String) {
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(serviceType: String) {
+                DLog.i(context, "NSD discovery started $serviceType")
+            }
+
+            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                if (serviceInfo.serviceType != type) return
+                runCatching {
+                    manager.resolveService(serviceInfo, object : NsdManager.ResolveListener {
+                        override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
+                            DLog.i(context, "NSD resolve failed ${info.serviceName} code=$errorCode")
+                        }
+
+                        override fun onServiceResolved(info: NsdServiceInfo) {
+                            val address = info.host ?: return
+                            val attrs = info.attributes
+                            val peerId = attrs?.get("id")?.toString(Charsets.UTF_8)
+                                ?.ifBlank { null }
+                                ?: info.serviceName
+                            if (peerId == identity.id) return
+                            val port4 = attrs?.get("port")?.toString(Charsets.UTF_8)?.toIntOrNull()
+                                ?: if (info.serviceType == NSD_TYPE_V4) info.port else 0
+                            val port6 = attrs?.get("port6")?.toString(Charsets.UTF_8)?.toIntOrNull()
+                                ?: if (info.serviceType == NSD_TYPE_V6) info.port else 0
+                            discovered[peerId] = DiscoveredPeer(
+                                id = peerId,
+                                name = attrs?.get("name")?.toString(Charsets.UTF_8)
+                                    ?: info.serviceName,
+                                publicKey = attrs?.get("pub")?.toString(Charsets.UTF_8).orEmpty(),
+                                ip = address.hostAddress ?: "",
+                                port = port4,
+                                port6 = port6,
+                                address = address,
+                            )
+                            publishNearby()
+                        }
+                    })
+                }.onFailure { DLog.i(context, "NSD resolve exception: ${it.message}") }
+            }
+
+            override fun onServiceLost(serviceInfo: NsdServiceInfo) {}
+
+            override fun onDiscoveryStopped(serviceType: String) {}
+
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                DLog.i(context, "NSD start failed $serviceType code=$errorCode")
+            }
+
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
+        }
+        nsdDiscoveries += listener
+        runCatching { manager.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, listener) }
+            .onFailure { DLog.i(context, "NSD discover exception: ${it.message}") }
+    }
+
+    private fun stopNsd() {
+        val manager = nsdManager ?: return
+        nsdRegistrations.forEach { runCatching { manager.unregisterService(it) } }
+        nsdDiscoveries.forEach { runCatching { manager.stopServiceDiscovery(it) } }
+        nsdRegistrations.clear()
+        nsdDiscoveries.clear()
+        nsdManager = null
     }
 
     private fun broadcastAddresses(): List<InetAddress> {
@@ -564,6 +859,16 @@ class PairingManager(
         }
         addresses.add(InetAddress.getByName("255.255.255.255"))
         return addresses.toList()
+    }
+
+    private class LinkSession(
+        val socket: Socket,
+        val reader: BufferedReader,
+        val writer: BufferedWriter,
+    ) {
+        fun close() {
+            runCatching { socket.close() }
+        }
     }
 
     private class PairSession(
