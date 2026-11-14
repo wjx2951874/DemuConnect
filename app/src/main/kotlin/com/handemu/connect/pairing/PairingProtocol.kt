@@ -10,6 +10,7 @@ import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
+import java.security.Signature
 import java.security.PrivateKey
 import java.security.PublicKey
 import java.security.SecureRandom
@@ -108,6 +109,21 @@ object PairCrypto {
         val actual = Base64.decode(macText, Base64.NO_WRAP)
         return MessageDigest.isEqual(expected, actual)
     }
+
+    fun sign(privateKey: PrivateKey, message: String): String {
+        val signer = Signature.getInstance("SHA256withECDSA")
+        signer.initSign(privateKey)
+        signer.update(message.toByteArray(Charsets.UTF_8))
+        return Base64.encodeToString(signer.sign(), Base64.NO_WRAP)
+    }
+
+    fun verify(publicKey: PublicKey, message: String, signature: String): Boolean =
+        runCatching {
+            val verifier = Signature.getInstance("SHA256withECDSA")
+            verifier.initVerify(publicKey)
+            verifier.update(message.toByteArray(Charsets.UTF_8))
+            verifier.verify(Base64.decode(signature, Base64.NO_WRAP))
+        }.getOrDefault(false)
 
     private fun hkdf(
         ikm: ByteArray,

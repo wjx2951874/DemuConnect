@@ -43,6 +43,7 @@ fun PairingScreen(
     onBack: () -> Unit,
 ) {
     val state by manager.state.collectAsState()
+    val connected by manager.connected.collectAsState()
 
     Column(
         Modifier
@@ -128,7 +129,11 @@ fun PairingScreen(
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                "${peer.ip}:${if (peer.port6 > 0) peer.port6 else peer.port}",
+                                if (connected.contains(peer.id)) {
+                                    "已连接 · 信任设备"
+                                } else {
+                                    "${peer.ip}:${if (peer.port6 > 0) peer.port6 else peer.port}"
+                                },
                                 fontSize = 11.sp,
                                 color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
                             )
