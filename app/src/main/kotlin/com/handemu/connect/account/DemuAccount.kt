@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.demu.account.ui.DemuAuthSession
+import com.demu.account.ui.DemuProfile
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -28,6 +29,7 @@ data class DemuAccountState(
     val nickname: String = "",
     val email: String = "",
     val avatarUrl: String = "",
+    val createdAt: String = "",
     val busy: Boolean = false,
     val message: String = "",
 )
@@ -105,11 +107,118 @@ class DemuAccount(private val context: Context) {
             nickname = session.nickname,
             email = session.email,
             avatarUrl = user.optString("avatar").ifBlank { user.optString("avatarUrl") },
+            createdAt = user.optString("created_at").ifBlank { user.optString("createdAt") },
         )
         saveSession(token, cookie, state)
         _state.value = state
         DLog.i(context, "account loginSession success user=${state.username} id=${state.accountId}")
         session
+    }
+
+    /** 当前登录态映射成共享账户页的 DemuProfile。 */
+    fun profile(): DemuProfile {
+        val s = _state.value
+        return DemuProfile(
+            username = s.username,
+            nickname = s.nickname,
+            email = s.email,
+            avatarUrl = s.avatarUrl,
+            createdAt = s.createdAt,
+        )
+    }
+
+    /** 换绑邮箱：给旧邮箱 target="old" 或新邮箱 target="new" 发验证码。 */
+    suspend fun sendChangeEmailCode(target: String, newEmail: String): String = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("target", target)
+        if (newEmail.isNotBlank()) body.put("email", newEmail)
+        val response = authorizedRequest("/api/auth/change-email/send-code", "POST", body.toString())
+        val json = okJson(response, "验证码发送失败")
+        json.optString("message").ifBlank { "验证码已发送" }
+    }
+
+    /** 换绑邮箱：旧邮箱 + 新邮箱双验证码；成功后刷新本地资料。 */
+    suspend fun changeEmail(oldCode: String, newCode: String, newEmail: String): DemuProfile = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("oldCode", oldCode.trim())
+            .put("newCode", newCode.trim())
+            .put("newEmail", newEmail.trim())
+        val response = authorizedRequest("/api/auth/change-email", "POST", body.toString())
+        applyUser(okJson(response, "换绑失败"), null)
+    }
+
+    /** 修改密码：服务端让旧 token 全部失效并下发新 token，必须写回本地。 */
+    suspend fun changePassword(oldPassword: String, newPassword: String): String = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("oldPassword", oldPassword)
+            .put("newPassword", newPassword)
+        val response = authorizedRequest("/api/auth/change-password", "POST", body.toString())
+        val json = okJson(response, "修改密码失败")
+        val newToken = extractToken(json)
+        if (newToken.isNotBlank()) {
+            saveSession(newToken, prefs.getString("cookie", null), _state.value)
+        }
+        json.optString("message").ifBlank { "密码已更新" }
+    }
+
+    /** 忘记密码：给当前绑定邮箱发重置验证码。 */
+    suspend fun sendResetCode(): String = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("identifier", _state.value.email)
+        val response = request("/api/auth/forgot-code", "POST", body.toString())
+        val json = okJson(response, "验证码发送失败")
+        json.optString("message").ifBlank { "验证码已发送到当前邮箱" }
+    }
+
+    /** 邮箱验证码重置密码：成功后写回新 token，保持登录。 */
+    suspend fun resetPassword(code: String, newPassword: String): String = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("identifier", _state.value.email)
+            .put("code", code.trim())
+            .put("password", newPassword)
+        val response = request("/api/auth/reset-password", "POST", body.toString())
+        val json = okJson(response, "重置密码失败")
+        val newToken = extractToken(json)
+        if (newToken.isNotBlank()) {
+            saveSession(newToken, prefs.getString("cookie", null), _state.value)
+        }
+        "密码已重置"
+    }
+
+    private fun authorizedRequest(path: String, method: String, body: String?): Response {
+        val token = prefs.getString("token", "").orEmpty()
+        if (token.isBlank()) error("登录已失效，请重新登录")
+        return request(path, method, body, token = token, cookie = prefs.getString("cookie", null))
+    }
+
+    private fun okJson(response: Response, fallback: String): JSONObject {
+        val json = runCatching { JSONObject(response.body) }.getOrDefault(JSONObject())
+        if (response.code !in 200..299) {
+            throw IllegalMessage(
+                json.optString("detail").ifBlank {
+                    json.optString("message", fallback)
+                }
+            )
+        }
+        return json
+    }
+
+    private fun applyUser(user: JSONObject, newToken: String?): DemuProfile {
+        val old = _state.value
+        val next = old.copy(
+            loggedIn = true,
+            username = user.optString("username").ifBlank { old.username },
+            nickname = user.optString("nickname").ifBlank { old.nickname },
+            email = user.optString("email").ifBlank { old.email },
+            avatarUrl = user.optString("avatar").ifBlank {
+                user.optString("avatarUrl").ifBlank { old.avatarUrl }
+            },
+            createdAt = user.optString("created_at").ifBlank {
+                user.optString("createdAt").ifBlank { old.createdAt }
+            },
+        )
+        val token = newToken ?: prefs.getString("token", null)
+        saveSession(token, prefs.getString("cookie", null), next)
+        _state.value = next
+        return profile()
     }
 
     fun login(account: String, password: String) {
@@ -238,6 +347,7 @@ class DemuAccount(private val context: Context) {
             .put("nickname", state.nickname)
             .put("email", state.email)
             .put("avatarUrl", state.avatarUrl)
+            .put("createdAt", state.createdAt)
         prefs.edit()
             .putString("token", token)
             .putString("cookie", cookie)
@@ -262,6 +372,7 @@ class DemuAccount(private val context: Context) {
         nickname = json.optString("nickname"),
         email = json.optString("email"),
         avatarUrl = json.optString("avatarUrl"),
+        createdAt = json.optString("createdAt"),
     )
 
     private data class Response(val code: Int, val body: String)
