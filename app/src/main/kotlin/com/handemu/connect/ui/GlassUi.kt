@@ -5,12 +5,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -18,11 +16,6 @@ const val BAR_GLASS = 0
 const val BAR_FLOATING = 1
 const val BAR_DEFAULT = 2
 
-/**
- * 页面内容录制层。HyperFlow 结构：只有页面内容挂 layerBackdrop，
- * Scaffold 的 topBar/popupHost 不进入录制，避免弹窗/下拉被卷进玻璃采样。
- */
-val LocalGlassBackdrop = compositionLocalOf<LayerBackdrop?> { null }
 
 private fun glassAvailable(): Boolean = Build.VERSION.SDK_INT >= 33
 
@@ -48,10 +41,14 @@ fun AppShell(
         drawContent()
     }
     Box(Modifier.fillMaxSize().background(surface)) {
-        CompositionLocalProvider(LocalGlassBackdrop provides if (glass) glassBackdrop else null) {
-            Box(Modifier.fillMaxSize().background(surface)) {
-                content()
-            }
+        // 页面内容层：只录页面，胶囊在它外面；两者是同一内容 Box 的兄弟节点。
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(surface)
+                .then(if (glass) Modifier.layerBackdrop(glassBackdrop) else Modifier),
+        ) {
+            content()
         }
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
             LiquidNavBar(

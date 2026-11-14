@@ -50,7 +50,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
@@ -81,7 +80,6 @@ import com.handemu.connect.ui.BAR_DEFAULT
 import com.handemu.connect.ui.BAR_FLOATING
 import com.handemu.connect.ui.BAR_GLASS
 import com.handemu.connect.ui.DevicesScreen
-import com.handemu.connect.ui.LocalGlassBackdrop
 import com.handemu.connect.ui.PairingScreen
 
 class MainActivity : ComponentActivity() {
@@ -139,53 +137,52 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     }
     val topBarScroll = MiuixScrollBehavior()
 
-    AppShell(
-        barMode = barMode,
-        selected = tab,
-        tabs = bottomTabs,
-        onSelect = { index ->
-            DLog.i(context, "tab click: index=$index current=$tab detail=$detail")
-            tab = index
-            detail = null
-        },
-    ) {
-        Scaffold(
-            modifier = Modifier.nestedScroll(topBarScroll.nestedScrollConnection),
-            containerColor = MiuixTheme.colorScheme.surface,
-            topBar = {
-                // 账户页使用共享 DemuAccountPage / DemuAccountScreen 自带的 TopAppBar，
-                // 外层不再叠一层，避免双标题栏。
-                if (detail != "账户登录") {
-                    TopAppBar(
-                        title = detail ?: bottomTabs[tab].first,
-                        largeTitle = detail ?: bottomTabs[tab].first,
-                        color = MiuixTheme.colorScheme.surface,
-                        titleColor = MiuixTheme.colorScheme.onSurface,
-                        largeTitleColor = MiuixTheme.colorScheme.onSurface,
-                        scrollBehavior = topBarScroll,
-                        navigationIcon = {
-                            if (detail != null) {
-                                IconButton(onClick = { detail = null }) {
-                                    Icon(
-                                        imageVector = MiuixIcons.Back,
-                                        contentDescription = "返回",
-                                        tint = MiuixTheme.colorScheme.onSurface,
-                                    )
-                                }
+    Scaffold(
+        modifier = Modifier.nestedScroll(topBarScroll.nestedScrollConnection),
+        containerColor = MiuixTheme.colorScheme.surface,
+        topBar = {
+            // 账户页使用共享 DemuAccountPage / DemuAccountScreen 自带的 TopAppBar，
+            // 外层不再叠一层，避免双标题栏。
+            if (detail != "账户登录") {
+                TopAppBar(
+                    title = detail ?: bottomTabs[tab].first,
+                    largeTitle = detail ?: bottomTabs[tab].first,
+                    color = MiuixTheme.colorScheme.surface,
+                    titleColor = MiuixTheme.colorScheme.onSurface,
+                    largeTitleColor = MiuixTheme.colorScheme.onSurface,
+                    scrollBehavior = topBarScroll,
+                    navigationIcon = {
+                        if (detail != null) {
+                            IconButton(onClick = { detail = null }) {
+                                Icon(
+                                    imageVector = MiuixIcons.Back,
+                                    contentDescription = "返回",
+                                    tint = MiuixTheme.colorScheme.onSurface,
+                                )
                             }
-                        },
-                    )
-                }
+                        }
+                    },
+                )
+            }
+        },
+    ) { innerPadding ->
+        // HyperFlow 结构：Scaffold 在外，页面内容录制层和胶囊是同一内容 Box 的兄弟节点。
+        // 这样玻璃采样坐标正确；弹窗宿主在 Scaffold 的 popupHost 槽，不会被录进 backdrop。
+        AppShell(
+            barMode = barMode,
+            selected = tab,
+            tabs = bottomTabs,
+            onSelect = { index ->
+                DLog.i(context, "tab click: index=$index current=$tab detail=$detail")
+                tab = index
+                detail = null
             },
-        ) { innerPadding ->
-            val glassBackdrop = LocalGlassBackdrop.current
+        ) {
             Box(
                 Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
                     .padding(bottom = 88.dp)
-                    // HyperFlow 同款：只把页面内容录进 backdrop，Scaffold 的 topBar/popupHost 不录。
-                    .then(if (glassBackdrop != null) Modifier.layerBackdrop(glassBackdrop) else Modifier)
             ) {
                 if (detail == "账户登录") {
                     AccountScreen(account = account, onBack = { detail = null })
