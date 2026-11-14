@@ -231,6 +231,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
             barMode = barMode,
             selected = tabIndex,
             tabs = tabs,
+            showBar = detail == null,
             onSelect = { index ->
                 DLog.i(context, "tab click: index=$index current=$tab loggedIn=${accountState.loggedIn} detail=$detail")
                 tab = index
