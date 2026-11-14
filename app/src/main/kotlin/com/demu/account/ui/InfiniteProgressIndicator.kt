@@ -33,8 +33,8 @@ fun InfiniteProgressIndicator(
     modifier: Modifier = Modifier,
     color: Color = Color.Gray,
     size: Dp = 20.dp,
-    strokeWidth: Dp = 2.dp,
-    orbitingDotSize: Dp = 2.dp,
+    strokeWidth: Dp = 1.5.dp,
+    orbitingDotSize: Dp = 3.dp,
 ) {
     val transition = rememberInfiniteTransition()
     val rotation by transition.animateFloat(
@@ -52,6 +52,7 @@ fun InfiniteProgressIndicator(
         val center = Offset(this.size.width / 2, this.size.height / 2)
         val radius = (size.toPx() - strokeWidthPx) / 2
 
+        // 小米官方观感：细环全亮 + 环上一个略大的亮点在跑（不要淡轨道）
         drawCircle(
             color = color,
             radius = radius,
@@ -59,7 +60,7 @@ fun InfiniteProgressIndicator(
             style = Stroke(strokeWidthPx, cap = StrokeCap.Round),
         )
 
-        val orbitRadius = radius - 2 * orbitingDotSizePx
+        val orbitRadius = radius - orbitingDotSizePx * 1.2f
         val angle = rotation * (PI / 180.0).toFloat()
         val dotCenter = center + Offset(
             x = orbitRadius * cos(angle),
