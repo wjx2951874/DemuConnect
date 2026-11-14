@@ -49,6 +49,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -110,8 +113,15 @@ class MainActivity : ComponentActivity() {
                     }
                 )
             }
-            MiuixTheme(controller = controller) {
-                DemuConnectApp(themeMode, onThemeModeChange = { themeMode = it })
+            // Miuix 弹层内部会注册 NavigationBackHandler；没有 root owner 会直接 checkNotNull 崩溃。
+            // HyperFlow 由 NavDisplay 提供这个 owner，Connect 没有导航栈，必须自己补一个 root。
+            val navigationEventOwner = rememberNavigationEventDispatcherOwner(parent = null)
+            CompositionLocalProvider(
+                LocalNavigationEventDispatcherOwner provides navigationEventOwner,
+            ) {
+                MiuixTheme(controller = controller) {
+                    DemuConnectApp(themeMode, onThemeModeChange = { themeMode = it })
+                }
             }
         }
     }

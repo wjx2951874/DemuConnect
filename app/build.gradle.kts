@@ -72,6 +72,7 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-squircle-android:0.9.4")
     // 仅 Android 13+ 使用；低版本通过 tools:overrideLibrary + 运行时分支隔离，不加载该类
     implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.4")
+    implementation("androidx.navigationevent:navigationevent-compose:1.2.0")
 }
 
 kotlin {
