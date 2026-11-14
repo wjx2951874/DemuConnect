@@ -97,11 +97,16 @@ import com.handemu.connect.ui.DevicesScreen
 import com.handemu.connect.ui.PairingScreen
 
 class MainActivity : ComponentActivity() {
+    private fun startKeepAliveService() {
+        val intent = android.content.Intent(this, DemuKeepAliveService::class.java)
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        DLog.install(this)
         DLog.i(this, "onCreate")
         enableEdgeToEdge()
+        startKeepAliveService()
         setContent {
             var themeMode by remember { mutableStateOf("system") }
             val controller = remember(themeMode) {
@@ -140,15 +145,25 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     // Android 13 以下没有“柔光玻璃”选项，默认走“默认”导航。
     var barMode by remember { mutableIntStateOf(if (Build.VERSION.SDK_INT >= 33) BAR_GLASS else BAR_DEFAULT) }
     val context = LocalContext.current.applicationContext
-    val account = remember { DemuAccount(context) }
-    val pairing = remember { PairingManager(context) { account.state.value.accountId.ifBlank { "local" } } }
+    val app = context as DemuApp
+    val account = app.account
+    val pairing = app.pairing
     val localNetworkPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         DLog.i(context, "local network permission granted=$granted")
         if (granted) pairing.refreshAfterPermission()
     }
+    val notificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> DLog.i(context, "notification permission granted=$granted") }
     LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
         // Android 16+ 的局域网权限：不请求时 UDP 广播/NSD 可能被系统拒绝。
         if (Build.VERSION.SDK_INT >= 36 &&
             context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) !=
@@ -156,11 +171,6 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
         ) {
             localNetworkPermission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
         }
-    }
-    DisposableEffect(pairing) {
-        // 配对发现/监听跟着应用生命周期走，不再只在配对页里开。
-        pairing.start()
-        onDispose { pairing.stop() }
     }
     val accountState by account.state.collectAsState()
     val peers by pairing.peers.collectAsState()
