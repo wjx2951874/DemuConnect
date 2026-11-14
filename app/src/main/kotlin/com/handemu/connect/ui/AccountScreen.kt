@@ -43,6 +43,7 @@ fun AccountScreen(
             embedded = false,
             showRegister = false,
             showReset = false,
+            showBrandHeader = false,
             subtitle = "登录后设备归入 Demu 账户的互联分组；不登录也能局域网配对",
             onLoggedIn = { onBack() },
             onClose = onBack,
