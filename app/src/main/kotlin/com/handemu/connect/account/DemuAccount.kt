@@ -125,6 +125,106 @@ class DemuAccount(private val context: Context) {
         session
     }
 
+    /** 注册/重置接口返回的 token 也走同一套登录态落库。 */
+    private suspend fun sessionFromAuth(response: Response, fallbackIdentifier: String, failMessage: String): DemuAuthSession {
+        val body = runCatching { JSONObject(response.body) }.getOrDefault(JSONObject())
+        if (response.code !in 200..299) {
+            throw IllegalMessage(body.optString("detail").ifBlank { body.optString("message", failMessage) })
+        }
+        val token = extractToken(body)
+        if (token.isBlank()) error("操作成功但没有拿到 token")
+        val cookie = cookieManager.cookieStore.cookies
+            .filter { it.domain?.contains("handemu.com") == true }
+            .joinToString("; ") { "${it.name}=${it.value}" }
+        val user = runCatching { fetchMe(token, cookie) }.getOrNull() ?: parseUser(body)
+        val resolvedName = user.optString("username").ifBlank { fallbackIdentifier }
+        val accountId = user.optString("id")
+            .ifBlank { user.optString("uid") }
+            .ifBlank { user.optString("demuUserId") }
+        if (accountId.isBlank()) error("账户信息缺少 id，无法归组设备")
+        val session = DemuAuthSession(
+            token = token,
+            email = user.optString("email"),
+            username = resolvedName,
+            nickname = user.optString("nickname").ifBlank { resolvedName },
+        )
+        val state = DemuAccountState(
+            loggedIn = true,
+            accountId = accountId,
+            username = session.username,
+            nickname = session.nickname,
+            email = session.email,
+            avatarUrl = user.optString("avatar").ifBlank { user.optString("avatarUrl") },
+            createdAt = user.optString("created_at").ifBlank { user.optString("createdAt") },
+        )
+        saveSession(token, cookie, state)
+        _state.value = state
+        DLog.i(context, "account auth success user=${state.username} id=${state.accountId}")
+        return session
+    }
+
+    /** 注册发邮箱验证码。 */
+    suspend fun sendCode(email: String) = withContext(Dispatchers.IO) {
+        if (email.isBlank()) error("请输入邮箱")
+        val response = request(
+            "/api/auth/send-code",
+            "POST",
+            JSONObject().put("email", email.trim()).toString(),
+        )
+        okJson(response, "验证码发送失败")
+        Unit
+    }
+
+    /** 邮箱注册并直接登录。 */
+    suspend fun register(
+        email: String,
+        password: String,
+        username: String,
+        code: String,
+        nickname: String = "",
+    ): DemuAuthSession = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("email", email.trim())
+            .put("password", password)
+            .put("username", username.trim())
+            .put("code", code.trim())
+        val response = request("/api/auth/register", "POST", body.toString())
+        val session = sessionFromAuth(response, username.trim(), "注册失败")
+        if (nickname.isNotBlank()) {
+            runCatching {
+                authorizedRequest(
+                    "/api/auth/profile",
+                    "PATCH",
+                    JSONObject().put("nickname", nickname.trim()).toString(),
+                )
+            }
+        }
+        session
+    }
+
+    /** 忘记密码发重置验证码。 */
+    suspend fun forgotCode(identifier: String) = withContext(Dispatchers.IO) {
+        if (identifier.isBlank()) error("请输入邮箱或用户名")
+        val response = request(
+            "/api/auth/forgot-code",
+            "POST",
+            JSONObject().put("identifier", identifier.trim()).toString(),
+        )
+        okJson(response, "验证码发送失败")
+        Unit
+    }
+
+    /** 验证码重置密码并直接登录。 */
+    suspend fun resetPassword(identifier: String, code: String, password: String): DemuAuthSession =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject()
+                .put("identifier", identifier.trim())
+                .put("code", code.trim())
+                .put("password", password)
+            val response = request("/api/auth/reset-password", "POST", body.toString())
+            sessionFromAuth(response, identifier.trim(), "重置密码失败")
+        }
+
     /** 当前登录态映射成共享账户页的 DemuProfile。 */
     fun profile(): DemuProfile {
         val s = _state.value
