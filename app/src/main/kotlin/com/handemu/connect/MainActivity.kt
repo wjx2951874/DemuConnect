@@ -1,5 +1,7 @@
 package com.handemu.connect
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
