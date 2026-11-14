@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
@@ -80,6 +81,7 @@ import com.handemu.connect.ui.BAR_DEFAULT
 import com.handemu.connect.ui.BAR_FLOATING
 import com.handemu.connect.ui.BAR_GLASS
 import com.handemu.connect.ui.DevicesScreen
+import com.handemu.connect.ui.LocalGlassBackdrop
 import com.handemu.connect.ui.PairingScreen
 
 class MainActivity : ComponentActivity() {
@@ -172,11 +174,14 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                 )
             },
         ) { innerPadding ->
+            val glassBackdrop = LocalGlassBackdrop.current
             Box(
                 Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
                     .padding(bottom = 88.dp)
+                    // HyperFlow 同款：只把页面内容录进 backdrop，Scaffold 的 topBar/popupHost 不录。
+                    .then(if (glassBackdrop != null) Modifier.layerBackdrop(glassBackdrop) else Modifier)
             ) {
                 if (detail == "账户登录") {
                     AccountScreen(account = account, onBack = { detail = null })
