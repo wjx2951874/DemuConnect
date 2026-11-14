@@ -521,7 +521,18 @@ class PairingManager(
     }
 
     fun requestDeviceInfo(peerId: String) {
-        links[peerId]?.send(JSONObject().put("type", "INFO_REQ"))
+        val session = links[peerId] ?: return
+        // 在线时点击详情会直接走到这里；socket 可能刚好半关闭，
+        // 写入异常不能抛到 Compose 主线程，否则就是“点一下闪退”。
+        scope.launch {
+            runCatching { session.send(JSONObject().put("type", "INFO_REQ")) }
+                .onFailure { error ->
+                    DLog.i(context, "request device info failed peer=$peerId: ${error.message}")
+                    links.remove(peerId, session)
+                    if (links[peerId] == null) _connected.update { it - peerId }
+                    session.close()
+                }
+        }
     }
 
     private fun localInfoPayload(): JSONObject {
