@@ -189,7 +189,7 @@ class DeviceIdentity(context: Context) {
             ?: systemProperty("ro.product.model")
         val mapped = MODEL_NAMES.entries.firstOrNull { model.startsWith(it.key, ignoreCase = true) }?.value
         return listOf(globalName, marketName, mapped, model)
-            .firstOrNull { it.isNotBlank() && it != "Android" }
+            .firstOrNull { it != null && it.isNotBlank() && it != "Android" }
             ?: "Android 设备"
     }
 
