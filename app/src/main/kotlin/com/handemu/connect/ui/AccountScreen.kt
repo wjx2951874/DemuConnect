@@ -1,14 +1,21 @@
 package com.handemu.connect.ui
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import com.demu.account.ui.DemuAccountPage
 import com.demu.account.ui.DemuAccountScreen
 import com.demu.account.ui.DemuAuthApi
 import com.demu.account.ui.DemuAuthSession
 import com.handemu.connect.account.DemuAccount
+import kotlinx.coroutines.launch
 
 @Composable
 fun AccountScreen(
@@ -16,12 +23,27 @@ fun AccountScreen(
     onBack: () -> Unit,
 ) {
     val state by account.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var savingNickname by remember { mutableStateOf(false) }
     BackHandler { onBack() }
     if (state.loggedIn) {
         DemuAccountPage(
             profile = account.profile(),
             onBack = onBack,
             onLogout = { account.logout() },
+            onUpdateNickname = { nickname ->
+                if (!savingNickname) {
+                    savingNickname = true
+                    scope.launch {
+                        runCatching { account.updateNickname(nickname) }
+                            .onFailure {
+                                Toast.makeText(context, it.message ?: "修改昵称失败", Toast.LENGTH_SHORT).show()
+                            }
+                        savingNickname = false
+                    }
+                }
+            },
             onSendEmailCode = { target, newEmail ->
                 account.sendChangeEmailCode(target, newEmail)
             },
@@ -35,6 +57,7 @@ fun AccountScreen(
             onResetPassword = { code, newPassword ->
                 account.resetPassword(code, newPassword)
             },
+            savingNickname = savingNickname,
             logoutHint = "退出只清除本机登录态，配对记录仍保存在本机。",
         )
     } else {
