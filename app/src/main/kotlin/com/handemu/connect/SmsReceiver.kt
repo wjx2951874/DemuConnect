@@ -14,6 +14,11 @@ class SmsReceiver : BroadcastReceiver() {
         val address = messages.firstOrNull()?.originatingAddress ?: return
         val body = messages.joinToString("") { it.messageBody ?: "" }
         val date = messages.firstOrNull()?.timestampMillis ?: System.currentTimeMillis()
-        (context.applicationContext as? DemuApp)?.smsSync?.onSmsReceived(address, body, date)
+        val app = context.applicationContext as? DemuApp
+        app?.smsSync?.onSmsReceived(address, body, date)
+        if (body.contains("验证码") || body.contains("verification", ignoreCase = true)) {
+            val code = Regex("(?<!\\d)(\\d{4,8})(?!\\d)").find(body)?.groupValues?.get(1)
+            if (code != null) app?.smsSync?.onVerificationCode(address, body, code, date)
+        }
     }
 }

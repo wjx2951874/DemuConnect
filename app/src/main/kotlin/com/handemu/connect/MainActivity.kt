@@ -90,6 +90,7 @@ import com.handemu.connect.account.DemuAccountState
 import com.handemu.connect.pairing.PairedPeer
 import com.handemu.connect.transfer.FileTransferState
 import com.handemu.connect.transfer.IncomingFileOffer
+import com.handemu.connect.sync.SyncedCode
 import com.handemu.connect.sync.SyncedSms
 import com.handemu.connect.pairing.PairingManager
 import com.handemu.connect.ui.AccountScreen
@@ -193,6 +194,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     val fileTransfers by app.transfers.transfers.collectAsState()
     val incomingFile by app.transfers.incoming.collectAsState()
     val smsMessages by app.smsSync.messages.collectAsState()
+    val smsCodes by app.smsSync.codes.collectAsState()
     val smsEnabled by app.smsSync.enabled.collectAsState()
     val clipboardEnabled by app.clipboardSync.enabled.collectAsState()
     val shizukuEnabled by app.clipboardSync.shizukuEnabled.collectAsState()
@@ -332,6 +334,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         title = detail!!,
                         onBack = { detail = null },
                         smsMessages = smsMessages,
+                        smsCodes = smsCodes,
                         smsEnabled = smsEnabled,
                         smsGranted = smsGranted,
                         onRequestSmsPermission = {
@@ -568,6 +571,50 @@ private fun EmptyRow(title: String, subtitle: String) {
 }
 
 @Composable
+private fun CodeRow(item: SyncedCode) {
+    val ctx = LocalContext.current
+    Column(
+        Modifier.fillMaxWidth()
+            .clickable {
+                runCatching {
+                    val clipboard = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Demu 验证码", item.code))
+                    Toast.makeText(ctx, "验证码已复制", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                item.code,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                item.sourceName.ifBlank { "本机验证码" },
+                fontSize = 11.sp,
+                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+            )
+        }
+        Spacer(Modifier.height(3.dp))
+        Text(
+            item.source,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(java.util.Date(item.date)),
+            fontSize = 11.sp,
+            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.40f),
+        )
+    }
+}
+
+@Composable
 private fun SmsRow(sms: SyncedSms) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -779,6 +826,17 @@ private fun SettingsPage(
                     onClick = { if (smsGranted) onOpen("短信同步") else onRequestSmsPermission() },
                 )
                 ArrowPreference(
+                    title = "验证码通知读取",
+                    summary = "HyperOS 拦截短信时，从系统短信通知提取验证码",
+                    onClick = {
+                        runCatching {
+                            ctx.startActivity(android.content.Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))
+                        }.onFailure {
+                            Toast.makeText(ctx, "请在系统设置中开启通知使用权", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                )
+                ArrowPreference(
                     title = "通知权限",
                     summary = "未授权",
                     onClick = { onOpen("权限") },
@@ -941,6 +999,7 @@ private fun SecondaryPage(
     title: String,
     onBack: () -> Unit,
     smsMessages: List<SyncedSms>,
+    smsCodes: List<SyncedCode>,
     smsEnabled: Boolean,
     smsGranted: Boolean,
     onRequestSmsPermission: () -> Unit,
@@ -962,6 +1021,15 @@ private fun SecondaryPage(
             Column {
                 when (title) {
                     "短信同步" -> {
+                        if (smsCodes.isNotEmpty()) {
+                            Text(
+                                "最近验证码",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 4.dp),
+                            )
+                            smsCodes.take(5).forEach { CodeRow(it) }
+                        }
                         if (!smsGranted) {
                             Text(
                                 "需要短信读取权限，才能把本机收件箱同步到已配对设备。",

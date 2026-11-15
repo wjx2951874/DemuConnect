@@ -29,6 +29,17 @@ data class SyncedSms(
     val incoming: Boolean = true,
 )
 
+/** 从短信正文或系统短信通知里提取出的验证码。 */
+data class SyncedCode(
+    val id: String,
+    val code: String,
+    val source: String,
+    val text: String,
+    val date: Long,
+    val peerId: String,
+    val sourceName: String,
+)
+
 /**
  * 短信同步：读取本机 Inbox，配对设备之间交换最近记录，并在新短信到达时实时推送。
  * 不代发短信，只做收件箱/新短信的跨设备可见。
@@ -42,6 +53,8 @@ class SmsSyncManager(
     val enabled = _enabled.asStateFlow()
     private val _messages = MutableStateFlow(loadMessages())
     val messages = _messages.asStateFlow()
+    private val _codes = MutableStateFlow(loadCodes())
+    val codes = _codes.asStateFlow()
 
     init {
         pairing.addLinkMessageHandler { peerId, message -> onMessage(peerId, message) }
@@ -95,6 +108,23 @@ class SmsSyncManager(
         if (!_enabled.value) return
         when (message.optString("type")) {
             "SMS_REQ" -> sendHistory(peerId)
+            "SMS_CODE" -> {
+                val peerName = pairing.peers.value.firstOrNull { it.id == peerId }?.name ?: "已配对设备"
+                mergeCodes(
+                    listOf(
+                        SyncedCode(
+                            id = message.optString("id", "code|${message.optString("code")}|${message.optLong("date")}"),
+                            code = message.optString("code"),
+                            source = message.optString("source", "短信验证码"),
+                            text = message.optString("text"),
+                            date = message.optLong("date"),
+                            peerId = peerId,
+                            sourceName = message.optString("sourceName", peerName),
+                        )
+                    ),
+                    notify = true,
+                )
+            }
             "SMS_LIST" -> {
                 val list = message.optJSONArray("messages") ?: return
                 val peerName = pairing.peers.value.firstOrNull { it.id == peerId }?.name ?: "已配对设备"
@@ -136,6 +166,34 @@ class SmsSyncManager(
                 mergeLocal(listOf(record), notify = true)
             }
         }
+    }
+
+    /**
+     * 短信广播 / 系统短信通知里拿到的验证码。
+     * HyperOS 的验证码安全保护可能让 content://sms 读不到正文，但通知通常仍会显示。
+     */
+    fun onVerificationCode(source: String, text: String, code: String, date: Long) {
+        if (!_enabled.value || code.isBlank()) return
+        val record = SyncedCode(
+            id = "code|$code|${date / 60000}",
+            code = code,
+            source = source.ifBlank { "短信验证码" },
+            text = text,
+            date = date,
+            peerId = "",
+            sourceName = "本机验证码",
+        )
+        mergeCodes(listOf(record), notify = false)
+        pairing.sendToAll(
+            JSONObject()
+                .put("type", "SMS_CODE")
+                .put("id", record.id)
+                .put("code", record.code)
+                .put("source", record.source)
+                .put("text", record.text)
+                .put("date", record.date)
+                .put("sourceName", Build.MODEL ?: "本机")
+        )
     }
 
     private fun sendHistory(peerId: String) {
@@ -244,6 +302,91 @@ class SmsSyncManager(
 
     private fun keyOf(address: String, date: Long, body: String): String =
         "${address.trim()}|$date|${body.hashCode()}"
+
+    private fun mergeCodes(newRecords: List<SyncedCode>, notify: Boolean) {
+        if (newRecords.isEmpty()) return
+        val existing = _codes.value
+        val fresh = newRecords.filter { candidate ->
+            existing.none { old ->
+                old.code == candidate.code && kotlin.math.abs(old.date - candidate.date) < 10 * 60_000L
+            }
+        }
+        if (fresh.isEmpty()) return
+        val merged = (fresh + existing)
+            .distinctBy { it.id }
+            .sortedByDescending { it.date }
+            .take(20)
+        _codes.value = merged
+        persistCodes(merged)
+        if (notify) {
+            fresh.filter { it.peerId.isNotBlank() }.take(1).forEach { postCodeNotification(it) }
+        }
+    }
+
+    private fun postCodeNotification(record: SyncedCode) {
+        runCatching {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val intent = Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            val pending = PendingIntent.getActivity(
+                context,
+                7002,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val builder = if (Build.VERSION.SDK_INT >= 26) {
+                Notification.Builder(context, "demu_sms")
+            } else {
+                Notification.Builder(context)
+            }
+            builder
+                .setSmallIcon(R.drawable.ic_launcher)
+                .setContentTitle("${record.sourceName} · ${record.source}")
+                .setContentText("验证码 ${record.code}")
+                .setStyle(Notification.BigTextStyle().bigText("验证码 ${record.code}\n${record.text}"))
+                .setContentIntent(pending)
+                .setAutoCancel(true)
+            manager.notify(("code" + record.code).hashCode(), builder.build())
+        }.onFailure { DLog.i(context, "code notification failed: ${it.message}") }
+    }
+
+    private fun persistCodes(records: List<SyncedCode>) {
+        val array = JSONArray()
+        records.take(20).forEach { record ->
+            array.put(
+                JSONObject()
+                    .put("id", record.id)
+                    .put("code", record.code)
+                    .put("source", record.source)
+                    .put("text", record.text)
+                    .put("date", record.date)
+                    .put("peerId", record.peerId)
+                    .put("sourceName", record.sourceName)
+            )
+        }
+        prefs.edit().putString("sms_codes", array.toString()).apply()
+    }
+
+    private fun loadCodes(): List<SyncedCode> = runCatching {
+        val raw = prefs.getString("sms_codes", null) ?: return emptyList()
+        val array = JSONArray(raw)
+        buildList {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                add(
+                    SyncedCode(
+                        id = item.optString("id"),
+                        code = item.optString("code"),
+                        source = item.optString("source"),
+                        text = item.optString("text"),
+                        date = item.optLong("date"),
+                        peerId = item.optString("peerId"),
+                        sourceName = item.optString("sourceName"),
+                    )
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
 
     private fun persist(records: List<SyncedSms>) {
         val array = JSONArray()
