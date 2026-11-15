@@ -1,7 +1,14 @@
 package com.handemu.connect.ui
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -15,7 +22,10 @@ import com.demu.account.ui.DemuAccountScreen
 import com.demu.account.ui.DemuAuthApi
 import com.demu.account.ui.DemuAuthSession
 import com.handemu.connect.account.DemuAccount
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 
 @Composable
 fun AccountScreen(
@@ -26,6 +36,20 @@ fun AccountScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var savingNickname by remember { mutableStateOf(false) }
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                runCatching {
+                    val dataUrl = withContext(Dispatchers.IO) { readAvatarDataUrl(context, uri) }
+                    account.updateAvatar(dataUrl)
+                }.onSuccess {
+                    Toast.makeText(context, "头像已同步到 Demu 账户", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(context, "头像同步失败：${it.message ?: "网络异常"}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
     BackHandler { onBack() }
     if (state.loggedIn) {
         DemuAccountPage(
@@ -44,6 +68,7 @@ fun AccountScreen(
                     }
                 }
             },
+            onPickAvatar = { runCatching { avatarPicker.launch("image/*") } },
             onSendEmailCode = { target, newEmail ->
                 account.sendChangeEmailCode(target, newEmail)
             },
@@ -73,6 +98,30 @@ fun AccountScreen(
             onClose = onBack,
         )
     }
+}
+
+/** 选图后压到 320px、JPEG 82%，与 DemuSteps 的头像存储格式保持一致。 */
+private fun readAvatarDataUrl(context: Context, uri: Uri): String {
+    val raw = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        ?: error("无法读取图片")
+    val bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: error("无法解析图片")
+    val maxSide = 320
+    val scale = minOf(maxSide.toFloat() / bitmap.width, maxSide.toFloat() / bitmap.height, 1f)
+    val out = if (scale < 1f) {
+        Bitmap.createScaledBitmap(
+            bitmap,
+            (bitmap.width * scale).toInt().coerceAtLeast(1),
+            (bitmap.height * scale).toInt().coerceAtLeast(1),
+            true,
+        )
+    } else {
+        bitmap
+    }
+    val bytes = ByteArrayOutputStream().use { stream ->
+        out.compress(Bitmap.CompressFormat.JPEG, 82, stream)
+        stream.toByteArray()
+    }
+    return "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
 }
 
 /** Connect 登录页直接接入注册与找回密码，不再跳网页。 */

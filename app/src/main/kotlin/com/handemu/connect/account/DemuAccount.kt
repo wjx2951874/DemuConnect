@@ -219,6 +219,30 @@ class DemuAccount(private val context: Context) {
         applyUser(user, null)
     }
 
+    /** 更换头像：账号中心存 data URL，换设备 / 网页端共用同一张。 */
+    suspend fun updateAvatar(dataUrl: String): DemuProfile = withContext(Dispatchers.IO) {
+        if (dataUrl.isBlank()) error("图片为空")
+        val response = authorizedRequest(
+            "/api/auth/profile",
+            "PATCH",
+            JSONObject().put("avatar", dataUrl).toString(),
+        )
+        val json = okJson(response, "头像更新失败")
+        val user = json.optJSONObject("data")
+            ?: json.optJSONObject("user")
+            ?: json.takeIf { it.has("username") || it.has("nickname") }
+        val old = _state.value
+        val next = old.copy(
+            loggedIn = true,
+            avatarUrl = user?.optString("avatar")?.takeIf { it.isNotBlank() }
+                ?: user?.optString("avatarUrl")?.takeIf { it.isNotBlank() }
+                ?: dataUrl,
+        )
+        saveSession(prefs.getString("token", null), prefs.getString("cookie", null), next)
+        _state.value = next
+        profile()
+    }
+
     /** 忘记密码发重置验证码。 */
     suspend fun forgotCode(identifier: String) = withContext(Dispatchers.IO) {
         if (identifier.isBlank()) error("请输入邮箱或用户名")
