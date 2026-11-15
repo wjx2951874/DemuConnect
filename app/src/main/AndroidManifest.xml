@@ -25,6 +25,9 @@
         android:label="Demu 互联"
         android:supportsRtl="true"
         android:theme="@style/Theme.DemuConnect">
+        <meta-data
+            android:name="moe.shizuku.client.V3_SUPPORT"
+            android:value="true" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -60,6 +63,13 @@
                 <action android:name="android.provider.Telephony.SMS_RECEIVED" />
             </intent-filter>
         </receiver>
+
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false" />
 
         <service
             android:name=".DemuKeepAliveService"
