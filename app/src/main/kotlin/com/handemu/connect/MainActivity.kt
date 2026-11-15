@@ -686,12 +686,7 @@ private fun SettingsPage(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 12.dp)
     ) {
-        Text(
-            "设置",
-            fontSize = 32.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 4.dp),
-        )
+        Spacer(Modifier.height(8.dp))
         GroupTitle("Demu账户")
         Card(Modifier.fillMaxWidth()) {
             ArrowPreference(
