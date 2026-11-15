@@ -5,8 +5,13 @@ import android.content.ClipboardManager
 import android.content.Context
 import com.handemu.connect.DLog
 import com.handemu.connect.pairing.PairingManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /**
@@ -22,7 +27,17 @@ class ClipboardSyncManager(
     private val prefs = context.getSharedPreferences("demu_sync", Context.MODE_PRIVATE)
     private val _enabled = MutableStateFlow(prefs.getBoolean("clipboard_enabled", true))
     val enabled = _enabled.asStateFlow()
+    private val _shizukuEnabled = MutableStateFlow(prefs.getBoolean("shizuku_clipboard", false))
+    val shizukuEnabled = _shizukuEnabled.asStateFlow()
+    private val _shizukuAvailable = MutableStateFlow(ShizukuClipboardBridge.isAvailable())
+    val shizukuAvailable = _shizukuAvailable.asStateFlow()
+    private val _shizukuAuthorized = MutableStateFlow(ShizukuClipboardBridge.hasPermission())
+    val shizukuAuthorized = _shizukuAuthorized.asStateFlow()
     private var lastApplied = ""
+    private var lastSent = ""
+    private var lastSentAt = 0L
+    private var lastShizukuText = ""
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
         pairing.addLinkMessageHandler { _, message ->
@@ -30,11 +45,46 @@ class ClipboardSyncManager(
                 applyRemote(message.optString("text"))
             }
         }
+        // Shizuku 模式用轮询读取；普通模式仍由 Activity 的前台监听触发。
+        scope.launch {
+            while (true) {
+                val available = ShizukuClipboardBridge.isAvailable()
+                val authorized = ShizukuClipboardBridge.hasPermission()
+                _shizukuAvailable.value = available
+                _shizukuAuthorized.value = authorized
+                if (_shizukuEnabled.value && authorized && pairing.connectedPeers().isNotEmpty()) {
+                    val text = ShizukuClipboardBridge.readText(context)
+                    if (!text.isNullOrBlank() && text != lastShizukuText) {
+                        lastShizukuText = text
+                        if (text == lastApplied) {
+                            lastApplied = ""
+                        } else {
+                            onLocalClipboard(text)
+                        }
+                    }
+                }
+                if (!authorized) lastShizukuText = ""
+                delay(900)
+            }
+        }
     }
 
     fun setEnabled(value: Boolean) {
         prefs.edit().putBoolean("clipboard_enabled", value).apply()
         _enabled.value = value
+    }
+
+    fun setShizukuEnabled(value: Boolean) {
+        prefs.edit().putBoolean("shizuku_clipboard", value).apply()
+        _shizukuEnabled.value = value
+        if (value) requestShizukuPermission()
+    }
+
+    fun requestShizukuPermission(): Boolean {
+        val requested = ShizukuClipboardBridge.requestPermission()
+        _shizukuAvailable.value = ShizukuClipboardBridge.isAvailable()
+        _shizukuAuthorized.value = ShizukuClipboardBridge.hasPermission()
+        return requested
     }
 
     /** 由 MainActivity 的前台剪贴板监听调用。 */
@@ -45,6 +95,10 @@ class ClipboardSyncManager(
             lastApplied = ""
             return
         }
+        val now = System.currentTimeMillis()
+        if (text == lastSent && now - lastSentAt < 1500) return
+        lastSent = text
+        lastSentAt = now
         val payload = text.take(100_000)
         pairing.sendToAll(
             JSONObject()

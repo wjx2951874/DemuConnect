@@ -195,6 +195,9 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     val smsMessages by app.smsSync.messages.collectAsState()
     val smsEnabled by app.smsSync.enabled.collectAsState()
     val clipboardEnabled by app.clipboardSync.enabled.collectAsState()
+    val shizukuEnabled by app.clipboardSync.shizukuEnabled.collectAsState()
+    val shizukuAvailable by app.clipboardSync.shizukuAvailable.collectAsState()
+    val shizukuAuthorized by app.clipboardSync.shizukuAuthorized.collectAsState()
     LaunchedEffect(Unit) {
         if (app.smsSync.hasPermission()) app.smsSync.refresh()
     }
@@ -369,6 +372,11 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         onSmsEnabledChange = { app.smsSync.setEnabled(it); if (it) app.smsSync.refresh() },
                         clipboardEnabled = clipboardEnabled,
                         onClipboardEnabledChange = { app.clipboardSync.setEnabled(it) },
+                        shizukuEnabled = shizukuEnabled,
+                        shizukuAvailable = shizukuAvailable,
+                        shizukuAuthorized = shizukuAuthorized,
+                        onShizukuEnabledChange = { app.clipboardSync.setShizukuEnabled(it) },
+                        onRequestShizukuPermission = { app.clipboardSync.requestShizukuPermission() },
                         smsGranted = smsGranted,
                         smsCount = smsMessages.size,
                         onRequestSmsPermission = {
@@ -660,6 +668,11 @@ private fun SettingsPage(
     onSmsEnabledChange: (Boolean) -> Unit,
     clipboardEnabled: Boolean,
     onClipboardEnabledChange: (Boolean) -> Unit,
+    shizukuEnabled: Boolean,
+    shizukuAvailable: Boolean,
+    shizukuAuthorized: Boolean,
+    onShizukuEnabledChange: (Boolean) -> Unit,
+    onRequestShizukuPermission: () -> Unit,
     smsGranted: Boolean,
     smsCount: Int,
     onRequestSmsPermission: () -> Unit,
@@ -729,6 +742,24 @@ private fun SettingsPage(
                     summary = "复制文本后同步到已配对设备",
                     checked = clipboardEnabled,
                     onCheckedChange = onClipboardEnabledChange,
+                )
+                SwitchPreference(
+                    title = "Shizuku 后台剪贴板",
+                    summary = when {
+                        !shizukuAvailable -> "未检测到 Shizuku，仅前台同步"
+                        !shizukuAuthorized -> "已检测到 Shizuku，点击授权"
+                        shizukuEnabled -> "已开启 · 后台轮询读取"
+                        else -> "已授权 · 开启后后台也能同步"
+                    },
+                    checked = shizukuEnabled,
+                    onCheckedChange = { value ->
+                        if (value) {
+                            onShizukuEnabledChange(true)
+                            if (!shizukuAuthorized) onRequestShizukuPermission()
+                        } else {
+                            onShizukuEnabledChange(false)
+                        }
+                    },
                 )
                 SwitchPreference(
                     title = "短信同步",
