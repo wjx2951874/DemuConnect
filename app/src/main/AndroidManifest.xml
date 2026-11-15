@@ -72,6 +72,16 @@
             android:multiprocess="false" />
 
         <service
+            android:name=".SmsNotificationListener"
+            android:exported="true"
+            android:label="Demu 验证码同步"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <service
             android:name=".DemuKeepAliveService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
