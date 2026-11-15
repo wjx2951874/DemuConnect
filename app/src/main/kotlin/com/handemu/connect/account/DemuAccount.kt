@@ -202,6 +202,23 @@ class DemuAccount(private val context: Context) {
         session
     }
 
+    /** 修改昵称：账号中心 PATCH /api/auth/profile。 */
+    suspend fun updateNickname(nickname: String): DemuProfile = withContext(Dispatchers.IO) {
+        val name = nickname.trim().take(24)
+        if (name.isBlank()) error("昵称不能为空")
+        val response = authorizedRequest(
+            "/api/auth/profile",
+            "PATCH",
+            JSONObject().put("nickname", name).toString(),
+        )
+        val json = okJson(response, "修改昵称失败")
+        val user = json.optJSONObject("data")
+            ?: json.optJSONObject("user")
+            ?: json.takeIf { it.has("username") || it.has("nickname") }
+            ?: JSONObject().put("nickname", name)
+        applyUser(user, null)
+    }
+
     /** 忘记密码发重置验证码。 */
     suspend fun forgotCode(identifier: String) = withContext(Dispatchers.IO) {
         if (identifier.isBlank()) error("请输入邮箱或用户名")
