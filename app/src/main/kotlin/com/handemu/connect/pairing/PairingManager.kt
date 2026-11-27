@@ -350,7 +350,7 @@ class PairingManager(
                 }
                 // 配对用的 TCP 通道已经双向认证，直接升级为信任连接，
                 // 不再等下一轮 UDP 发现，否则会短暂显示离线、也拿不到电量。
-                startLink(current.peer.id, current.socket, current.reader, current.writer)
+                startLink(current.peer.id, current.socket, current.reader, current.writer, current.peer.lastPort)
                 session = null
                 busy.set(false)
             } catch (error: Exception) {
@@ -434,7 +434,7 @@ class PairingManager(
 
             store.upsert(stored.copy(lastIp = peer.ip, lastPort = targetPort))
             _peers.value = store.load()
-            startLink(peer.id, socket, reader, writer)
+            startLink(peer.id, socket, reader, writer, targetPort)
             DLog.i(context, "trusted reconnect success peer=${peer.name} $target:$targetPort")
         } catch (error: Exception) {
             runCatching { socket.close() }
@@ -485,7 +485,12 @@ class PairingManager(
                 .toString() + "\n"
         )
         writer.flush()
-        startLink(stored.id, socket, reader, writer)
+        val peerPort = if (socket.inetAddress is Inet6Address) {
+            request.optInt("port6", request.optInt("port"))
+        } else {
+            request.optInt("port")
+        }
+        startLink(stored.id, socket, reader, writer, peerPort)
         DLog.i(context, "trusted link accepted peer=${stored.name}")
     }
 
@@ -494,13 +499,14 @@ class PairingManager(
         socket: Socket,
         reader: BufferedReader,
         writer: BufferedWriter,
+        peerPort: Int,
     ) {
         socket.soTimeout = 0
         runCatching {
             socket.tcpNoDelay = true
             socket.sendBufferSize = 1 shl 20
         }
-        val session = LinkSession(socket, reader, writer)
+        val session = LinkSession(socket, reader, writer, peerPort)
         links.put(peerId, session)?.close()
         _connected.update { it + peerId }
         linkConnectedListeners.forEach { listener ->
@@ -548,6 +554,20 @@ class PairingManager(
     }
 
     /** 给上层协议发送一条消息；失败时关闭坏连接，不把异常抛给 UI。 */
+    /** 文件数据通道的落点：对端监听地址 + 端口（控制仍走 JSON 长连接）。 */
+    fun dataEndpoint(peerId: String): Pair<InetAddress, Int>? {
+        val session = links[peerId] ?: return null
+        if (session.peerPort <= 0) return null
+        val address = runCatching { session.socket.inetAddress }.getOrNull() ?: return null
+        return address to session.peerPort
+    }
+
+    private var dataConnectionHandler: ((Socket, JSONObject) -> Unit)? = null
+
+    fun setDataConnectionHandler(handler: (Socket, JSONObject) -> Unit) {
+        dataConnectionHandler = handler
+    }
+
     fun sendToPeer(peerId: String, message: JSONObject): Boolean {
         val session = links[peerId] ?: return false
         return runCatching { session.send(message); true }.getOrElse { error ->
@@ -720,6 +740,14 @@ class PairingManager(
             val line = reader.readLine() ?: error("空配对请求")
             val request = JSONObject(line)
             val type = request.optString("type")
+            if (type == "FILE_DATA_CONNECT") {
+                // 握手行之后是裸二进制；发送端会等 DATA_OK 才开始灌数据，这里不会预读到脏字节。
+                socket.soTimeout = 30_000
+                runCatching { socket.tcpNoDelay = true; socket.receiveBufferSize = 1 shl 20 }
+                val handler = dataConnectionHandler
+                if (handler == null) socket.close() else handler(socket, request)
+                return
+            }
             if (type == "LINK_HELLO") {
                 // 旧配对记录/密钥不一致时对方会收到拒绝，但这不是“当前用户配对失败”。
                 // 只记录日志并关闭连接，不能污染 PairPhase，否则会凭空弹出“配对失败”。
@@ -1114,6 +1142,7 @@ class PairingManager(
         val socket: Socket,
         val reader: BufferedReader,
         val writer: BufferedWriter,
+        val peerPort: Int,
     ) {
         fun send(message: JSONObject) {
             synchronized(writer) {
