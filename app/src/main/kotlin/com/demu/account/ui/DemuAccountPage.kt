@@ -67,6 +67,7 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
@@ -116,7 +117,7 @@ fun DemuAccountPage(
     var showResetPwd by remember { mutableStateOf(false) }
     var emailOverride by remember { mutableStateOf("") }
     val currentEmail = emailOverride.ifBlank { profile.email }
-    val scroll = MiuixScrollBehavior()
+
     val sScroll = rememberScrollState()
     var editNickname by remember { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
@@ -131,10 +132,10 @@ fun DemuAccountPage(
         containerColor = MiuixTheme.colorScheme.surface,
         modifier = Modifier.fillMaxSize(),
         topBar = {
-            TopAppBar(
-                largeTitle = "账户信息",
+            // 二级页用紧凑标题：返回键和「账户信息」同一行。大标题模式在小标题/大标题
+            // 交接的首帧会闪一下，这也是课程表账户页同样闪烁的来源。
+            SmallTopAppBar(
                 title = "账户信息",
-                scrollBehavior = scroll,
                 navigationIcon = { MiuixBackButton(onClick = onBack) },
             )
         },
