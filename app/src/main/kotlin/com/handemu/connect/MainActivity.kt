@@ -726,6 +726,46 @@ private fun SettingsPage(
     onOpen: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
+    var ignoringBattery by remember {
+        mutableStateOf(
+            runCatching {
+                (ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+                    .isIgnoringBatteryOptimizations(ctx.packageName)
+            }.getOrDefault(false)
+        )
+    }
+    var nlEnabled by remember {
+        mutableStateOf(
+            runCatching {
+                androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(ctx)
+                    .contains(ctx.packageName)
+            }.getOrDefault(false)
+        )
+    }
+    var notificationsOn by remember {
+        mutableStateOf(
+            runCatching {
+                androidx.core.app.NotificationManagerCompat.from(ctx).areNotificationsEnabled()
+            }.getOrDefault(true)
+        )
+    }
+    // 用户在系统设置里改完回来，设置页通常不会重建；轻量轮询保证状态是真实的。
+    LaunchedEffect(Unit) {
+        while (true) {
+            ignoringBattery = runCatching {
+                (ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+                    .isIgnoringBatteryOptimizations(ctx.packageName)
+            }.getOrDefault(false)
+            notificationsOn = runCatching {
+                androidx.core.app.NotificationManagerCompat.from(ctx).areNotificationsEnabled()
+            }.getOrDefault(true)
+            nlEnabled = runCatching {
+                androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(ctx)
+                    .contains(ctx.packageName)
+            }.getOrDefault(false)
+            kotlinx.coroutines.delay(1500)
+        }
+    }
 
     Column(
         Modifier
@@ -827,7 +867,7 @@ private fun SettingsPage(
                 )
                 ArrowPreference(
                     title = "验证码通知读取",
-                    summary = "HyperOS 拦截短信时，从系统短信通知提取验证码",
+                    summary = if (nlEnabled) "已开启 · 短信通知可提取验证码" else "未开启 · HyperOS 拦截短信时读不到验证码",
                     onClick = {
                         runCatching {
                             ctx.startActivity(android.content.Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))
@@ -838,13 +878,36 @@ private fun SettingsPage(
                 )
                 ArrowPreference(
                     title = "通知权限",
-                    summary = "未授权",
-                    onClick = { onOpen("权限") },
+                    summary = if (notificationsOn) "已开启 · 可收到同步提醒" else "未开启 · 点击去开启",
+                    onClick = {
+                        runCatching {
+                            ctx.startActivity(
+                                android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                            )
+                        }.onFailure {
+                            Toast.makeText(ctx, "请在系统设置中允许通知", Toast.LENGTH_SHORT).show()
+                        }
+                    },
                 )
                 ArrowPreference(
                     title = "电池优化",
-                    summary = "建议加入白名单",
-                    onClick = { onOpen("权限") },
+                    summary = if (ignoringBattery) "已加入白名单 · 后台更稳" else "未加入 · 可能被系统清理",
+                    onClick = {
+                        val request = android.content.Intent(
+                            android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+                        ).setData(android.net.Uri.parse("package:${ctx.packageName}"))
+                        val fallback = android.content.Intent(
+                            android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS
+                        )
+                        val opened = runCatching { ctx.startActivity(request); true }
+                            .getOrElse {
+                                runCatching { ctx.startActivity(fallback); true }.getOrDefault(false)
+                            }
+                        if (!opened) {
+                            Toast.makeText(ctx, "请在系统设置中允许后台运行", Toast.LENGTH_SHORT).show()
+                        }
+                    },
                 )
             }
         }

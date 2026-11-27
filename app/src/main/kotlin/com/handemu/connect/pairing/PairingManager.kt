@@ -62,7 +62,7 @@ class PairingManager(
     val peers = _peers.asStateFlow()
     private val _connected = MutableStateFlow<Set<String>>(emptySet())
     val connected = _connected.asStateFlow()
-    private val _remoteInfo = MutableStateFlow<Map<String, RemoteDeviceInfo>>(emptyMap())
+    private val _remoteInfo = MutableStateFlow(loadRemoteInfo())
     val remoteInfo = _remoteInfo.asStateFlow()
     private val links = ConcurrentHashMap<String, LinkSession>()
     private val reconnectAttempts = ConcurrentHashMap<String, Long>()
@@ -599,6 +599,9 @@ class PairingManager(
             .put("network", network)
             .put("ip", ip)
             .put("model", identity.name)
+            .put("deviceModel", identity.modelName)
+            .put("brand", android.os.Build.BRAND)
+            .put("sdk", android.os.Build.VERSION.SDK_INT)
     }
 
     private fun applyRemoteInfo(peerId: String, message: JSONObject) {
@@ -608,10 +611,67 @@ class PairingManager(
             network = message.optString("network", "未知网络"),
             ip = message.optString("ip", "未知"),
             model = message.optString("model", "Android 设备"),
+            deviceModel = message.optString("deviceModel"),
+            brand = message.optString("brand"),
+            sdk = message.optInt("sdk"),
             updatedAt = System.currentTimeMillis(),
         )
         _remoteInfo.update { it + (peerId to info) }
+        persistRemoteInfo()
     }
+
+    /** 详情页关机后仍要能看到上次的电量与机型，因此把信息落到本地。 */
+    private fun persistRemoteInfo() {
+        runCatching {
+            val array = org.json.JSONArray()
+            _remoteInfo.value.forEach { (peerId, info) ->
+                array.put(
+                    JSONObject()
+                        .put("peerId", peerId)
+                        .put("battery", info.battery)
+                        .put("charging", info.charging)
+                        .put("network", info.network)
+                        .put("ip", info.ip)
+                        .put("model", info.model)
+                        .put("deviceModel", info.deviceModel)
+                        .put("brand", info.brand)
+                        .put("sdk", info.sdk)
+                        .put("updatedAt", info.updatedAt)
+                )
+            }
+            context.getSharedPreferences("demu_pairing", Context.MODE_PRIVATE)
+                .edit()
+                .putString("remote_info", array.toString())
+                .apply()
+        }
+    }
+
+    private fun loadRemoteInfo(): Map<String, RemoteDeviceInfo> = runCatching {
+        val raw = context.getSharedPreferences("demu_pairing", Context.MODE_PRIVATE)
+            .getString("remote_info", null) ?: return emptyMap()
+        val array = org.json.JSONArray(raw)
+        buildMap {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val peerId = item.optString("peerId")
+                if (peerId.isBlank()) continue
+                put(
+                    peerId,
+                    RemoteDeviceInfo(
+                        battery = item.optInt("battery"),
+                        charging = item.optBoolean("charging"),
+                        network = item.optString("network", "未知网络"),
+                        ip = item.optString("ip", "未知"),
+                        model = item.optString("model", "Android 设备"),
+                        deviceModel = item.optString("deviceModel"),
+                        brand = item.optString("brand"),
+                        sdk = item.optInt("sdk"),
+                        updatedAt = item.optLong("updatedAt"),
+                    ),
+                )
+            }
+        }
+    }.getOrDefault(emptyMap())
 
     private fun startServer() {
         scope.launch {

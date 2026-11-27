@@ -318,10 +318,21 @@ private fun DeviceDetailSheet(
                     Spacer(Modifier.height(10.dp))
                     InfoRow("IP 地址", info.ip)
                     Spacer(Modifier.height(10.dp))
-                    InfoRow("设备型号", info.model)
+                    InfoRow("设备名称", info.model.ifBlank { peer.name.ifBlank { "Android 设备" } })
+                    Spacer(Modifier.height(10.dp))
+                    InfoRow("设备型号", info.deviceModel.ifBlank { peer.name.ifBlank { "未识别" } })
+                    if (info.brand.isNotBlank() || info.sdk > 0) {
+                        Spacer(Modifier.height(10.dp))
+                        InfoRow(
+                            "系统",
+                            listOf(info.brand, "Android ${info.sdk}")
+                                .filter { it.isNotBlank() }
+                                .joinToString(" "),
+                        )
+                    }
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        "信息更新于 ${formatTime(info.updatedAt)}",
+                        "信息更新于 ${formatTime(info.updatedAt)}${if (connected) "" else " · 离线显示上次记录"}",
                         fontSize = 11.sp,
                         color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
                     )

@@ -107,6 +107,8 @@ fun DemuAccountPage(
     onResetPassword: (suspend (code: String, newPassword: String) -> String)? = null,
     savingNickname: Boolean = false,
     logoutHint: String = "",
+    /** 点退出先弹一次确认（Connect 等消费类应用需要，Steps 自己已有确认层，保持 false） */
+    confirmLogoutOnTap: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     var showEmailChange by remember { mutableStateOf(false) }
@@ -117,6 +119,7 @@ fun DemuAccountPage(
     val scroll = MiuixScrollBehavior()
     val sScroll = rememberScrollState()
     var editNickname by remember { mutableStateOf(false) }
+    var showLogoutConfirm by remember { mutableStateOf(false) }
     // 弹窗打开时光标默认在昵称末尾（最右），避免 String 重载从文本开头聚焦
     var nicknameInput by remember {
         mutableStateOf(TextFieldValue(profile.nickname, TextRange(profile.nickname.length)))
@@ -219,7 +222,9 @@ fun DemuAccountPage(
             Spacer(Modifier.height(24.dp))
             TextButton(
                 text = "退出登录",
-                onClick = onLogout,
+                onClick = {
+                    if (confirmLogoutOnTap) showLogoutConfirm = true else onLogout()
+                },
                 colors = ButtonDefaults.textButtonColors(
                     textColor = MiuixTheme.colorScheme.error,
                 ),
@@ -235,6 +240,53 @@ fun DemuAccountPage(
                 )
             }
             Spacer(Modifier.height(48.dp))
+        }
+
+        // ---------- 退出登录确认（与 Steps 的 showLogoutConfirm 行为一致） ----------
+        if (showLogoutConfirm) {
+            DemuSheetDialog(
+                title = "退出登录",
+                onDismiss = { showLogoutConfirm = false },
+                footer = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        TextButton(
+                            text = "取消",
+                            onClick = { showLogoutConfirm = false },
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            text = "退出",
+                            onClick = {
+                                showLogoutConfirm = false
+                                onLogout()
+                            },
+                            colors = ButtonDefaults.textButtonColors(
+                                textColor = MiuixTheme.colorScheme.error,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                },
+            ) {
+                Text(
+                    text = "确定退出当前账户吗？",
+                    fontSize = 14.sp,
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (logoutHint.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = logoutHint,
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
         }
 
         // ---------- 昵称弹窗（官方底部贴边，跟随键盘上移） ----------
