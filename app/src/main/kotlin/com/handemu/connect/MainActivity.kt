@@ -777,6 +777,27 @@ private fun SettingsPage(
         }
     }
 
+    val updateScope = rememberCoroutineScope()
+    val uiHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+    var updateInfo by remember { mutableStateOf<com.handemu.connect.updater.UpdateInfo?>(null) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var showUpdateSheet by remember { mutableStateOf(false) }
+    var downloading by remember { mutableStateOf(false) }
+    var downloadPct by remember { mutableIntStateOf(0) }
+    var updateReadyFile by remember { mutableStateOf<java.io.File?>(null) }
+
+    // 进设置页静默查一次更新（30 分钟节流），失败不打扰；有新版在「版本」行提示。
+    LaunchedEffect(Unit) {
+        val prefs = ctx.getSharedPreferences("demu_update", Context.MODE_PRIVATE)
+        if (System.currentTimeMillis() - prefs.getLong("last_check", 0L) < 30L * 60L * 1000L) return@LaunchedEffect
+        checkingUpdate = true
+        runCatching { com.handemu.connect.updater.AppUpdater.check(BuildConfig.VERSION_CODE) }
+            .getOrNull()
+            ?.let { updateInfo = it }
+        prefs.edit().putLong("last_check", System.currentTimeMillis()).apply()
+        checkingUpdate = false
+    }
+
     Column(
         Modifier
             .fillMaxSize()
@@ -980,8 +1001,39 @@ private fun SettingsPage(
             Column {
                 ArrowPreference(
                     title = "版本",
-                    summary = "0.1.11-account",
-                    onClick = { Toast.makeText(ctx, "当前版本 0.1.11-account", Toast.LENGTH_SHORT).show() },
+                    summary = when {
+                        checkingUpdate -> "正在检查更新…"
+                        updateReadyFile != null -> "已下载 ${updateInfo?.versionName ?: ""} · 点击安装"
+                        updateInfo != null -> "有新版本 ${updateInfo?.versionName} · 点击查看"
+                        else -> "${BuildConfig.VERSION_NAME} · 已是最新"
+                    },
+                    onClick = checkUpdate@{
+                        val ready = updateReadyFile
+                        if (ready != null) {
+                            val err = com.handemu.connect.updater.AppUpdater.install(ctx, ready)
+                            if (err != null) Toast.makeText(ctx, err, Toast.LENGTH_LONG).show()
+                            return@checkUpdate
+                        }
+                        val known = updateInfo
+                        if (known != null) {
+                            showUpdateSheet = true
+                            return@checkUpdate
+                        }
+                        checkingUpdate = true
+                        updateScope.launch {
+                            val result = runCatching { com.handemu.connect.updater.AppUpdater.check(BuildConfig.VERSION_CODE) }
+                            checkingUpdate = false
+                            val info = result.getOrNull()
+                            when {
+                                result.isFailure -> Toast.makeText(ctx, "检查失败，请检查网络后重试", Toast.LENGTH_SHORT).show()
+                                info == null -> Toast.makeText(ctx, "已是最新版本 ${BuildConfig.VERSION_NAME}", Toast.LENGTH_SHORT).show()
+                                else -> {
+                                    updateInfo = info
+                                    showUpdateSheet = true
+                                }
+                            }
+                        }
+                    },
                 )
                 ArrowPreference(
                     title = "开源许可",
@@ -1001,6 +1053,79 @@ private fun SettingsPage(
 
         Spacer(Modifier.height(16.dp))
 
+    }
+
+    val info = updateInfo
+    if (showUpdateSheet && info != null) {
+        DemuBottomSheet(onDismiss = { if (!downloading) showUpdateSheet = false }) {
+            Text("发现新版本", fontSize = 18.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "${BuildConfig.VERSION_NAME} → ${info.versionName}" +
+                    if (info.size > 0) " · ${formatSize(info.size)}" else "",
+                fontSize = 13.sp,
+                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+            )
+            if (info.notes.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(info.notes, fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.8f))
+            }
+            if (downloading) {
+                Spacer(Modifier.height(12.dp))
+                Text("正在下载 $downloadPct%", fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f))
+            }
+            Spacer(Modifier.height(18.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TextButton(
+                    text = "稍后",
+                    enabled = !downloading,
+                    onClick = { showUpdateSheet = false },
+                    modifier = Modifier.weight(1f),
+                )
+                Button(
+                    enabled = !downloading,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        if (updateReadyFile == null) {
+                            downloading = true
+                            downloadPct = 0
+                            updateScope.launch {
+                                val result = runCatching {
+                                    com.handemu.connect.updater.AppUpdater.download(ctx, info) { pct ->
+                                        uiHandler.post { downloadPct = pct }
+                                    }
+                                }
+                                downloading = false
+                                val file = result.getOrNull()
+                                if (file == null) {
+                                    Toast.makeText(
+                                        ctx,
+                                        "下载失败：${result.exceptionOrNull()?.message ?: "网络异常"}",
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                    return@launch
+                                }
+                                updateReadyFile = file
+                                val err = com.handemu.connect.updater.AppUpdater.install(ctx, file)
+                                if (err != null) Toast.makeText(ctx, err, Toast.LENGTH_LONG).show()
+                                showUpdateSheet = false
+                            }
+                        } else {
+                            val err = com.handemu.connect.updater.AppUpdater.install(ctx, updateReadyFile!!)
+                            if (err != null) Toast.makeText(ctx, err, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                ) {
+                    Text(
+                        when {
+                            downloading -> "下载中 $downloadPct%"
+                            updateReadyFile != null -> "安装"
+                            else -> "下载并安装"
+                        }
+                    )
+                }
+            }
+        }
     }
 }
 
