@@ -84,6 +84,7 @@ fun AccountScreen(
             },
             savingNickname = savingNickname,
             logoutHint = "退出只清除本机登录态，配对记录仍保存在本机。",
+            confirmLogoutOnTap = true,
         )
     } else {
         DemuAccountScreen(

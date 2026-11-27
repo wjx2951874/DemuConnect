@@ -48,7 +48,12 @@ data class RemoteDeviceInfo(
     val charging: Boolean,
     val network: String,
     val ip: String,
+    /** 设备名称（用户自定义的 DEVICE_NAME 优先），用于列表展示 */
     val model: String,
+    /** 真实机型（ro.product.marketname / Build.MODEL），与昵称区分 */
+    val deviceModel: String = "",
+    val brand: String = "",
+    val sdk: Int = 0,
     val updatedAt: Long = System.currentTimeMillis(),
 )
 
@@ -155,6 +160,8 @@ class DeviceIdentity(context: Context) {
     val privateKey: PrivateKey
     val id: String
     val name: String
+    /** 真实机型：优先系统市场名，其次型号映射，最后 Build.MODEL */
+    val modelName: String
 
     init {
         val storedPrivate = prefs.getString("private_key", null)
@@ -174,6 +181,7 @@ class DeviceIdentity(context: Context) {
                 .putString("device_id", id)
                 .apply()
         }
+        modelName = marketingName(context)
         val storedName = prefs.getString("device_name", null)
         name = if (storedName != null && storedName != Build.MODEL?.trim().orEmpty()) {
             storedName
