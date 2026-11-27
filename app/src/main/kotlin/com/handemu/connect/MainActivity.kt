@@ -271,9 +271,11 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
             // 账户页使用共享 DemuAccountPage / DemuAccountScreen 自带的 TopAppBar，
             // 外层不再叠一层，避免双标题栏。
             if (detail != "账户登录") {
+                // 只给一层标题：此前 title 与 largeTitle 同时传，顶部小标题和下面 32sp 大字
+                // 会叠成两个「设置」。一级 tab 走紧凑标题，二级页才展开大标题。
                 TopAppBar(
                     title = detail ?: tabs[tabIndex].first,
-                    largeTitle = detail ?: tabs[tabIndex].first,
+                    largeTitle = if (detail != null) detail!! else "",
                     color = MiuixTheme.colorScheme.surface,
                     titleColor = MiuixTheme.colorScheme.onSurface,
                     largeTitleColor = MiuixTheme.colorScheme.onSurface,
