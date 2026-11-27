@@ -11,12 +11,13 @@ android {
         applicationId = "com.handemu.connect"
         minSdk = 24
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.1.11-unified"
+        versionCode = 12
+        versionName = "0.1.12"
     }
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     signingConfigs {
