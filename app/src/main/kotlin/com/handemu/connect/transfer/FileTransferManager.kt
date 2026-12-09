@@ -219,7 +219,8 @@ class FileTransferManager(
                 val token = message.optString("token")
                 if (id.isNotBlank() && token.isNotBlank()) {
                     val streams = message.optInt("streams", 1).coerceIn(1, MAX_STREAMS)
-                    streamSessions[id] = StreamSession(token, streams)
+                    val expected = incomingFiles[id]?.offer?.size ?: 0L
+                    streamSessions[id] = StreamSession(token, streams, expected)
                 }
             }
             "FILE_CHUNK" -> receiveChunk(message)
@@ -340,7 +341,13 @@ class FileTransferManager(
                 } finally {
                     runCatching { socket.close() }
                 }
-                workers.forEach { runCatching { it.join(120_000) } }
+                workers.forEach { worker ->
+                    runCatching { worker.join(120_000) }
+                    if (worker.isAlive) {
+                        broken.set(true)
+                        worker.interrupt()
+                    }
+                }
                 if (broken.get()) error("数据通道中断")
                 finishSend(id, peerId, channel, size, true)
                 true
@@ -435,9 +442,8 @@ class FileTransferManager(
             publishSpeed(id, total, startMs, "正在发送", lastUi, force = false)
         }
         out.flush()
+        if (position < to) error("文件读取中断（$position/$to）")
     }
-
-    /** 所有数据都写进 socket 之后，重读一遍算 sha256，再让对端落盘校验。 */
     private fun finishSend(id: String, peerId: String, channel: FileChannel, size: Long, seekable: Boolean) {
         // 管道类 uri 无法回读，跳过哈希（接收端会按大小校验）。
         if (!seekable) {
@@ -522,10 +528,12 @@ class FileTransferManager(
             return
         }
         val ranged = handshake.has("start") && handshake.has("end")
+        var completed = false
         try {
             socket.tcpNoDelay = true
             socket.receiveBufferSize = SOCKET_BUFFER
-            socket.soTimeout = 30_000
+            // 并行流可能排队等空口，30 秒无字节才判定这条流确实断了。
+            socket.soTimeout = 60_000
             val out = socket.getOutputStream()
             out.write((if (ranged) "DATA_OK2\n" else "DATA_OK\n").toByteArray())
             out.flush()
@@ -545,37 +553,39 @@ class FileTransferManager(
                     publishSpeed(id, total, session.startMs, "正在接收", session.lastUi, force = false)
                 }
                 sink.flush()
-                session.finishOne(broken = false)
+                completed = true
                 return
             }
 
             val from = handshake.optLong("start")
             val to = handshake.optLong("end")
-            var written = false
-            try {
-                RandomAccessFile(incoming.part, "rw").use { file ->
-                    file.seek(from)
-                    var position = from
-                    while (position < to) {
-                        val want = minOf(buffer.size.toLong(), to - position).toInt()
-                        val read = input.read(buffer, 0, want)
-                        if (read <= 0) break
-                        file.write(buffer, 0, read)
-                        position += read
-                        val total = session.addBytes(read.toLong())
-                        publishSpeed(id, total, session.startMs, "正在接收", session.lastUi, force = false)
-                    }
-                    written = position >= to
-                }
-            } finally {
-                session.finishOne(broken = !written)
+            if (from < 0 || to < from || (incoming.offer.size > 0 && to > incoming.offer.size)) {
+                error("数据段范围无效")
             }
-            if (!written) DLog.i(context, "data stream short id=$id from=$from to=$to")
+            RandomAccessFile(incoming.part, "rw").use { file ->
+                file.seek(from)
+                var position = from
+                while (position < to) {
+                    val want = minOf(buffer.size.toLong(), to - position).toInt()
+                    val read = input.read(buffer, 0, want)
+                    if (read <= 0) break
+                    file.write(buffer, 0, read)
+                    position += read
+                    val total = session.addBytes(read.toLong())
+                    publishSpeed(id, total, session.startMs, "正在接收", session.lastUi, force = false)
+                }
+                completed = position == to
+                if (!completed) DLog.i(context, "data stream short id=$id from=$from to=$to at=$position")
+            }
         } catch (error: Exception) {
             DLog.i(context, "data receive failed id=$id: ${error.message}")
-            session.finishOne(broken = true)
         } finally {
             runCatching { socket.close() }
+            // 每条连接只结算一次，避免异常路径重复计数导致收尾状态错乱。
+            session.finishOne(broken = !completed)
+            if (completed && session.receivedBytes == session.expectedBytes && session.expectedBytes > 0) {
+                updateState(id) { it.copy(sentBytes = session.expectedBytes, message = "正在校验并保存") }
+            }
         }
     }
 
@@ -622,9 +632,14 @@ class FileTransferManager(
                 // 控制面的 FILE_DONE 可能比最后几个字节先到，等所有数据连接收完。
                 val arrived = runCatching { withTimeout(60_000) { session.gate.await() } }.isSuccess
                 if (!arrived || session.broken) {
-                    failIncoming(id, "连接中断，文件不完整")
+                    failIncoming(id, "连接中断，文件不完整（${session.receivedBytes}/${session.expectedBytes} 字节）")
                     return@launch
                 }
+                if (session.expectedBytes > 0 && session.receivedBytes != session.expectedBytes) {
+                    failIncoming(id, "文件字节不完整（${session.receivedBytes}/${session.expectedBytes}）")
+                    return@launch
+                }
+                updateState(id) { it.copy(sentBytes = session.receivedBytes, message = "正在校验并保存") }
             }
             completeIncoming(id, message, session != null)
         }
@@ -761,7 +776,7 @@ class FileTransferManager(
     }
 
     /** 一次传输里所有并行流共享的进度与完成门闩。 */
-    private class StreamSession(val token: String, val streams: Int) {
+    private class StreamSession(val token: String, val streams: Int, val expectedBytes: Long) {
         val gate = CompletableDeferred<Unit>()
         val startMs = SystemClock.elapsedRealtime()
         val lastUi = AtomicLong(0)
@@ -770,6 +785,9 @@ class FileTransferManager(
         @Volatile
         var broken = false
             private set
+
+        val receivedBytes: Long
+            get() = received.get()
 
         fun addBytes(count: Long): Long = received.addAndGet(count)
 
