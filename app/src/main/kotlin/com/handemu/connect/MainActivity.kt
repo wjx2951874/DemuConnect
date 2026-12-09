@@ -105,6 +105,7 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 import com.handemu.connect.ui.DemuBottomSheet
 import com.handemu.connect.ui.DevicesScreen
+import com.handemu.connect.ui.ScreenControlScreen
 import com.handemu.connect.ui.DeviceDetailScreen
 import com.handemu.connect.ui.PairingScreen
 
@@ -146,6 +147,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+private const val SCREEN_PREFIX = "屏幕控制:"
 
 private val bottomTabs = listOf(
     "首页" to Icons.Filled.Home,
@@ -208,6 +211,12 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     val shizukuAvailable by app.clipboardSync.shizukuAvailable.collectAsState()
     val shizukuAuthorized by app.clipboardSync.shizukuAuthorized.collectAsState()
     val privilegeState by app.privilege.state.collectAsState()
+    val screenState by app.screen.state.collectAsState()
+    LaunchedEffect(screenState.sharingMessage) {
+        if (screenState.sharingMessage.isNotBlank()) {
+            Toast.makeText(context, screenState.sharingMessage, Toast.LENGTH_SHORT).show()
+        }
+    }
     LaunchedEffect(Unit) {
         if (app.smsSync.hasPermission()) app.smsSync.refresh()
     }
@@ -278,15 +287,22 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     // 设备详情页的标题用设备名，不要再把内部路由串显示出来。
     val pageTitle = when {
         detail == null -> tabs[tabIndex].first
-        detail!!.startsWith(DEVICE_DETAIL_PREFIX) -> {
-            val id = detail!!.removePrefix(DEVICE_DETAIL_PREFIX)
+        detail!!.startsWith(DEVICE_DETAIL_PREFIX) || detail!!.startsWith(SCREEN_PREFIX) -> {
+            val id = detail!!.removePrefix(DEVICE_DETAIL_PREFIX).removePrefix(SCREEN_PREFIX)
             visiblePeers.firstOrNull { it.id == id }?.name?.takeIf { it.isNotBlank() } ?: "设备详情"
         }
         else -> detail!!
     }
     val goBack: () -> Unit = {
         val current = detail
-        detail = if (current != null && current.startsWith(DEVICE_DETAIL_PREFIX)) "已配对设备" else null
+        detail = when {
+            current != null && current.startsWith(SCREEN_PREFIX) -> {
+                app.screen.stopViewer()
+                DEVICE_DETAIL_PREFIX + current.removePrefix(SCREEN_PREFIX)
+            }
+            current != null && current.startsWith(DEVICE_DETAIL_PREFIX) -> "已配对设备"
+            else -> null
+        }
     }
     // 二级页系统返回：优先回上级页面，不再直接 finish 整个 Activity。
     BackHandler(enabled = detail != null) { goBack() }
@@ -359,6 +375,19 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         onSendFile = { peer, uri -> app.transfers.sendFile(peer.id, uri) },
                         onPlanned = { name -> Toast.makeText(context, "「$name」正在开发中", Toast.LENGTH_SHORT).show() },
                     )
+                } else if (detail != null && detail!!.startsWith(SCREEN_PREFIX)) {
+                    val peerId = detail!!.removePrefix(SCREEN_PREFIX)
+                    val peerName = visiblePeers.firstOrNull { it.id == peerId }?.name ?: "Android 设备"
+                    LaunchedEffect(peerId) { app.screen.openViewer(peerId, peerName) }
+                    ScreenControlScreen(
+                        state = screenState,
+                        onSurface = { app.screen.attachSurface(it) },
+                        onTouch = { action, x, y, id -> app.screen.sendTouch(action, x, y, id) },
+                        onKey = { app.screen.sendKey(it) },
+                        onMute = { app.screen.setMuted(it) },
+                        onRetry = { app.screen.openViewer(peerId, peerName) },
+                        onStop = { app.screen.stopViewer(); detail = DEVICE_DETAIL_PREFIX + peerId },
+                    )
                 } else if (detail != null && detail!!.startsWith(DEVICE_DETAIL_PREFIX)) {
                     val peerId = detail!!.removePrefix(DEVICE_DETAIL_PREFIX)
                     val peer = visiblePeers.firstOrNull { it.id == peerId }
@@ -373,6 +402,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                             onRequestInfo = { pairing.requestDeviceInfo(peer.id) },
                             onSendFile = { uri -> app.transfers.sendFile(peer.id, uri) },
                             onOpenSms = { detail = "短信同步" },
+                            onOpenScreen = { detail = SCREEN_PREFIX + peer.id },
                             onPlanned = { name ->
                                 val hint = if (privilegeState.anyReady) {
                                     "「$name」正在开发中"
@@ -420,6 +450,8 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         onSendFile = { peer, uri -> app.transfers.sendFile(peer.id, uri) },
                         onOpenReceived = { path -> app.transfers.openSaved(path) },
                         onPlanned = { name -> Toast.makeText(context, "「$name」正在开发中", Toast.LENGTH_SHORT).show() },
+                        sharingMessage = screenState.sharingMessage.takeIf { screenState.sharingPeerId.isNotBlank() } ?: "",
+                        onStopSharing = { app.screen.stopSharing() },
                     )
                     else -> SettingsPage(
                         barMode = barMode,
@@ -763,6 +795,8 @@ private fun DevicesPage(
     onSendFile: (com.handemu.connect.pairing.PairedPeer, android.net.Uri) -> Unit,
     onOpenReceived: (String) -> Unit,
     onPlanned: (String) -> Unit,
+    sharingMessage: String = "",
+    onStopSharing: () -> Unit = {},
 ) {
     DevicesScreen(
         peers = peers,
@@ -775,6 +809,8 @@ private fun DevicesPage(
         onOpenSms = onOpenSms,
         onSendFile = onSendFile,
         onPlanned = onPlanned,
+        sharingMessage = sharingMessage,
+        onStopSharing = onStopSharing,
     )
 }
 

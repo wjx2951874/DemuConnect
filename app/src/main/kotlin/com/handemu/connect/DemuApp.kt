@@ -5,6 +5,7 @@ import com.handemu.connect.account.DemuAccount
 import com.handemu.connect.account.DemuCloudDevice
 import com.handemu.connect.pairing.PairingManager
 import com.handemu.connect.privilege.PrivilegeManager
+import com.handemu.connect.screen.ScreenMirrorManager
 import com.handemu.connect.transfer.FileTransferManager
 import com.handemu.connect.sync.ClipboardSyncManager
 import com.handemu.connect.sync.SmsSyncManager
@@ -32,6 +33,8 @@ class DemuApp : Application() {
         private set
     lateinit var privilege: PrivilegeManager
         private set
+    lateinit var screen: ScreenMirrorManager
+        private set
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
@@ -45,6 +48,7 @@ class DemuApp : Application() {
         clipboardSync = ClipboardSyncManager(this, pairing)
         smsSync = SmsSyncManager(this, pairing)
         privilege = PrivilegeManager(this)
+        screen = ScreenMirrorManager(this, pairing, privilege)
         pairing.start()
         // 登录态变化时自动把本机配对记录并入账户，并拉取账户设备。
         // 不依赖当前页面是否打开，退后台/重进也能补同步。
