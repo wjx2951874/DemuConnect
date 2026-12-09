@@ -84,45 +84,30 @@ fun ScreenControlScreen(
                             }
                             override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
                         }
-                        // Android 的 pointer index 会随抬起重排，必须按 pointer id 固定映射；
-                        // 首指使用 scrcpy 的 GENERIC_FINGER，其余手指沿用稳定 id。
-                        val remotePointers = mutableMapOf<Int, Long>()
-                        fun remoteId(event: android.view.MotionEvent, index: Int): Long {
-                            val localId = event.getPointerId(index)
-                            return remotePointers.getOrPut(localId) {
-                                if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) -2L else localId.toLong()
-                            }
-                        }
                         fun sendMapped(event: android.view.MotionEvent, action: Int, index: Int) {
                             val state = currentState
-                            val remote = remoteId(event, index)
                             onTouch(
                                 action,
                                 event.getX(index) * state.width / width.coerceAtLeast(1),
                                 event.getY(index) * state.height / height.coerceAtLeast(1),
-                                remote,
+                                event.getPointerId(index).toLong(),
                             )
-                            if (action == 1) remotePointers.remove(event.getPointerId(index))
                         }
                         setOnTouchListener { _, event ->
-                            when (event.actionMasked) {
-                                android.view.MotionEvent.ACTION_DOWN -> {
-                                    remotePointers.clear()
-                                    sendMapped(event, 0, event.actionIndex)
-                                }
-                                android.view.MotionEvent.ACTION_POINTER_DOWN,
+                            val action = when (event.actionMasked) {
+                                android.view.MotionEvent.ACTION_DOWN,
+                                android.view.MotionEvent.ACTION_POINTER_DOWN -> 0
                                 android.view.MotionEvent.ACTION_UP,
-                                android.view.MotionEvent.ACTION_POINTER_UP -> {
-                                    val action = if (event.actionMasked == android.view.MotionEvent.ACTION_POINTER_DOWN) 0 else 1
-                                    sendMapped(event, action, event.actionIndex)
-                                }
-                                android.view.MotionEvent.ACTION_MOVE -> {
-                                    for (index in 0 until event.pointerCount) sendMapped(event, 2, index)
-                                }
-                                android.view.MotionEvent.ACTION_CANCEL -> {
-                                    for (index in 0 until event.pointerCount) sendMapped(event, 1, index)
-                                    remotePointers.clear()
-                                }
+                                android.view.MotionEvent.ACTION_POINTER_UP -> 1
+                                android.view.MotionEvent.ACTION_MOVE -> 2
+                                else -> -1
+                            }
+                            if (action == 2) {
+                                for (index in 0 until event.pointerCount) sendMapped(event, 2, index)
+                            } else if (action >= 0) {
+                                sendMapped(event, action, event.actionIndex.coerceIn(0, event.pointerCount - 1))
+                            } else if (event.actionMasked == android.view.MotionEvent.ACTION_CANCEL) {
+                                for (index in 0 until event.pointerCount) sendMapped(event, 1, index)
                             }
                             true
                         }
