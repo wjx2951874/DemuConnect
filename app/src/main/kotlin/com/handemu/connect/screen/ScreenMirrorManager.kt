@@ -166,9 +166,11 @@ class ScreenMirrorManager(
             "SCREEN_STOP" -> {
                 val id = message.optString("id")
                 viewer?.takeIf { it.id == id }?.let {
-                    failViewer(it.generation, "对方已结束共享")
+                    failViewer(it.generation, message.optString("message", "对方已结束共享"))
                 }
-                source?.takeIf { it.id == id }?.let { closeSource(it, "对方已结束控制") }
+                source?.takeIf { it.id == id }?.let {
+                    closeSource(it, message.optString("message", "对方已结束控制"))
+                }
             }
         }
     }
@@ -231,14 +233,14 @@ class ScreenMirrorManager(
         val scid = String.format("%08x", session.scid)
         val audio = Build.VERSION.SDK_INT >= 30
         val audioParams = if (audio) {
-            "audio=true audio_codec=raw audio_bit_rate=256000 audio_source=output audio_dup=true"
+            "audio=true audio_codec=raw audio_source=output audio_dup=true"
         } else "audio=false"
         // 使用固定版本与固定码率，避免双端升级后二进制协议不一致。
         val command = "CLASSPATH='$path' app_process -Djava.io.tmpdir=/data/local/tmp / " +
-            "com.genymobile.scrcpy.Server $SERVER_VERSION scid=$scid log_level=warn " +
+            "com.genymobile.scrcpy.Server $SERVER_VERSION scid=$scid log_level=info " +
             "max_size=1280 video_bit_rate=8000000 max_fps=30 " + audioParams +
             " control=true tunnel_forward=false cleanup=false power_on=true stay_awake=false " +
-            "clipboard_autosync=false"
+            "clipboard_autosync=false 2>&1"
         val privilegedProcess = privilege.openProcess(command)
         session.process = privilegedProcess.process
         session.channel = privilegedProcess.channel.label
@@ -255,7 +257,7 @@ class ScreenMirrorManager(
             }
             if (source == session) {
                 DLog.i(context, "screen server ended: ${session.serverLog.take(500)}")
-                closeSource(session, "屏幕服务已退出")
+                closeSource(session, "屏幕服务退出：" + session.serverLog.lines().filter { it.isNotBlank() }.takeLast(8).joinToString(" · ").take(1000))
             }
         }.apply { isDaemon = true; name = "demu-scrcpy-log"; start() }
         DLog.i(context, "screen source started id=${session.id} channel=${session.channel}")
@@ -427,7 +429,7 @@ class ScreenMirrorManager(
         val old = viewer ?: return
         viewer = null
         old.close()
-        pairing.sendToPeer(old.peerId, JSONObject().put("type", "SCREEN_STOP").put("id", old.id))
+        pairing.sendToPeer(old.peerId, JSONObject().put("type", "SCREEN_STOP").put("id", old.id).put("message", message))
         _state.update {
             it.copy(preparing = false, connected = false, error = message, message = "连接已停止")
         }
@@ -438,7 +440,7 @@ class ScreenMirrorManager(
         session.sockets.forEach { runCatching { it.close() } }
         session.locals.forEach { runCatching { it.close() } }
         runCatching { session.process?.destroy() }
-        pairing.sendToPeer(session.peerId, JSONObject().put("type", "SCREEN_STOP").put("id", session.id))
+        pairing.sendToPeer(session.peerId, JSONObject().put("type", "SCREEN_STOP").put("id", session.id).put("message", message))
         _state.update { it.copy(sharingPeerId = "", sharingMessage = message) }
     }
 

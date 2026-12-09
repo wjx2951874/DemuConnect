@@ -60,6 +60,7 @@ fun DevicesScreen(
     onOpenDetail: (PairedPeer) -> Unit,
     onOpenSms: (PairedPeer) -> Unit,
     onSendFile: (PairedPeer, Uri) -> Unit,
+    onOpenScreen: (PairedPeer) -> Unit,
     onPlanned: (String) -> Unit,
     sharingMessage: String = "",
     onStopSharing: () -> Unit = {},
@@ -140,7 +141,7 @@ fun DevicesScreen(
                         picker.launch(arrayOf("*/*"))
                     },
                     onSms = { onOpenSms(peer) },
-                    onScreen = { onPlanned("远程控制屏幕") },
+                    onScreen = { onOpenScreen(peer) },
                 )
                 Spacer(Modifier.height(10.dp))
             }
@@ -269,7 +270,7 @@ private fun DeviceCard(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ActionChip("发送文件", Icons.Filled.Send, enabled = online, onClick = onSendFile)
                 ActionChip("查看短信", Icons.Filled.Email, enabled = online, onClick = onSms)
-                ActionChip("屏幕控制", Icons.Filled.Smartphone, enabled = false, onClick = onScreen)
+                ActionChip("屏幕控制", Icons.Filled.Smartphone, enabled = online, onClick = onScreen)
             }
         }
     }
