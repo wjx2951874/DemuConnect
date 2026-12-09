@@ -1067,23 +1067,22 @@ private fun SettingsPage(
                     title = "Root",
                     summary = when {
                         privilege.rootAvailable -> "已获取 su · 可直接执行"
-                        privilege.rootChecked -> "未获取 Root 权限"
+                        privilege.rootChecked -> "未获取 Root 权限 · 点击重新检测"
                         else -> "未检测 · 点击检测"
                     },
                     onClick = onCheckRoot,
                 )
+                // 生效通道并进自检行：不再单独做一个会误触的入口。
                 ArrowPreference(
                     title = "权限自检",
-                    summary = privilege.selfTestOutput.ifBlank {
-                        "用当前通道执行一次 id，确认提权是否真的可用"
+                    summary = when {
+                        privilege.testing -> "检测中…"
+                        privilege.selfTestOutput.isNotBlank() ->
+                            "${privilege.active?.label ?: "通道"} · ${privilege.selfTestOutput}"
+                        privilege.active != null -> "最近通过 ${privilege.active?.label} 执行 · 点击实测"
+                        else -> "点击用当前通道执行一次 id，确认提权真的可用"
                     },
                     onClick = onSelfTest,
-                )
-                ArrowPreference(
-                    title = "当前生效通道",
-                    summary = privilege.active?.let { "最近一次通过 ${it.label} 执行" }
-                        ?: "还没有执行过提权命令",
-                    onClick = onCheckRoot,
                 )
             }
         }
