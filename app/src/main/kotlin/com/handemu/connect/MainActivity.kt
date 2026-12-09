@@ -95,6 +95,7 @@ import com.handemu.connect.sync.SyncedSms
 import com.handemu.connect.pairing.PairingManager
 import com.handemu.connect.privilege.PrivilegeChannel
 import com.handemu.connect.privilege.PrivilegeState
+import com.handemu.connect.privilege.ShizukuRequestResult
 import com.handemu.connect.ui.AccountScreen
 import com.handemu.connect.ui.AppShell
 import com.handemu.connect.ui.BAR_DEFAULT
@@ -109,6 +110,12 @@ import com.handemu.connect.ui.PairingScreen
 
 class MainActivity : ComponentActivity() {
     private fun startKeepAliveService() = DemuKeepAliveService.start(this)
+
+    override fun onResume() {
+        super.onResume()
+        // 从 Shizuku 启动服务或授权返回时立即重查，不必杀掉 Demu 重进。
+        (application as DemuApp).privilege.refresh()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -442,9 +449,13 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         onPrivilegePrimary = { channel -> app.privilege.setPrimary(channel) },
                         onPrivilegeFallback = { enabled -> app.privilege.setFallback(enabled) },
                         onRequestShizuku = {
-                            if (!app.privilege.requestShizuku()) {
-                                Toast.makeText(context, "请先安装并启动 Shizuku", Toast.LENGTH_SHORT).show()
+                            val message = when (app.privilege.requestShizuku()) {
+                                ShizukuRequestResult.Authorized -> "Shizuku 已授权"
+                                ShizukuRequestResult.Requested -> "请在 Shizuku 弹窗中允许授权"
+                                ShizukuRequestResult.NeedsStart -> "Shizuku 已安装，请先启动服务，再返回这里"
+                                ShizukuRequestResult.NotInstalled -> "未检测到 Shizuku 应用，请先安装"
                             }
+                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                         },
                         onCheckRoot = { app.privilege.checkRoot(); Toast.makeText(context, "正在检测 Root 权限…", Toast.LENGTH_SHORT).show() },
                         onOpen = { detail = it },
@@ -1042,9 +1053,10 @@ private fun SettingsPage(
                 ArrowPreference(
                     title = "Shizuku",
                     summary = when {
-                        !privilege.shizukuAvailable -> "未安装或未运行 · 点击查看"
-                        !privilege.shizukuAuthorized -> "已连接 · 点击授权"
-                        else -> "已授权 · 以 shell 身份执行"
+                        privilege.shizukuAvailable && privilege.shizukuAuthorized -> "已连接并授权 · 以 shell 身份执行"
+                        privilege.shizukuAvailable -> "服务已连接 · 点击授权"
+                        privilege.shizukuInstalled -> "已安装，服务未启动 · 点击打开 Shizuku"
+                        else -> "未检测到 Shizuku 应用 · 点击查看"
                     },
                     onClick = onRequestShizuku,
                 )
