@@ -36,6 +36,7 @@ class DemuApp : Application() {
     lateinit var screen: ScreenMirrorManager
         private set
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private lateinit var connectionWatchdog: ConnectionWatchdog
 
     override fun onCreate() {
         super.onCreate()
@@ -50,6 +51,14 @@ class DemuApp : Application() {
         privilege = PrivilegeManager(this)
         screen = ScreenMirrorManager(this, pairing, privilege)
         pairing.start()
+        DemuKeepAliveService.start(this)
+        connectionWatchdog = ConnectionWatchdog(this, privilege, scope)
+        connectionWatchdog.start()
+        scope.launch {
+            privilege.state.map { it.anyReady }.distinctUntilChanged().collect { ready ->
+                if (ready) connectionWatchdog.start()
+            }
+        }
         // 登录态变化时自动把本机配对记录并入账户，并拉取账户设备。
         // 不依赖当前页面是否打开，退后台/重进也能补同步。
         scope.launch {
