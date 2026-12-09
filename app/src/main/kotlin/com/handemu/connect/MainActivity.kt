@@ -93,6 +93,8 @@ import com.handemu.connect.transfer.IncomingFileOffer
 import com.handemu.connect.sync.SyncedCode
 import com.handemu.connect.sync.SyncedSms
 import com.handemu.connect.pairing.PairingManager
+import com.handemu.connect.privilege.PrivilegeChannel
+import com.handemu.connect.privilege.PrivilegeState
 import com.handemu.connect.ui.AccountScreen
 import com.handemu.connect.ui.AppShell
 import com.handemu.connect.ui.BAR_DEFAULT
@@ -198,6 +200,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     val shizukuEnabled by app.clipboardSync.shizukuEnabled.collectAsState()
     val shizukuAvailable by app.clipboardSync.shizukuAvailable.collectAsState()
     val shizukuAuthorized by app.clipboardSync.shizukuAuthorized.collectAsState()
+    val privilegeState by app.privilege.state.collectAsState()
     LaunchedEffect(Unit) {
         if (app.smsSync.hasPermission()) app.smsSync.refresh()
     }
@@ -363,7 +366,14 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                             onRequestInfo = { pairing.requestDeviceInfo(peer.id) },
                             onSendFile = { uri -> app.transfers.sendFile(peer.id, uri) },
                             onOpenSms = { detail = "短信同步" },
-                            onPlanned = { name -> Toast.makeText(context, "「$name」正在开发中", Toast.LENGTH_SHORT).show() },
+                            onPlanned = { name ->
+                                val hint = if (privilegeState.anyReady) {
+                                    "「$name」正在开发中"
+                                } else {
+                                    "「$name」需要先开启 Shizuku 或 Root（设置 · 高级权限）"
+                                }
+                                Toast.makeText(context, hint, Toast.LENGTH_SHORT).show()
+                            },
                             onOpenReceived = { path -> app.transfers.openSaved(path) },
                             onDelete = {
                                 pairing.removePeer(peer.id)
@@ -428,6 +438,15 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         onRequestSmsPermission = {
                             smsPermission.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS))
                         },
+                        privilege = privilegeState,
+                        onPrivilegePrimary = { channel -> app.privilege.setPrimary(channel) },
+                        onPrivilegeFallback = { enabled -> app.privilege.setFallback(enabled) },
+                        onRequestShizuku = {
+                            if (!app.privilege.requestShizuku()) {
+                                Toast.makeText(context, "请先安装并启动 Shizuku", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onCheckRoot = { app.privilege.checkRoot(); Toast.makeText(context, "正在检测 Root 权限…", Toast.LENGTH_SHORT).show() },
                         onOpen = { detail = it },
                     )
                 }
@@ -767,6 +786,11 @@ private fun SettingsPage(
     smsGranted: Boolean,
     smsCount: Int,
     onRequestSmsPermission: () -> Unit,
+    privilege: PrivilegeState,
+    onPrivilegePrimary: (PrivilegeChannel) -> Unit,
+    onPrivilegeFallback: (Boolean) -> Unit,
+    onRequestShizuku: () -> Unit,
+    onCheckRoot: () -> Unit,
     onOpen: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -987,6 +1011,57 @@ private fun SettingsPage(
                             Toast.makeText(ctx, "请在系统设置中允许后台运行", Toast.LENGTH_SHORT).show()
                         }
                     },
+                )
+            }
+        }
+
+        GroupTitle("高级权限（实验）")
+        Card(Modifier.fillMaxWidth()) {
+            Column {
+                val privilegeChannels = listOf(PrivilegeChannel.Shizuku, PrivilegeChannel.Root)
+                val primaryIndex = privilegeChannels.indexOf(privilege.primary).coerceAtLeast(0)
+                OverlaySpinnerPreference(
+                    title = "主授权通道",
+                    summary = "屏幕控制、静默短信等需要提权的功能优先走这条",
+                    items = privilegeChannels.mapIndexed { i, channel ->
+                        DropdownItem(
+                            text = channel.label,
+                            selected = i == primaryIndex,
+                            onClick = { onPrivilegePrimary(channel) },
+                        )
+                    },
+                    selectedIndex = primaryIndex,
+                    onSelectedIndexChange = { i -> onPrivilegePrimary(privilegeChannels[i]) },
+                )
+                SwitchPreference(
+                    title = "失败自动兜底",
+                    summary = if (privilege.fallback) "主通道不可用或执行失败时自动换另一条" else "只走主通道，失败直接报错",
+                    checked = privilege.fallback,
+                    onCheckedChange = onPrivilegeFallback,
+                )
+                ArrowPreference(
+                    title = "Shizuku",
+                    summary = when {
+                        !privilege.shizukuAvailable -> "未安装或未运行 · 点击查看"
+                        !privilege.shizukuAuthorized -> "已连接 · 点击授权"
+                        else -> "已授权 · 以 shell 身份执行"
+                    },
+                    onClick = onRequestShizuku,
+                )
+                ArrowPreference(
+                    title = "Root",
+                    summary = when {
+                        privilege.rootAvailable -> "已获取 su · 可直接执行"
+                        privilege.rootChecked -> "未获取 Root 权限"
+                        else -> "未检测 · 点击检测"
+                    },
+                    onClick = onCheckRoot,
+                )
+                ArrowPreference(
+                    title = "当前生效通道",
+                    summary = privilege.active?.let { "最近一次通过 ${it.label} 执行" }
+                        ?: "还没有执行过提权命令",
+                    onClick = onCheckRoot,
                 )
             }
         }
