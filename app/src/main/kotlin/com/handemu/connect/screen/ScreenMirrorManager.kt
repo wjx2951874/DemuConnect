@@ -245,7 +245,7 @@ class ScreenMirrorManager(
         // 使用固定版本与固定码率，避免双端升级后二进制协议不一致。
         val command = "CLASSPATH='$path' app_process -Djava.io.tmpdir=/data/local/tmp / " +
             "com.genymobile.scrcpy.Server $SERVER_VERSION scid=$scid log_level=info " +
-            "max_size=0 video_bit_rate=16000000 max_fps=60 " + audioParams +
+            "max_size=0 video_bit_rate=12000000 max_fps=60 " + audioParams +
             " control=true tunnel_forward=true cleanup=false power_on=true stay_awake=false " +
             "clipboard_autosync=false 2>&1"
         val privilegedProcess = privilege.openProcess(command)
