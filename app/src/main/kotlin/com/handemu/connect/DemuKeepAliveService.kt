@@ -1,5 +1,6 @@
 package com.handemu.connect
 
+import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -9,6 +10,7 @@ import android.content.Intent
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 
@@ -61,6 +63,22 @@ class DemuKeepAliveService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         acquireLocks()
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // HyperOS 划掉任务时可能直接结束进程；在系统调度之外再主动安排一次恢复。
+        DemuKeepAliveService.start(this)
+        runCatching {
+            val alarm = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val restart = PendingIntent.getService(
+                this,
+                1001,
+                Intent(this, DemuKeepAliveService::class.java),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            alarm.set(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + 800, restart)
+        }.onFailure { DLog.i(this, "schedule service restart failed: ${it.message}") }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

@@ -41,8 +41,7 @@ class VideoDecoder(
             val mediaCodec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
             codec = mediaCodec
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, 1280, 720)
-            // 低延迟解码：不使用输出时间戳排队，收到即送显。
-            format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            // 某些厂商解码器不接受 KEY_LOW_LATENCY；不设置也是收到即送显。
             mediaCodec.configure(format, surface, null, 0)
             mediaCodec.start()
             val info = MediaCodec.BufferInfo()
@@ -63,12 +62,18 @@ class VideoDecoder(
                 if (length <= 0 || length > 16 * 1024 * 1024) error("视频帧长度异常：$length")
                 val bytes = readExactly(length)
                 val isConfig = ptsFlags and CONFIG_FLAG != 0L
+                val isKeyFrame = ptsFlags and KEY_FLAG != 0L
                 val index = mediaCodec.dequeueInputBuffer(10_000)
                 if (index >= 0) {
                     val buffer: ByteBuffer = mediaCodec.getInputBuffer(index) ?: continue
                     buffer.clear()
                     buffer.put(bytes)
-                    mediaCodec.queueInputBuffer(index, 0, bytes.size, 0, 0)
+                    val flags = when {
+                        isConfig -> MediaCodec.BUFFER_FLAG_CODEC_CONFIG
+                        isKeyFrame -> MediaCodec.BUFFER_FLAG_KEY_FRAME
+                        else -> 0
+                    }
+                    mediaCodec.queueInputBuffer(index, 0, bytes.size, 0, flags)
                 }
                 // 尽快排空输出；不能因手机端暂时没 frame callback 而停止读网络。
                 while (running.get()) {
@@ -124,5 +129,8 @@ class VideoDecoder(
 
     private fun ByteArray.toHex() = joinToString("") { "%02x".format(it) }
 
-    companion object { private const val CONFIG_FLAG = 1L shl 62 }
+    companion object {
+        private const val CONFIG_FLAG = 1L shl 62
+        private const val KEY_FLAG = 1L shl 61
+    }
 }

@@ -373,6 +373,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         onOpenDetail = { peer -> detail = "设备详情:${peer.id}" },
                         onOpenSms = { detail = "短信同步" },
                         onSendFile = { peer, uri -> app.transfers.sendFile(peer.id, uri) },
+                        onOpenScreen = { peer -> detail = SCREEN_PREFIX + peer.id },
                         onPlanned = { name -> Toast.makeText(context, "「$name」正在开发中", Toast.LENGTH_SHORT).show() },
                     )
                 } else if (detail != null && detail!!.startsWith(SCREEN_PREFIX)) {
@@ -449,6 +450,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         onOpenSms = { detail = "短信同步" },
                         onSendFile = { peer, uri -> app.transfers.sendFile(peer.id, uri) },
                         onOpenReceived = { path -> app.transfers.openSaved(path) },
+                        onOpenScreen = { peer -> detail = SCREEN_PREFIX + peer.id },
                         onPlanned = { name -> Toast.makeText(context, "「$name」正在开发中", Toast.LENGTH_SHORT).show() },
                         sharingMessage = screenState.sharingMessage.takeIf { screenState.sharingPeerId.isNotBlank() } ?: "",
                         onStopSharing = { app.screen.stopSharing() },
@@ -795,6 +797,7 @@ private fun DevicesPage(
     onSendFile: (com.handemu.connect.pairing.PairedPeer, android.net.Uri) -> Unit,
     onOpenReceived: (String) -> Unit,
     onPlanned: (String) -> Unit,
+    onOpenScreen: (com.handemu.connect.pairing.PairedPeer) -> Unit,
     sharingMessage: String = "",
     onStopSharing: () -> Unit = {},
 ) {
@@ -808,6 +811,7 @@ private fun DevicesPage(
         onOpenDetail = onOpenDetail,
         onOpenSms = onOpenSms,
         onSendFile = onSendFile,
+        onOpenScreen = onOpenScreen,
         onPlanned = onPlanned,
         sharingMessage = sharingMessage,
         onStopSharing = onStopSharing,
