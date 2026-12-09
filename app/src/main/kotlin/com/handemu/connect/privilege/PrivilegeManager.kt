@@ -49,6 +49,9 @@ data class PrivilegeState(
     /** 最近一次真正跑命令用的通道。 */
     val active: PrivilegeChannel? = null,
     val lastMessage: String = "",
+    /** 权限自检的真实结果，用来确认“已授权”是不是真能跑命令。 */
+    val selfTestOutput: String = "",
+    val testing: Boolean = false,
 ) {
     fun ready(channel: PrivilegeChannel): Boolean = when (channel) {
         PrivilegeChannel.Shizuku -> shizukuAvailable && shizukuAuthorized
@@ -164,6 +167,28 @@ class PrivilegeManager(private val context: Context) {
         return ShizukuRequestResult.NotInstalled
     }
 
+    /**
+     * 实测当前权限是否真能执行命令。
+     *
+     * checkSelfPermission 只代表 Shizuku 记录里授过权，不代表进程能起来
+     * （被回收、binder 半死、selinux 拦截都会失败），所以这里真的跑一次 id。
+     */
+    fun selfTest() {
+        if (_state.value.testing) return
+        _state.update { it.copy(testing = true, selfTestOutput = "检测中…") }
+        scope.launch {
+            val result = exec("id", TIMEOUT_SHORT)
+            val channel = result.channel?.label ?: "无可用通道"
+            val message = if (result.ok) {
+                "$channel 可用 · ${result.output.take(80)}"
+            } else {
+                "$channel 失败（${result.code}）· ${result.output.take(80)}"
+            }
+            _state.update { it.copy(testing = false, selfTestOutput = message) }
+            DLog.i(context, "privilege self test: $message")
+        }
+    }
+
     /** 检测 root 是否可用（会真的跑一次 su，结果缓存到偏好里）。 */
     fun checkRoot() {
         if (!checkingRoot.compareAndSet(false, true)) return
@@ -208,6 +233,11 @@ class PrivilegeManager(private val context: Context) {
                 if (channel == PrivilegeChannel.Root && result.output.contains("denied", true)) {
                     prefs.edit().putBoolean(KEY_ROOT_OK, false).apply()
                     _state.update { it.copy(rootAvailable = false) }
+                }
+                if (channel == PrivilegeChannel.Shizuku &&
+                    result.output.contains("SecurityException", true)
+                ) {
+                    _state.update { it.copy(shizukuAuthorized = false) }
                 }
                 last = result
             }
