@@ -235,11 +235,12 @@ class ScreenMirrorManager(
         val audioParams = if (audio) {
             "audio=true audio_codec=raw audio_source=output audio_dup=true"
         } else "audio=false"
+        // Demu 主动连接 scrcpy 的 LocalServerSocket，因此这里必须是 tunnel_forward=true。
         // 使用固定版本与固定码率，避免双端升级后二进制协议不一致。
         val command = "CLASSPATH='$path' app_process -Djava.io.tmpdir=/data/local/tmp / " +
             "com.genymobile.scrcpy.Server $SERVER_VERSION scid=$scid log_level=info " +
             "max_size=1280 video_bit_rate=8000000 max_fps=30 " + audioParams +
-            " control=true tunnel_forward=false cleanup=false power_on=true stay_awake=false " +
+            " control=true tunnel_forward=true cleanup=false power_on=true stay_awake=false " +
             "clipboard_autosync=false 2>&1"
         val privilegedProcess = privilege.openProcess(command)
         session.process = privilegedProcess.process
