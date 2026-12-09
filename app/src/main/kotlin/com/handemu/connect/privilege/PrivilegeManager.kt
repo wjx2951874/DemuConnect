@@ -1,6 +1,9 @@
 package com.handemu.connect.privilege
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import com.handemu.connect.DLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,10 +29,19 @@ enum class PrivilegeChannel(val key: String, val label: String) {
     }
 }
 
+enum class ShizukuRequestResult {
+    Authorized,
+    Requested,
+    NeedsStart,
+    NotInstalled,
+}
+
 data class PrivilegeState(
     val primary: PrivilegeChannel = PrivilegeChannel.Shizuku,
     /** 主通道不可用时是否自动改用另一条。 */
     val fallback: Boolean = true,
+    /** 安装状态与服务连接状态必须分开，pingBinder 只能检测后者。 */
+    val shizukuInstalled: Boolean = false,
     val shizukuAvailable: Boolean = false,
     val shizukuAuthorized: Boolean = false,
     val rootAvailable: Boolean = false,
@@ -96,25 +108,60 @@ class PrivilegeManager(private val context: Context) {
         _state.update { it.copy(fallback = enabled) }
     }
 
-    /** Shizuku 是否装了并且在跑。 */
+    /** 分别刷新安装状态、运行状态和授权状态。 */
     fun refresh() {
+        val installed = isShizukuInstalled()
         val available = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
         val authorized = runCatching {
-            available && Shizuku.checkSelfPermission() == android.content.pm.PackageManager.PERMISSION_GRANTED
+            available && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
         }.getOrDefault(false)
-        _state.update { it.copy(shizukuAvailable = available, shizukuAuthorized = authorized) }
+        _state.update {
+            it.copy(
+                shizukuInstalled = installed,
+                shizukuAvailable = available,
+                shizukuAuthorized = authorized,
+            )
+        }
     }
 
-    /** 发出 Shizuku 授权请求；返回 false 表示没装 Shizuku。 */
-    fun requestShizuku(): Boolean {
+    private fun isShizukuInstalled(): Boolean = runCatching {
+        if (Build.VERSION.SDK_INT >= 33) {
+            context.packageManager.getPackageInfo(
+                SHIZUKU_PACKAGE,
+                PackageManager.PackageInfoFlags.of(0),
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0)
+        }
+        true
+    }.getOrDefault(false)
+
+    /** 已安装但未运行时直接打开 Shizuku，避免把服务未启动误报为未安装。 */
+    fun openShizuku(): Boolean {
+        val intent = context.packageManager.getLaunchIntentForPackage(SHIZUKU_PACKAGE)
+            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ?: return false
+        return runCatching { context.startActivity(intent); true }.getOrDefault(false)
+    }
+
+    fun requestShizuku(): ShizukuRequestResult {
         refresh()
         val current = _state.value
-        if (!current.shizukuAvailable) return false
-        if (current.shizukuAuthorized) return true
-        return runCatching {
-            Shizuku.requestPermission(REQUEST_CODE)
-            true
-        }.onFailure { DLog.i(context, "shizuku request failed: ${it.message}") }.getOrDefault(false)
+        if (current.shizukuAuthorized) return ShizukuRequestResult.Authorized
+        if (current.shizukuAvailable) {
+            return runCatching {
+                Shizuku.requestPermission(REQUEST_CODE)
+                ShizukuRequestResult.Requested
+            }.onFailure {
+                DLog.i(context, "shizuku request failed: ${it.message}")
+            }.getOrDefault(ShizukuRequestResult.NeedsStart)
+        }
+        if (current.shizukuInstalled) {
+            openShizuku()
+            return ShizukuRequestResult.NeedsStart
+        }
+        return ShizukuRequestResult.NotInstalled
     }
 
     /** 检测 root 是否可用（会真的跑一次 su，结果缓存到偏好里）。 */
@@ -215,6 +262,7 @@ class PrivilegeManager(private val context: Context) {
         const val KEY_ROOT_OK = "root_ok"
         const val KEY_ROOT_CHECKED = "root_checked"
         const val REQUEST_CODE = 4321
+        const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
         const val TIMEOUT_SHORT = 4_000L
         const val TIMEOUT_NORMAL = 20_000L
     }
