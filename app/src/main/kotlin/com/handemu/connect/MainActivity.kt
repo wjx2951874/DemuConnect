@@ -458,6 +458,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                             Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                         },
                         onCheckRoot = { app.privilege.checkRoot(); Toast.makeText(context, "正在检测 Root 权限…", Toast.LENGTH_SHORT).show() },
+                        onSelfTest = { app.privilege.selfTest() },
                         onOpen = { detail = it },
                     )
                 }
@@ -802,6 +803,7 @@ private fun SettingsPage(
     onPrivilegeFallback: (Boolean) -> Unit,
     onRequestShizuku: () -> Unit,
     onCheckRoot: () -> Unit,
+    onSelfTest: () -> Unit,
     onOpen: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -1053,7 +1055,8 @@ private fun SettingsPage(
                 ArrowPreference(
                     title = "Shizuku",
                     summary = when {
-                        privilege.shizukuAvailable && privilege.shizukuAuthorized -> "已连接并授权 · 以 shell 身份执行"
+                        privilege.shizukuAvailable && privilege.shizukuAuthorized ->
+                            "已授权（Shizuku 已记住，不再弹窗）· 可点权限自检实测"
                         privilege.shizukuAvailable -> "服务已连接 · 点击授权"
                         privilege.shizukuInstalled -> "已安装，服务未启动 · 点击打开 Shizuku"
                         else -> "未检测到 Shizuku 应用 · 点击查看"
@@ -1068,6 +1071,13 @@ private fun SettingsPage(
                         else -> "未检测 · 点击检测"
                     },
                     onClick = onCheckRoot,
+                )
+                ArrowPreference(
+                    title = "权限自检",
+                    summary = privilege.selfTestOutput.ifBlank {
+                        "用当前通道执行一次 id，确认提权是否真的可用"
+                    },
+                    onClick = onSelfTest,
                 )
                 ArrowPreference(
                     title = "当前生效通道",
