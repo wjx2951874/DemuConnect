@@ -245,6 +245,33 @@ class PrivilegeManager(private val context: Context) {
             last
         }
 
+    /** 打开一个保活的提权进程，不向它聚合输出；生命周期由调用方管理。 */
+    fun openProcess(command: String): PrivilegedProcess {
+        refresh()
+        val current = _state.value
+        val order = buildList {
+            add(current.primary)
+            if (current.fallback) addAll(PrivilegeChannel.entries.filter { it != current.primary })
+        }
+        var error = "没有可用的提权通道"
+        for (channel in order) {
+            if (!_state.value.ready(channel)) continue
+            try {
+                val process = when (channel) {
+                    PrivilegeChannel.Shizuku ->
+                        rikka.shizuku.DemuShizukuExec.newProcess(arrayOf("sh", "-c", command))
+                    PrivilegeChannel.Root -> ProcessBuilder("su", "-c", command)
+                        .redirectErrorStream(true).start()
+                }
+                _state.update { it.copy(active = channel) }
+                return PrivilegedProcess(process, channel)
+            } catch (t: Throwable) {
+                error = "${channel.label}: ${t.message}"
+            }
+        }
+        throw IllegalStateException(error)
+    }
+
     fun runCommand(command: String, timeoutMs: Long, channel: PrivilegeChannel): ExecResult {
         val process: Process = runCatching<Process> {
             when (channel) {

@@ -46,6 +46,7 @@ import com.handemu.connect.transfer.TransferStatus
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -60,6 +61,8 @@ fun DevicesScreen(
     onOpenSms: (PairedPeer) -> Unit,
     onSendFile: (PairedPeer, Uri) -> Unit,
     onPlanned: (String) -> Unit,
+    sharingMessage: String = "",
+    onStopSharing: () -> Unit = {},
 ) {
     var pickFor by remember { mutableStateOf<PairedPeer?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -106,6 +109,21 @@ fun DevicesScreen(
             }
         }
         Spacer(Modifier.height(8.dp))
+        if (sharingMessage.isNotBlank()) {
+            Card(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        "正在共享本机屏幕",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF34C759),
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Text(sharingMessage, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f))
+                    TextButton(text = "停止共享", onClick = onStopSharing, modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
 
         if (peers.isEmpty()) {
             EmptyDevicesCard(onAdd)

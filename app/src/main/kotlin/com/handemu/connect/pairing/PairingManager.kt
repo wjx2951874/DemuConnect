@@ -92,6 +92,7 @@ class PairingManager(
     // 文件、剪贴板、短信等多个上层协议共用同一条链路，按注册顺序分发。
     private val linkMessageHandlers = java.util.concurrent.CopyOnWriteArrayList<(String, JSONObject) -> Unit>()
     private val linkConnectedListeners = java.util.concurrent.CopyOnWriteArrayList<(String) -> Unit>()
+    private val linkDisconnectedListeners = java.util.concurrent.CopyOnWriteArrayList<(String) -> Unit>()
 
     fun addLinkMessageHandler(handler: (String, JSONObject) -> Unit) {
         linkMessageHandlers.add(handler)
@@ -99,6 +100,10 @@ class PairingManager(
 
     fun addLinkConnectedListener(listener: (String) -> Unit) {
         linkConnectedListeners.add(listener)
+    }
+
+    fun addLinkDisconnectedListener(listener: (String) -> Unit) {
+        linkDisconnectedListeners.add(listener)
     }
 
     fun sendToAll(message: JSONObject): Int = connectedPeers().count { sendToPeer(it, message) }
@@ -546,9 +551,12 @@ class PairingManager(
             } catch (_: Exception) {
                 // 对端断开
             } finally {
-                links.remove(peerId, session)
+                val removed = links.remove(peerId, session)
                 if (links[peerId] == null) _connected.update { it - peerId }
                 session.close()
+                if (removed) linkDisconnectedListeners.forEach { listener ->
+                    runCatching { listener(peerId) }
+                }
             }
         }
     }
@@ -560,6 +568,14 @@ class PairingManager(
         if (session.peerPort <= 0) return null
         val address = runCatching { session.socket.inetAddress }.getOrNull() ?: return null
         return address to session.peerPort
+    }
+
+    /** 数据连接分发器：文件、屏幕流等不同协议各自认领，不认领的连接立即关闭。 */
+    private val dataConnectionHandlers =
+        java.util.concurrent.CopyOnWriteArrayList<(Socket, JSONObject) -> Boolean>()
+
+    fun addDataConnectionHandler(handler: (Socket, JSONObject) -> Boolean) {
+        dataConnectionHandlers.add(handler)
     }
 
     private var dataConnectionHandler: ((Socket, JSONObject) -> Unit)? = null
@@ -740,12 +756,17 @@ class PairingManager(
             val line = reader.readLine() ?: error("空配对请求")
             val request = JSONObject(line)
             val type = request.optString("type")
-            if (type == "FILE_DATA_CONNECT") {
-                // 握手行之后是裸二进制；发送端会等 DATA_OK 才开始灌数据，这里不会预读到脏字节。
+            if (type == "FILE_DATA_CONNECT" || type == "SCREEN_DATA_CONNECT") {
+                // 只读取握手行；屏幕协议由各自实现等待 READY，绝不能用缓冲 reader 预读视频。
                 socket.soTimeout = 30_000
                 runCatching { socket.tcpNoDelay = true; socket.receiveBufferSize = 1 shl 20 }
-                val handler = dataConnectionHandler
-                if (handler == null) socket.close() else handler(socket, request)
+                val handled = dataConnectionHandlers.any { handler ->
+                    runCatching { handler(socket, request) }.getOrDefault(false)
+                }
+                if (!handled) {
+                    val handler = dataConnectionHandler
+                    if (handler == null) socket.close() else handler(socket, request)
+                }
                 return
             }
             if (type == "LINK_HELLO") {

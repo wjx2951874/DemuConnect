@@ -62,6 +62,7 @@ fun DeviceDetailScreen(
     onRequestInfo: () -> Unit,
     onSendFile: (Uri) -> Unit,
     onOpenSms: () -> Unit,
+    onOpenScreen: () -> Unit,
     onPlanned: (String) -> Unit,
     onOpenReceived: (String) -> Unit,
     onDelete: () -> Unit,
@@ -125,8 +126,8 @@ fun DeviceDetailScreen(
                         picker.launch(arrayOf("*/*"))
                     }
                     Tile("查看短信", Icons.Filled.Email, enabled = connected, Modifier.weight(1f)) { onOpenSms() }
-                    Tile("屏幕控制", Icons.Filled.Smartphone, enabled = false, Modifier.weight(1f)) {
-                        onPlanned("远程控制屏幕")
+                    Tile("屏幕控制", Icons.Filled.Smartphone, enabled = connected, Modifier.weight(1f)) {
+                        onOpenScreen()
                     }
                     Tile("刷新状态", Icons.Filled.Refresh, enabled = connected, Modifier.weight(1f)) { onRequestInfo() }
                 }

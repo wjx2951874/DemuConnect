@@ -1,0 +1,485 @@
+package com.handemu.connect.screen
+
+import android.content.Context
+import android.net.LocalSocket
+import android.net.LocalSocketAddress
+import android.os.Build
+import android.view.Surface
+import com.handemu.connect.DLog
+import com.handemu.connect.pairing.PairingManager
+import com.handemu.connect.privilege.PrivilegeManager
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
+import java.io.EOFException
+import java.io.InputStreamReader
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.Collections
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+data class ScreenUiState(
+    val peerId: String = "",
+    val deviceName: String = "",
+    val preparing: Boolean = false,
+    val connected: Boolean = false,
+    val width: Int = 1080,
+    val height: Int = 2400,
+    val message: String = "",
+    val error: String = "",
+    val audioEnabled: Boolean = true,
+    val sharingPeerId: String = "",
+    val sharingMessage: String = "",
+)
+
+/**
+ * 双端屏幕互联。scrcpy 只负责采集/注入；Demu 自己的配对连接负责信令，
+ * 三条裸 TCP 分别承载视频、PCM 音频和控制。所有连接与会话绑定，任一断开即整体清理。
+ */
+class ScreenMirrorManager(
+    private val context: Context,
+    private val pairing: PairingManager,
+    private val privilege: PrivilegeManager,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val _state = MutableStateFlow(ScreenUiState())
+    val state = _state.asStateFlow()
+
+    @Volatile private var viewer: ViewerSession? = null
+    @Volatile private var source: SourceSession? = null
+    private val generation = AtomicLong(0)
+    private val surface = java.util.concurrent.atomic.AtomicReference<Surface?>()
+
+    init {
+        pairing.addLinkMessageHandler { peerId, message -> onMessage(peerId, message) }
+        pairing.addLinkDisconnectedListener { peerId ->
+            source?.takeIf { it.peerId == peerId }?.let { closeSource(it, "设备连接已断开，共享已停止") }
+            viewer?.takeIf { it.peerId == peerId }?.let { failViewer(it.generation, "设备连接已断开") }
+        }
+        pairing.addDataConnectionHandler { socket, handshake ->
+            if (handshake.optString("type") == "SCREEN_DATA_CONNECT") {
+                handleStream(socket, handshake)
+                true
+            } else false
+        }
+    }
+
+    fun openViewer(peerId: String, name: String) {
+        if (viewer?.peerId == peerId && _state.value.error.isBlank()) return
+        stopViewer(notify = true, keepState = false)
+        val id = UUID.randomUUID().toString()
+        val gen = generation.incrementAndGet()
+        viewer = ViewerSession(id, peerId, gen)
+        _state.value = ScreenUiState(
+            peerId = peerId,
+            deviceName = name,
+            preparing = true,
+            message = "正在请求对方共享屏幕…",
+        )
+        if (!pairing.sendToPeer(peerId, JSONObject()
+                .put("type", "SCREEN_OFFER").put("id", id).put("version", SERVER_VERSION))
+        ) {
+            failViewer(gen, "对方不在线，无法发起屏幕控制")
+        }
+    }
+
+    fun attachSurface(value: Surface?) {
+        surface.set(value)
+        synchronized(surface) { (surface as Object).notifyAll() }
+        // 从后台返回会重建 TextureView；已有会话断掉时自动重新发起一次，不需要手动重进设备。
+        if (value != null && viewer == null && _state.value.error.isNotBlank() && _state.value.peerId.isNotBlank()) {
+            val current = _state.value
+            scope.launch { openViewer(current.peerId, current.deviceName) }
+        }
+    }
+
+    fun stopViewer(notify: Boolean = true, keepState: Boolean = false) {
+        val old = viewer ?: return
+        viewer = null
+        generation.incrementAndGet()
+        old.close()
+        if (notify) pairing.sendToPeer(old.peerId, JSONObject().put("type", "SCREEN_STOP").put("id", old.id))
+        if (!keepState) _state.value = ScreenUiState()
+    }
+
+    fun sendTouch(action: Int, x: Float, y: Float, pointerId: Long = -2L) {
+        val session = viewer ?: return
+        val width = _state.value.width
+        val height = _state.value.height
+        scope.launch { runCatching { session.control?.touch(action, x, y, width, height, pointerId) } }
+    }
+
+    fun sendKey(keyCode: Int) {
+        scope.launch { runCatching { viewer?.control?.key(keyCode) } }
+    }
+
+    fun setMuted(muted: Boolean) {
+        val audio = viewer?.audio ?: return
+        if (!audio.available) return
+        audio.muted = muted
+        _state.update { it.copy(audioEnabled = !muted) }
+    }
+
+    fun stopSharing() {
+        val old = source ?: return
+        pairing.sendToPeer(old.peerId, JSONObject().put("type", "SCREEN_STOP").put("id", old.id))
+        closeSource(old, "已停止共享")
+    }
+
+    private fun onMessage(peerId: String, message: JSONObject) {
+        when (message.optString("type")) {
+            "SCREEN_OFFER" -> scope.launch { acceptOffer(peerId, message) }
+            "SCREEN_READY" -> {
+                val current = viewer ?: return
+                if (message.optString("id") != current.id || peerId != current.peerId) return
+                current.token = message.optString("token")
+                current.supportsAudio = message.optBoolean("audio", false)
+                if (current.token.isBlank()) {
+                    failViewer(current.generation, "对方未返回有效的连接凭证")
+                    return
+                }
+                if (current.accepted.complete(true)) {
+                    _state.update { it.copy(message = "正在连接画面和声音…") }
+                    scope.launch { connectViewer(current) }
+                }
+            }
+            "SCREEN_ERROR" -> {
+                val id = message.optString("id")
+                viewer?.takeIf { it.id == id }?.let { failViewer(it.generation, message.optString("message", "对方无法共享")) }
+                source?.takeIf { it.id == id }?.let { closeSource(it, "对方已断开") }
+            }
+            "SCREEN_STOP" -> {
+                val id = message.optString("id")
+                viewer?.takeIf { it.id == id }?.let {
+                    failViewer(it.generation, "对方已结束共享")
+                }
+                source?.takeIf { it.id == id }?.let { closeSource(it, "对方已结束控制") }
+            }
+        }
+    }
+
+    private suspend fun acceptOffer(peerId: String, message: JSONObject) {
+        if (message.optString("version") != SERVER_VERSION) {
+            pairing.sendToPeer(peerId, JSONObject().put("type", "SCREEN_ERROR").put("id", message.optString("id"))
+                .put("message", "请把两台设备都更新到最新版本"))
+            return
+        }
+        if (!privilege.state.value.anyReady) {
+            pairing.sendToPeer(peerId, JSONObject().put("type", "SCREEN_ERROR").put("id", message.optString("id"))
+                .put("message", "共享端未开启 Shizuku 或 Root"))
+            return
+        }
+        if (source != null) {
+            pairing.sendToPeer(peerId, JSONObject().put("type", "SCREEN_ERROR").put("id", message.optString("id"))
+                .put("message", "这台设备正在向另一台设备共享屏幕"))
+            return
+        }
+        val id = message.optString("id")
+        val newSource = SourceSession(id, peerId, (System.nanoTime() and 0x7fffffff).toInt())
+        source = newSource
+        _state.update { it.copy(sharingPeerId = peerId, sharingMessage = "正在启动屏幕共享…") }
+        try {
+            startSource(newSource)
+            if (source != newSource) return
+            pairing.sendToPeer(peerId, JSONObject().put("type", "SCREEN_READY").put("id", id)
+                .put("token", newSource.token)
+                .put("version", SERVER_VERSION).put("audio", Build.VERSION.SDK_INT >= 30))
+            _state.update { it.copy(sharingMessage = "对方正在查看和控制本机屏幕") }
+        } catch (t: Throwable) {
+            if (source == newSource) closeSource(newSource, "共享启动失败")
+            pairing.sendToPeer(peerId, JSONObject().put("type", "SCREEN_ERROR").put("id", id)
+                .put("message", "共享端启动失败：${t.message?.take(100)}"))
+        }
+    }
+
+    private suspend fun startSource(session: SourceSession) {
+        val directory = "/data/local/tmp/demu"
+        val path = "$directory/scrcpy-server-v$SERVER_VERSION.jar"
+        val asset = context.assets.open(ASSET_PATH).use { it.readBytes() }
+        val check = privilege.exec("mkdir -p '$directory' && sha256sum '$path'", 10_000)
+        val expected = "764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536"
+        if (!check.ok || !check.output.startsWith(expected)) {
+            _state.update { it.copy(sharingMessage = "首次使用：正在部署屏幕服务…") }
+            val deploy = privilege.openProcess("mkdir -p '$directory' && cat > '$path' && chmod 644 '$path'")
+            val process = deploy.process
+            val stderr = ByteArrayOutputStream()
+            val errorReader = Thread { runCatching { process.errorStream.copyTo(stderr) } }.apply { isDaemon = true; start() }
+            process.outputStream.use { it.write(asset); it.flush() }
+            if (!process.waitFor(30, TimeUnit.SECONDS) || process.exitValue() != 0) {
+                process.destroy()
+                error("部署屏幕服务失败：${stderr.toString().take(160)}")
+            }
+            errorReader.join(200)
+            val verify = privilege.exec("sha256sum '$path'", 10_000)
+            if (!verify.ok || !verify.output.startsWith(expected)) error("屏幕服务校验失败，请重试")
+        }
+        val scid = String.format("%08x", session.scid)
+        val audio = Build.VERSION.SDK_INT >= 30
+        val audioParams = if (audio) {
+            "audio=true audio_codec=raw audio_bit_rate=256000 audio_source=output audio_dup=true"
+        } else "audio=false"
+        // 使用固定版本与固定码率，避免双端升级后二进制协议不一致。
+        val command = "CLASSPATH='$path' app_process -Djava.io.tmpdir=/data/local/tmp / " +
+            "com.genymobile.scrcpy.Server $SERVER_VERSION scid=$scid log_level=warn " +
+            "max_size=1280 video_bit_rate=8000000 max_fps=30 " + audioParams +
+            " control=true tunnel_forward=false cleanup=false power_on=true stay_awake=false " +
+            "clipboard_autosync=false"
+        val privilegedProcess = privilege.openProcess(command)
+        session.process = privilegedProcess.process
+        session.channel = privilegedProcess.channel.label
+        session.sockets.forEach { runCatching { it.close() } }
+        Thread {
+            runCatching {
+                val reader = privilegedProcess.process.inputStream.bufferedReader()
+                val log = StringBuilder()
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (log.length < 4000) log.append(line).append('\n')
+                }
+                session.serverLog = log.toString()
+            }
+            if (source == session) {
+                DLog.i(context, "screen server ended: ${session.serverLog.take(500)}")
+                closeSource(session, "屏幕服务已退出")
+            }
+        }.apply { isDaemon = true; name = "demu-scrcpy-log"; start() }
+        DLog.i(context, "screen source started id=${session.id} channel=${session.channel}")
+    }
+
+    private fun handleStream(remote: Socket, handshake: JSONObject): Boolean {
+        val session = source ?: run { remote.close(); return true }
+        if (handshake.optString("id") != session.id || handshake.optString("token") != session.token) {
+            remote.close(); return true
+        }
+        // 控制信令来自已配对连接，其 peerId 与 socket 地址必须吻合。
+        val endpoint = pairing.dataEndpoint(session.peerId)
+        if (endpoint == null || endpoint.first.hostAddress != remote.inetAddress.hostAddress) {
+            remote.close(); return true
+        }
+        val kind = handshake.optString("kind")
+        if (kind !in listOf("video", "audio", "control") || !session.pending.add(kind)) {
+            remote.close(); return true
+        }
+        scope.launch {
+            try {
+                val local = connectLocal(session.scid)
+                session.sockets += remote
+                session.locals += local
+                remote.soTimeout = 0
+                remote.tcpNoDelay = true
+                remote.receiveBufferSize = 1 shl 20
+                // 明确 ACK 后才转发：调用方逐字节读握手，保证不会吞掉首个视频字节。
+                remote.getOutputStream().write("DEMU_STREAM_OK\n".toByteArray())
+                remote.getOutputStream().flush()
+                bridge(remote, local, session)
+            } catch (t: Throwable) {
+                DLog.i(context, "screen stream $kind failed: ${t.message}")
+                if (source == session) closeSource(session, "视频/声音连接失败：${t.message?.take(80)}")
+            }
+        }
+        return true
+    }
+
+    private fun connectLocal(scid: Int): LocalSocket {
+        var last: Throwable? = null
+        repeat(40) {
+            val local = LocalSocket()
+            try {
+                local.connect(LocalSocketAddress("scrcpy_${String.format("%08x", scid)}", LocalSocketAddress.Namespace.ABSTRACT))
+                return local
+            } catch (t: Throwable) {
+                last = t
+                runCatching { local.close() }
+                Thread.sleep(150)
+            }
+        }
+        throw IllegalStateException("屏幕服务未就绪：${last?.message}")
+    }
+
+    private fun bridge(remote: Socket, local: LocalSocket, session: SourceSession) {
+        val alive = AtomicBoolean(true)
+        fun closeBoth() {
+            if (alive.compareAndSet(true, false)) {
+                runCatching { remote.close() }
+                runCatching { local.close() }
+            }
+        }
+        fun pump(input: java.io.InputStream, output: java.io.OutputStream) {
+            try {
+                val buffer = ByteArray(256 * 1024)
+                while (source == session && alive.get()) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                    output.flush()
+                }
+            } catch (_: Throwable) {
+            } finally { closeBoth() }
+        }
+        Thread { pump(local.inputStream, remote.getOutputStream()) }
+            .apply { isDaemon = true; name = "demu-screen-out"; start() }
+        Thread { pump(remote.getInputStream(), local.outputStream) }
+            .apply { isDaemon = true; name = "demu-screen-in"; start() }
+    }
+
+    private suspend fun connectViewer(session: ViewerSession) {
+        try {
+            val video = connectStream(session, "video")
+            // scrcpy 在反向隧道中严格按 video → audio → control accept，顺序不能调换。
+            val audio = if (session.supportsAudio) connectStream(session, "audio") else null
+            val control = connectStream(session, "control")
+            if (viewer != session) return
+            session.control = ControlSender(control.getOutputStream())
+            _state.update {
+                it.copy(
+                    preparing = false,
+                    connected = true,
+                    audioEnabled = session.supportsAudio,
+                    message = if (session.supportsAudio) "画面已连接，正在接通声音…" else "画面已连接 · 对端系统不支持音频捕获",
+                )
+            }
+            if (audio != null) {
+                val audioPlayer = AudioPlayer(audio.getInputStream(), session.running,
+                    onReady = {
+                        if (viewer == session) _state.update { it.copy(message = "画面和声音已连接") }
+                    },
+                    onError = { error ->
+                        // 无音频不影响屏幕控制，明确显示原因而不是拖垮整个会话。
+                        DLog.i(context, "screen audio stopped: $error")
+                        _state.update { it.copy(audioEnabled = false, message = "声音未接通，画面和控制仍可用") }
+                    })
+                session.audio = audioPlayer
+                scope.launch { audioPlayer.run() }
+            }
+            val surface = awaitSurface()
+            val decoder = VideoDecoder(video.getInputStream(), surface, session.running,
+                onSize = { w, h -> if (viewer == session) _state.update { it.copy(width = w, height = h) } },
+                onFrame = {
+                    if (viewer == session && !session.firstFrame.getAndSet(true)) {
+                        _state.update { it.copy(connected = true, preparing = false, message = "实时画面 · 支持点击和滑动") }
+                    }
+                },
+                onError = { error -> if (viewer == session) failViewer(session.generation, "画面连接中断：$error") })
+            session.video = decoder
+            withContext(Dispatchers.IO) { decoder.run() }
+        } catch (t: Throwable) {
+            if (viewer == session) failViewer(session.generation, t.message ?: "屏幕连接失败")
+        }
+    }
+
+    private fun awaitSurface(): Surface {
+        surface.get()?.let { return it }
+        synchronized(surface) {
+            (surface as Object).wait(15_000)
+        }
+        return surface.get() ?: throw IllegalStateException("画面区域尚未准备好，请退出后重试")
+    }
+
+    private fun connectStream(session: ViewerSession, kind: String): Socket {
+        val endpoint = pairing.dataEndpoint(session.peerId) ?: throw IllegalStateException("对方已离线")
+        val socket = Socket()
+        try {
+            socket.connect(InetSocketAddress(endpoint.first, endpoint.second), 8_000)
+            socket.soTimeout = 20_000
+            val request = JSONObject().put("type", "SCREEN_DATA_CONNECT")
+                .put("id", session.id).put("token", session.token)
+                .put("peer", session.peerId).put("kind", kind)
+            socket.getOutputStream().write((request.toString() + "\n").toByteArray())
+            socket.getOutputStream().flush()
+            val ack = readAsciiLine(socket.getInputStream())
+            if (ack != "DEMU_STREAM_OK") throw IllegalStateException("对方未接受 $kind 通道")
+            session.sockets += socket
+            return socket
+        } catch (t: Throwable) {
+            runCatching { socket.close() }
+            throw t
+        }
+    }
+
+    private fun readAsciiLine(input: java.io.InputStream): String {
+        val output = ByteArrayOutputStream()
+        repeat(256) {
+            val value = input.read()
+            if (value < 0) throw EOFException("连接被关闭")
+            if (value == '\n'.code) return output.toString("UTF-8").trim()
+            output.write(value)
+        }
+        throw IllegalStateException("握手响应异常")
+    }
+
+    private fun failViewer(gen: Long, message: String) {
+        if (generation.get() != gen) return
+        val old = viewer ?: return
+        viewer = null
+        old.close()
+        pairing.sendToPeer(old.peerId, JSONObject().put("type", "SCREEN_STOP").put("id", old.id))
+        _state.update {
+            it.copy(preparing = false, connected = false, error = message, message = "连接已停止")
+        }
+    }
+
+    private fun closeSource(session: SourceSession, message: String) {
+        if (!sourceRefCompareAndClear(session)) return
+        session.sockets.forEach { runCatching { it.close() } }
+        session.locals.forEach { runCatching { it.close() } }
+        runCatching { session.process?.destroy() }
+        pairing.sendToPeer(session.peerId, JSONObject().put("type", "SCREEN_STOP").put("id", session.id))
+        _state.update { it.copy(sharingPeerId = "", sharingMessage = message) }
+    }
+
+    @Synchronized private fun sourceRefCompareAndClear(session: SourceSession): Boolean {
+        if (source != session) return false
+        source = null
+        return true
+    }
+
+    private class ViewerSession(val id: String, val peerId: String, val generation: Long) {
+        var token = UUID.randomUUID().toString()
+        var supportsAudio = true
+        val accepted = CompletableDeferred<Boolean>()
+        val running = AtomicBoolean(true)
+        val firstFrame = AtomicBoolean(false)
+        val sockets = Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
+        @Volatile var control: ControlSender? = null
+        @Volatile var audio: AudioPlayer? = null
+        @Volatile var video: VideoDecoder? = null
+
+        fun close() {
+            if (!running.compareAndSet(true, false)) return
+            runCatching { control?.close() }
+            runCatching { audio?.stop() }
+            runCatching { video?.stop() }
+            sockets.forEach { runCatching { it.close() } }
+        }
+    }
+
+    private class SourceSession(val id: String, val peerId: String, val scid: Int) {
+        val token = UUID.randomUUID().toString()
+        val pending = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+        val sockets = Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
+        val locals = Collections.newSetFromMap(ConcurrentHashMap<LocalSocket, Boolean>())
+        @Volatile var process: Process? = null
+        @Volatile var channel: String = ""
+        @Volatile var serverLog: String = ""
+    }
+
+    companion object {
+        const val SERVER_VERSION = "5.0.1"
+        const val ASSET_PATH = "screen/scrcpy-server-v5.0.1.jar"
+    }
+}
