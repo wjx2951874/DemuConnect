@@ -3,20 +3,22 @@ package com.handemu.connect.transfer
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
+import android.provider.OpenableColumns
+import android.util.Base64
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
-import android.provider.OpenableColumns
 import com.handemu.connect.DLog
 import com.handemu.connect.pairing.PairingManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
@@ -24,17 +26,25 @@ import java.io.BufferedOutputStream
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.io.InputStreamReader
+import java.io.OutputStream
 import java.io.OutputStreamWriter
+import java.io.RandomAccessFile
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import android.os.SystemClock
-import android.util.Base64
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 enum class TransferDirection { Send, Receive }
 enum class TransferStatus { Waiting, Transferring, Done, Failed, Rejected }
@@ -63,8 +73,13 @@ data class IncomingFileOffer(
 )
 
 /**
- * 文件传输：复用配对后的 TCP 长连接，按 JSON 行发送元数据和 32KB 分片。
- * 每片等待 ACK，超时即失败，避免大文件写一半就静默丢数据。
+ * 文件传输。
+ *
+ * 控制面仍然走配对后的 JSON 长连接（FILE_OFFER / FILE_ACCEPT / FILE_DONE 等），
+ * 文件字节走另外几条裸 TCP：大文件拆成 4 段并行灌，接收端按偏移随机写，
+ * 一条连接只负责一段，没有逐片 ACK，也没有 Base64。
+ * 对端如果只回 DATA_OK（0.1.13 及更早），自动退回单连接顺序传；
+ * 再不行才回退到最早的 JSON 分片。
  */
 class FileTransferManager(
     private val context: Context,
@@ -78,8 +93,8 @@ class FileTransferManager(
 
     private val pendingAccept = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     private val pendingAcks = ConcurrentHashMap<String, CompletableDeferred<Int>>()
-    private val dataTokens = ConcurrentHashMap<String, String>()
     private val incomingFiles = ConcurrentHashMap<String, IncomingFile>()
+    private val streamSessions = ConcurrentHashMap<String, StreamSession>()
 
     init {
         pairing.addLinkMessageHandler { peerId, message -> onLinkMessage(peerId, message) }
@@ -136,11 +151,7 @@ class FileTransferManager(
             val id = offer.id
             val part = File(context.cacheDir, "transfers").apply { mkdirs() }
             val target = File(part, "$id.part")
-            val digest = MessageDigest.getInstance("SHA-256")
-            incomingFiles[id] = IncomingFile(
-                offer, target, digest,
-                BufferedOutputStream(FileOutputStream(target), 1 shl 20),
-            )
+            incomingFiles[id] = IncomingFile(offer, target)
             _transfers.update { it + FileTransferState(
                 id = id,
                 peerId = offer.peerId,
@@ -206,7 +217,10 @@ class FileTransferManager(
             "FILE_STREAM_REQ" -> {
                 val id = message.optString("id")
                 val token = message.optString("token")
-                if (id.isNotBlank() && token.isNotBlank()) dataTokens[id] = token
+                if (id.isNotBlank() && token.isNotBlank()) {
+                    val streams = message.optInt("streams", 1).coerceIn(1, MAX_STREAMS)
+                    streamSessions[id] = StreamSession(token, streams)
+                }
             }
             "FILE_CHUNK" -> receiveChunk(message)
             "FILE_ACK" -> pendingAcks.remove(message.optString("id"))?.complete(message.optInt("seq"))
@@ -217,87 +231,244 @@ class FileTransferManager(
             "FILE_ERROR" -> {
                 val id = message.optString("id")
                 updateState(id) { it.copy(status = TransferStatus.Failed, message = message.optString("message", "传输失败")) }
-                incomingFiles.remove(id)?.let { incoming ->
-                    runCatching { incoming.output.close() }
-                    incoming.part.delete()
-                }
+                failIncoming(id, message.optString("message", "传输失败"))
             }
         }
     }
 
     private suspend fun sendContent(id: String, peerId: String, uri: Uri, size: Long) {
         updateState(id) { it.copy(status = TransferStatus.Transferring, message = "正在发送") }
-        val streamed = runCatching { sendViaDataChannel(id, peerId, uri, size) }
+        val outcome = runCatching { sendViaDataChannel(id, peerId, uri, size) }
             .onFailure { DLog.i(context, "data channel failed id=$id: ${it.message}") }
-            .getOrDefault(false)
-        if (streamed) {
-            updateState(id) { it.copy(sentBytes = size, message = "等待对方确认落盘") }
-            return
+        when {
+            outcome.getOrNull() == true -> {
+                updateState(id) { it.copy(sentBytes = size, message = "等待对方确认落盘") }
+            }
+            // false 只表示“一条字节都没发出去”，这时回退旧分片是安全的。
+            outcome.isSuccess -> sendLegacyChunks(id, peerId, uri, size)
+            else -> {
+                val reason = outcome.exceptionOrNull()?.message ?: "发送失败"
+                updateState(id) { it.copy(status = TransferStatus.Failed, message = reason) }
+                pairing.sendToPeer(
+                    peerId,
+                    JSONObject().put("type", "FILE_ERROR").put("id", id).put("message", reason),
+                )
+            }
         }
-        // 对方还是老版本（没有 FILE_DATA_CONNECT）时回退到原来的 JSON 分片，兼容旧包。
-        sendLegacyChunks(id, peerId, uri, size)
     }
 
-    /** 裸 TCP 直传：1MB 缓冲、无逐片 ACK，接近链路极限。 */
+    /**
+     * 裸 TCP 直传：多连接并行 + 分块偏移写盘。
+     * 第一条连接兼作协议探测，对端回 DATA_OK2 才并发，否则单流顺序发完。
+     */
     private suspend fun sendViaDataChannel(id: String, peerId: String, uri: Uri, size: Long): Boolean =
         withContext(Dispatchers.IO) {
             val endpoint = pairing.dataEndpoint(peerId) ?: return@withContext false
-            val token = UUID.randomUUID().toString()
-            val request = JSONObject()
-                .put("type", "FILE_STREAM_REQ")
-                .put("id", id)
-                .put("token", token)
-            if (!pairing.sendToPeer(peerId, request)) return@withContext false
-            // 让对端先登记 token，否则它可能把这条连接当陌生连接丢掉
-            delay(60)
-            Socket().use { socket ->
-                socket.tcpNoDelay = true
-                socket.sendBufferSize = 1 shl 20
-                socket.soTimeout = 15_000
-                socket.connect(InetSocketAddress(endpoint.first, endpoint.second), 6_000)
-                val hello = JSONObject()
-                    .put("type", "FILE_DATA_CONNECT")
+            val descriptor = runCatching { context.contentResolver.openFileDescriptor(uri, "r") }.getOrNull()
+                ?: return@withContext false
+            try {
+                val source = FileInputStream(descriptor.fileDescriptor)
+                val channel = source.channel
+                // 只有真正可随机读的 fd 才敢并行拆段，管道类 uri 一律顺序传。
+                val seekable = size > 0 && runCatching { channel.size() >= size }.getOrDefault(false)
+                val streams = if (seekable && size >= PARALLEL_MIN_BYTES) PARALLEL_STREAMS else 1
+                val token = UUID.randomUUID().toString()
+                val request = JSONObject()
+                    .put("type", "FILE_STREAM_REQ")
                     .put("id", id)
                     .put("token", token)
-                val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream()))
-                writer.write(hello.toString() + "\n")
-                writer.flush()
-                val ackReader = BufferedReader(InputStreamReader(socket.getInputStream()))
-                val ack = ackReader.readLine() ?: return@withContext false
-                if (ack != "DATA_OK") return@withContext false
+                    .put("v", 2)
+                    .put("streams", streams)
+                if (!pairing.sendToPeer(peerId, request)) return@withContext false
+                // 让对端先登记 token，否则这条连接会被当陌生连接丢掉
+                delay(80)
 
-                val out = socket.getOutputStream()
-                val digest = MessageDigest.getInstance("SHA-256")
-                var sent = 0L
-                var lastUi = 0L
-                val start = SystemClock.elapsedRealtime()
-                val buffer = ByteArray(1 shl 20)
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        out.write(buffer, 0, read)
-                        digest.update(buffer, 0, read)
-                        sent += read
-                        val now = SystemClock.elapsedRealtime()
-                        if (now - lastUi >= 200) {
-                            lastUi = now
-                            publishSpeed(id, sent, start, "正在发送")
+                val ranges = buildRanges(size, streams)
+                val probe = openData(endpoint, id, token, ranges[0].first, ranges[0].second)
+                    ?: return@withContext false
+                val socket = probe.first
+                val ack = probe.second
+                if (ack != "DATA_OK" && ack != "DATA_OK2") {
+                    runCatching { socket.close() }
+                    return@withContext false
+                }
+
+                val counter = AtomicLong(0)
+                val lastUi = AtomicLong(0)
+                val startMs = SystemClock.elapsedRealtime()
+
+                if (ack == "DATA_OK") {
+                    // 老版本接收端：这条连接独吞整份文件，顺序发完即可。
+                    pump(channel, source, seekable, socket.getOutputStream(), 0, size, counter, lastUi, startMs, id)
+                    runCatching { socket.shutdownOutput() }
+                    runCatching { socket.close() }
+                    finishSend(id, peerId, channel, size, seekable)
+                    return@withContext true
+                }
+
+                val broken = AtomicBoolean(false)
+                val workers = ArrayList<Thread>(streams)
+                for (index in 1 until streams) {
+                    val from = ranges[index].first
+                    val to = ranges[index].second
+                    val worker = Thread {
+                        try {
+                            val extra = openData(endpoint, id, token, from, to) ?: error("数据连接建立失败")
+                            try {
+                                if (extra.second != "DATA_OK2") error("对端拒绝并发流")
+                                pump(channel, source, true, extra.first.getOutputStream(), from, to, counter, lastUi, startMs, id)
+                                runCatching { extra.first.shutdownOutput() }
+                            } finally {
+                                runCatching { extra.first.close() }
+                            }
+                        } catch (error: Exception) {
+                            broken.set(true)
+                            DLog.i(context, "stream $index failed id=$id: ${error.message}")
                         }
                     }
-                } ?: error("无法读取文件")
-                out.flush()
-                runCatching { socket.shutdownOutput() }
-                updateState(id) { it.copy(sentBytes = size) }
-                val done = JSONObject()
-                    .put("type", "FILE_DONE")
-                    .put("id", id)
-                    .put("size", size)
-                    .put("sha256", digest.digest().joinToString("") { "%02x".format(it) })
-                if (!pairing.sendToPeer(peerId, done)) error("连接已断开")
+                    worker.isDaemon = true
+                    workers.add(worker)
+                    worker.start()
+                }
+
+                try {
+                    pump(
+                        channel, source, seekable, socket.getOutputStream(),
+                        ranges[0].first, ranges[0].second, counter, lastUi, startMs, id,
+                    )
+                    runCatching { socket.shutdownOutput() }
+                } finally {
+                    runCatching { socket.close() }
+                }
+                workers.forEach { runCatching { it.join(120_000) } }
+                if (broken.get()) error("数据通道中断")
+                finishSend(id, peerId, channel, size, true)
+                true
+            } finally {
+                runCatching { descriptor.close() }
             }
-            true
         }
+
+    /** 建立一条数据连接并完成握手，返回 (socket, 对方应答)。 */
+    private fun openData(
+        endpoint: Pair<InetAddress, Int>,
+        id: String,
+        token: String,
+        from: Long,
+        to: Long,
+    ): Pair<Socket, String>? {
+        val socket = Socket()
+        return try {
+            socket.tcpNoDelay = true
+            socket.sendBufferSize = SOCKET_BUFFER
+            socket.receiveBufferSize = SOCKET_BUFFER
+            socket.soTimeout = 15_000
+            socket.connect(InetSocketAddress(endpoint.first, endpoint.second), 6_000)
+            val hello = JSONObject()
+                .put("type", "FILE_DATA_CONNECT")
+                .put("id", id)
+                .put("token", token)
+                .put("start", from)
+                .put("end", to)
+            val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream()))
+            writer.write(hello.toString() + "\n")
+            writer.flush()
+            val line = BufferedReader(InputStreamReader(socket.getInputStream())).readLine()
+            if (line == null) {
+                runCatching { socket.close() }
+                null
+            } else {
+                socket to line.trim()
+            }
+        } catch (error: Exception) {
+            runCatching { socket.close() }
+            DLog.i(context, "data connect failed id=$id: ${error.message}")
+            null
+        }
+    }
+
+    /** 把 [from, to) 这段字节灌进连接；seekable 为 false 时顺序读完整份文件。 */
+    private fun pump(
+        channel: FileChannel,
+        source: FileInputStream,
+        seekable: Boolean,
+        out: OutputStream,
+        from: Long,
+        to: Long,
+        counter: AtomicLong,
+        lastUi: AtomicLong,
+        startMs: Long,
+        id: String,
+    ) {
+        if (!seekable) {
+            val input: InputStream = source
+            val buffer = ByteArray(IO_BUFFER)
+            var last = 0L
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                out.write(buffer, 0, read)
+                val total = counter.addAndGet(read.toLong())
+                val now = SystemClock.elapsedRealtime()
+                if (now - last >= 200) {
+                    last = now
+                    publishSpeed(id, total, startMs, "正在发送", lastUi, force = false)
+                }
+            }
+            out.flush()
+            return
+        }
+        val direct = ByteBuffer.allocateDirect(IO_BUFFER)
+        val array = ByteArray(IO_BUFFER)
+        var position = from
+        while (position < to) {
+            val want = minOf(array.size.toLong(), to - position).toInt()
+            direct.clear()
+            direct.limit(want)
+            val read = channel.read(direct, position)
+            if (read <= 0) break
+            direct.flip()
+            direct.get(array, 0, read)
+            out.write(array, 0, read)
+            position += read
+            val total = counter.addAndGet(read.toLong())
+            publishSpeed(id, total, startMs, "正在发送", lastUi, force = false)
+        }
+        out.flush()
+    }
+
+    /** 所有数据都写进 socket 之后，重读一遍算 sha256，再让对端落盘校验。 */
+    private fun finishSend(id: String, peerId: String, channel: FileChannel, size: Long, seekable: Boolean) {
+        // 管道类 uri 无法回读，跳过哈希（接收端会按大小校验）。
+        if (!seekable) {
+            updateState(id) { it.copy(sentBytes = it.totalBytes) }
+            val done = JSONObject().put("type", "FILE_DONE").put("id", id).put("size", size)
+            if (!pairing.sendToPeer(peerId, done)) error("连接已断开")
+            return
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+        val direct = ByteBuffer.allocateDirect(IO_BUFFER)
+        val array = ByteArray(IO_BUFFER)
+        var position = 0L
+        while (size <= 0 || position < size) {
+            val want = if (size <= 0) array.size else minOf(array.size.toLong(), size - position).toInt()
+            direct.clear()
+            direct.limit(want)
+            val read = channel.read(direct, position)
+            if (read <= 0) break
+            direct.flip()
+            direct.get(array, 0, read)
+            digest.update(array, 0, read)
+            position += read
+        }
+        updateState(id) { it.copy(sentBytes = it.totalBytes) }
+        val done = JSONObject()
+            .put("type", "FILE_DONE")
+            .put("id", id)
+            .put("size", if (size > 0) size else position)
+            .put("sha256", digest.digest().joinToString("") { "%02x".format(it) })
+        if (!pairing.sendToPeer(peerId, done)) error("连接已断开")
+    }
 
     private suspend fun sendLegacyChunks(id: String, peerId: String, uri: Uri, size: Long) {
         var sent = 0L
@@ -340,55 +511,87 @@ class FileTransferManager(
         }
     }
 
-    /** 接收端：裸流写盘，每 200ms 刷一次进度与速度。 */
+    /** 接收端：一条连接写一段偏移，全部到齐后再校验落盘。 */
     private fun handleDataConnection(socket: Socket, handshake: JSONObject) {
         val id = handshake.optString("id")
         val token = handshake.optString("token")
         val incoming = incomingFiles[id]
-        if (incoming == null || dataTokens[id] != token) {
+        val session = streamSessions[id]
+        if (incoming == null || session == null || session.token != token) {
             runCatching { socket.close() }
             return
         }
+        val ranged = handshake.has("start") && handshake.has("end")
         try {
             socket.tcpNoDelay = true
+            socket.receiveBufferSize = SOCKET_BUFFER
             socket.soTimeout = 30_000
             val out = socket.getOutputStream()
-            out.write("DATA_OK\n".toByteArray())
+            out.write((if (ranged) "DATA_OK2\n" else "DATA_OK\n").toByteArray())
             out.flush()
 
             val input = socket.getInputStream()
-            val buffer = ByteArray(1 shl 20)
-            val total = incoming.offer.size
-            var received = 0L
-            var lastUi = 0L
-            val start = SystemClock.elapsedRealtime()
-            while (total <= 0 || received < total) {
-                val read = input.read(buffer)
-                if (read <= 0) break
-                incoming.output.write(buffer, 0, read)
-                incoming.digest.update(buffer, 0, read)
-                received += read
-                val now = SystemClock.elapsedRealtime()
-                if (now - lastUi >= 200) {
-                    lastUi = now
-                    publishSpeed(id, received, start, "正在接收")
+            val buffer = ByteArray(IO_BUFFER)
+            if (!ranged) {
+                // 0.1.13 及更早的发送端：一条连接扛整份文件
+                val sink = incoming.writer()
+                val digest = incoming.hasher()
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    sink.write(buffer, 0, read)
+                    digest.update(buffer, 0, read)
+                    val total = session.addBytes(read.toLong())
+                    publishSpeed(id, total, session.startMs, "正在接收", session.lastUi, force = false)
                 }
+                sink.flush()
+                session.finishOne(broken = false)
+                return
             }
-            incoming.output.flush()
-            updateState(id) { it.copy(sentBytes = received) }
-            if (total > 0 && received < total) {
-                failIncoming(id, "连接中断（$received/$total 字节）")
+
+            val from = handshake.optLong("start")
+            val to = handshake.optLong("end")
+            var written = false
+            try {
+                RandomAccessFile(incoming.part, "rw").use { file ->
+                    file.seek(from)
+                    var position = from
+                    while (position < to) {
+                        val want = minOf(buffer.size.toLong(), to - position).toInt()
+                        val read = input.read(buffer, 0, want)
+                        if (read <= 0) break
+                        file.write(buffer, 0, read)
+                        position += read
+                        val total = session.addBytes(read.toLong())
+                        publishSpeed(id, total, session.startMs, "正在接收", session.lastUi, force = false)
+                    }
+                    written = position >= to
+                }
+            } finally {
+                session.finishOne(broken = !written)
             }
+            if (!written) DLog.i(context, "data stream short id=$id from=$from to=$to")
         } catch (error: Exception) {
-            failIncoming(id, error.message ?: "接收失败")
+            DLog.i(context, "data receive failed id=$id: ${error.message}")
+            session.finishOne(broken = true)
         } finally {
             runCatching { socket.close() }
-            dataTokens.remove(id)
         }
     }
 
-    private fun publishSpeed(id: String, bytes: Long, startMs: Long, prefix: String) {
-        val elapsed = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1)
+    private fun publishSpeed(
+        id: String,
+        bytes: Long,
+        startMs: Long,
+        prefix: String,
+        lastUi: AtomicLong,
+        force: Boolean,
+    ) {
+        val now = SystemClock.elapsedRealtime()
+        val previous = lastUi.get()
+        if (!force && now - previous < 250) return
+        if (!lastUi.compareAndSet(previous, now)) return
+        val elapsed = (now - startMs).coerceAtLeast(1)
         val mbps = bytes / 1024.0 / 1024.0 / (elapsed / 1000.0)
         updateState(id) {
             it.copy(sentBytes = bytes, message = String.format(Locale.CHINA, "%s %.1f MB/s", prefix, mbps))
@@ -400,8 +603,8 @@ class FileTransferManager(
         val incoming = incomingFiles[id] ?: return
         try {
             val bytes = Base64.decode(message.optString("data"), Base64.NO_WRAP)
-            incoming.output.write(bytes)
-            incoming.digest.update(bytes)
+            incoming.writer().write(bytes)
+            incoming.hasher().update(bytes)
             val sent = _transfers.value.firstOrNull { it.id == id }?.sentBytes ?: 0
             updateState(id) { it.copy(sentBytes = sent + bytes.size) }
             pairing.sendToPeer(incoming.offer.peerId, JSONObject().put("type", "FILE_ACK").put("id", id).put("seq", message.optInt("seq")))
@@ -412,16 +615,33 @@ class FileTransferManager(
 
     private fun finishIncoming(message: JSONObject) {
         val id = message.optString("id")
+        if (id.isBlank()) return
+        scope.launch {
+            val session = streamSessions[id]
+            if (session != null) {
+                // 控制面的 FILE_DONE 可能比最后几个字节先到，等所有数据连接收完。
+                val arrived = runCatching { withTimeout(60_000) { session.gate.await() } }.isSuccess
+                if (!arrived || session.broken) {
+                    failIncoming(id, "连接中断，文件不完整")
+                    return@launch
+                }
+            }
+            completeIncoming(id, message, session != null)
+        }
+    }
+
+    private fun completeIncoming(id: String, message: JSONObject, streamed: Boolean) {
         val incoming = incomingFiles.remove(id) ?: return
+        streamSessions.remove(id)
         try {
-            incoming.output.flush()
-            incoming.output.close()
+            incoming.stream?.flush()
+            incoming.stream?.close()
             val expected = message.optLong("size", incoming.offer.size)
             val actualSize = incoming.part.length()
-            val digest = incoming.digest.digest().joinToString("") { "%02x".format(it) }
             if (expected > 0 && actualSize != expected) error("文件大小不一致：$actualSize/$expected")
+            val digest = if (streamed) hash(incoming.part) else incoming.digestOrNull()?.digest()?.joinToString("") { "%02x".format(it) }
             val expectedHash = message.optString("sha256")
-            if (expectedHash.isNotBlank() && expectedHash != digest) error("文件校验失败")
+            if (!expectedHash.isNullOrBlank() && digest != null && expectedHash != digest) error("文件校验失败")
             val dir = context.getExternalFilesDir("received") ?: File(context.filesDir, "received")
             dir.mkdirs()
             val target = uniqueFile(dir, sanitize(incoming.offer.name))
@@ -441,15 +661,33 @@ class FileTransferManager(
             DLog.i(context, "file received id=$id path=${target.absolutePath}")
         } catch (error: Exception) {
             incoming.part.delete()
-            failIncoming(id, error.message ?: "接收失败")
+            updateState(id) { it.copy(status = TransferStatus.Failed, message = error.message ?: "接收失败") }
+            pairing.sendToPeer(
+                incoming.offer.peerId,
+                JSONObject().put("type", "FILE_ERROR").put("id", id).put("message", error.message ?: "接收失败"),
+            )
         }
+    }
+
+    private fun hash(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { input ->
+            val buffer = ByteArray(IO_BUFFER)
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     private fun failIncoming(id: String, message: String) {
         incomingFiles.remove(id)?.let { incoming ->
-            runCatching { incoming.output.close() }
+            runCatching { incoming.stream?.close() }
             incoming.part.delete()
         }
+        streamSessions.remove(id)?.finishOne(broken = true)
         updateState(id) { it.copy(status = TransferStatus.Failed, message = message) }
     }
 
@@ -491,10 +729,61 @@ class FileTransferManager(
         return file
     }
 
-    private data class IncomingFile(
+    private fun buildRanges(size: Long, count: Int): List<Pair<Long, Long>> {
+        if (count <= 1 || size <= 0) return listOf(0L to size)
+        val base = size / count
+        val remainder = size % count
+        val ranges = ArrayList<Pair<Long, Long>>(count)
+        var cursor = 0L
+        for (index in 0 until count) {
+            val length = base + if (index < remainder) 1L else 0L
+            ranges.add(cursor to cursor + length)
+            cursor += length
+        }
+        return ranges
+    }
+
+    private class IncomingFile(
         val offer: IncomingFileOffer,
         val part: File,
-        val digest: MessageDigest,
-        val output: BufferedOutputStream,
-    )
+    ) {
+        private var digest: MessageDigest? = null
+        var stream: BufferedOutputStream? = null
+            private set
+
+        fun writer(): BufferedOutputStream =
+            stream ?: BufferedOutputStream(FileOutputStream(part), IO_BUFFER).also { stream = it }
+
+        fun hasher(): MessageDigest =
+            digest ?: MessageDigest.getInstance("SHA-256").also { digest = it }
+
+        fun digestOrNull(): MessageDigest? = digest
+    }
+
+    /** 一次传输里所有并行流共享的进度与完成门闩。 */
+    private class StreamSession(val token: String, val streams: Int) {
+        val gate = CompletableDeferred<Unit>()
+        val startMs = SystemClock.elapsedRealtime()
+        val lastUi = AtomicLong(0)
+        private val received = AtomicLong(0)
+        private val finished = AtomicInteger(0)
+        @Volatile
+        var broken = false
+            private set
+
+        fun addBytes(count: Long): Long = received.addAndGet(count)
+
+        fun finishOne(broken: Boolean) {
+            if (broken) this.broken = true
+            if (finished.incrementAndGet() >= streams) gate.complete(Unit)
+        }
+    }
+
+    private companion object {
+        const val PARALLEL_STREAMS = 4
+        const val MAX_STREAMS = 8
+        const val PARALLEL_MIN_BYTES = 8L * 1024 * 1024
+        const val IO_BUFFER = 1 shl 20
+        const val SOCKET_BUFFER = 1 shl 20
+    }
 }
