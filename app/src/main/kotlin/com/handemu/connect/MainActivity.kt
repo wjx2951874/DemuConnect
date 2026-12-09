@@ -102,13 +102,11 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 import com.handemu.connect.ui.DemuBottomSheet
 import com.handemu.connect.ui.DevicesScreen
+import com.handemu.connect.ui.DeviceDetailScreen
 import com.handemu.connect.ui.PairingScreen
 
 class MainActivity : ComponentActivity() {
-    private fun startKeepAliveService() {
-        val intent = android.content.Intent(this, DemuKeepAliveService::class.java)
-        if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
-    }
+    private fun startKeepAliveService() = DemuKeepAliveService.start(this)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -267,8 +265,21 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
         topBarScroll.state.heightOffset = 0f
         topBarScroll.state.contentOffset = 0f
     }
+    // 设备详情页的标题用设备名，不要再把内部路由串显示出来。
+    val pageTitle = when {
+        detail == null -> tabs[tabIndex].first
+        detail!!.startsWith(DEVICE_DETAIL_PREFIX) -> {
+            val id = detail!!.removePrefix(DEVICE_DETAIL_PREFIX)
+            visiblePeers.firstOrNull { it.id == id }?.name?.takeIf { it.isNotBlank() } ?: "设备详情"
+        }
+        else -> detail!!
+    }
+    val goBack: () -> Unit = {
+        val current = detail
+        detail = if (current != null && current.startsWith(DEVICE_DETAIL_PREFIX)) "已配对设备" else null
+    }
     // 二级页系统返回：优先回上级页面，不再直接 finish 整个 Activity。
-    BackHandler(enabled = detail != null) { detail = null }
+    BackHandler(enabled = detail != null) { goBack() }
 
     Scaffold(
         containerColor = MiuixTheme.colorScheme.surface,
@@ -279,15 +290,15 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                 // 一级 tab 和二级页都用大标题顶栏：默认只显示大标题，
                 // 内容往上滚动后收缩成顶部小标题（Miuix 标准行为）。
                 TopAppBar(
-                    title = detail ?: tabs[tabIndex].first,
-                    largeTitle = detail ?: tabs[tabIndex].first,
+                    title = pageTitle,
+                    largeTitle = pageTitle,
                     color = MiuixTheme.colorScheme.surface,
                     titleColor = MiuixTheme.colorScheme.onSurface,
                     largeTitleColor = MiuixTheme.colorScheme.onSurface,
                     scrollBehavior = topBarScroll,
                     navigationIcon = {
                         if (detail != null) {
-                            IconButton(onClick = { detail = null }) {
+                            IconButton(onClick = goBack) {
                                 Icon(
                                     imageVector = MiuixIcons.Back,
                                     contentDescription = "返回",
@@ -333,12 +344,33 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         connected = connectedPeers,
                         transfers = fileTransfers,
                         onAdd = { detail = "添加设备" },
-                        onDelete = { peer -> pairing.removePeer(peer.id) },
-                        onRequestInfo = { peer -> pairing.requestDeviceInfo(peer.id) },
+                        onOpenDetail = { peer -> detail = "设备详情:${peer.id}" },
+                        onOpenSms = { detail = "短信同步" },
                         onSendFile = { peer, uri -> app.transfers.sendFile(peer.id, uri) },
-                        onOpenReceived = { path -> app.transfers.openSaved(path) },
-                        onBack = { detail = null },
+                        onPlanned = { name -> Toast.makeText(context, "「$name」正在开发中", Toast.LENGTH_SHORT).show() },
                     )
+                } else if (detail != null && detail!!.startsWith(DEVICE_DETAIL_PREFIX)) {
+                    val peerId = detail!!.removePrefix(DEVICE_DETAIL_PREFIX)
+                    val peer = visiblePeers.firstOrNull { it.id == peerId }
+                    if (peer == null) {
+                        LaunchedEffect(peerId) { detail = "已配对设备" }
+                    } else {
+                        DeviceDetailScreen(
+                            peer = peer,
+                            info = remoteInfos[peer.id],
+                            connected = connectedPeers.contains(peer.id),
+                            transfer = fileTransfers.lastOrNull { it.peerId == peer.id },
+                            onRequestInfo = { pairing.requestDeviceInfo(peer.id) },
+                            onSendFile = { uri -> app.transfers.sendFile(peer.id, uri) },
+                            onOpenSms = { detail = "短信同步" },
+                            onPlanned = { name -> Toast.makeText(context, "「$name」正在开发中", Toast.LENGTH_SHORT).show() },
+                            onOpenReceived = { path -> app.transfers.openSaved(path) },
+                            onDelete = {
+                                pairing.removePeer(peer.id)
+                                detail = "已配对设备"
+                            },
+                        )
+                    }
                 } else if (detail != null) {
                     SecondaryPage(
                         title = detail!!,
@@ -366,10 +398,11 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         connected = connectedPeers,
                         transfers = fileTransfers,
                         onAdd = { detail = "添加设备" },
-                        onDelete = { peer -> pairing.removePeer(peer.id) },
-                        onRequestInfo = { peer -> pairing.requestDeviceInfo(peer.id) },
+                        onOpenDetail = { peer -> detail = "设备详情:${peer.id}" },
+                        onOpenSms = { detail = "短信同步" },
                         onSendFile = { peer, uri -> app.transfers.sendFile(peer.id, uri) },
                         onOpenReceived = { path -> app.transfers.openSaved(path) },
+                        onPlanned = { name -> Toast.makeText(context, "「$name」正在开发中", Toast.LENGTH_SHORT).show() },
                     )
                     else -> SettingsPage(
                         barMode = barMode,
@@ -694,10 +727,11 @@ private fun DevicesPage(
     connected: Set<String>,
     transfers: List<FileTransferState>,
     onAdd: () -> Unit,
-    onDelete: (com.handemu.connect.pairing.PairedPeer) -> Unit,
-    onRequestInfo: (com.handemu.connect.pairing.PairedPeer) -> Unit,
+    onOpenDetail: (com.handemu.connect.pairing.PairedPeer) -> Unit,
+    onOpenSms: (com.handemu.connect.pairing.PairedPeer) -> Unit,
     onSendFile: (com.handemu.connect.pairing.PairedPeer, android.net.Uri) -> Unit,
     onOpenReceived: (String) -> Unit,
+    onPlanned: (String) -> Unit,
 ) {
     DevicesScreen(
         peers = peers,
@@ -706,10 +740,10 @@ private fun DevicesPage(
         connected = connected,
         transfers = transfers,
         onAdd = onAdd,
-        onDelete = onDelete,
-        onRequestInfo = onRequestInfo,
+        onOpenDetail = onOpenDetail,
+        onOpenSms = onOpenSms,
         onSendFile = onSendFile,
-        onOpenReceived = onOpenReceived,
+        onPlanned = onPlanned,
     )
 }
 
@@ -918,6 +952,20 @@ private fun SettingsPage(
                             )
                         }.onFailure {
                             Toast.makeText(ctx, "请在系统设置中允许通知", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                )
+                ArrowPreference(
+                    title = "后台保活",
+                    summary = "前台服务运行中 · 退出界面也保持连接",
+                    onClick = {
+                        runCatching {
+                            ctx.startActivity(
+                                android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                                    .setData(android.net.Uri.parse("package:${ctx.packageName}"))
+                            )
+                        }.onFailure {
+                            Toast.makeText(ctx, "请在系统设置中允许自启动与后台运行", Toast.LENGTH_SHORT).show()
                         }
                     },
                 )
@@ -1191,6 +1239,8 @@ private fun GroupTitle(text: String) {
         modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp),
     )
 }
+
+private const val DEVICE_DETAIL_PREFIX = "设备详情:"
 
 @Composable
 private fun SecondaryPage(

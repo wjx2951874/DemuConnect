@@ -4,20 +4,37 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 
 /**
- * 只做进程保活的前台服务。配对/连接状态在 DemuApp 中，进程不被回收，
- * Activity 退到后台后 TCP 长连接和局域网监听仍能继续工作。
+ * 连接保活前台服务。进程不被系统回收，配对后的 TCP 长连接、
+ * 局域网监听和剪贴板轮询才能在退出界面后继续工作。
+ *
+ * 同时持有一个高性能 Wi-Fi 锁：HyperOS 在锁屏/后台会给 Wi-Fi 省电，
+ * 关掉省电后长连接不容易掉线。
  */
 class DemuKeepAliveService : Service() {
     companion object {
         private const val CHANNEL_ID = "demu_connection"
         private const val NOTIFICATION_ID = 1001
+
+        fun start(context: Context) {
+            val intent = Intent(context, DemuKeepAliveService::class.java)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
+                else context.startService(intent)
+            }.onFailure { DLog.i(context, "start keep-alive failed: ${it.message}") }
+        }
     }
+
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -31,18 +48,56 @@ class DemuKeepAliveService : Service() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle("Demu 互联")
-            .setContentText("正在保持设备连接")
+            .setContentText("正在保持设备连接，退出界面也不会掉线")
             .setContentIntent(openApp)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
         startForeground(NOTIFICATION_ID, notification)
+        acquireLocks()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        acquireLocks()
+        return START_STICKY
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        releaseLocks()
+        super.onDestroy()
+    }
+
+    private fun acquireLocks() {
+        if (wifiLock == null) {
+            runCatching {
+                val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                @Suppress("DEPRECATION")
+                val lock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "demu:link")
+                lock.setReferenceCounted(false)
+                if (!lock.isHeld) lock.acquire()
+                wifiLock = lock
+            }.onFailure { DLog.i(this, "wifi lock failed: ${it.message}") }
+        }
+        if (wakeLock == null) {
+            runCatching {
+                val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+                val lock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "demu:keep")
+                lock.setReferenceCounted(false)
+                lock.acquire()
+                wakeLock = lock
+            }.onFailure { DLog.i(this, "wake lock failed: ${it.message}") }
+        }
+    }
+
+    private fun releaseLocks() {
+        runCatching { if (wifiLock?.isHeld == true) wifiLock?.release() }
+        runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
+        wifiLock = null
+        wakeLock = null
+    }
 
     private fun createChannel() {
         if (Build.VERSION.SDK_INT < 26) return
