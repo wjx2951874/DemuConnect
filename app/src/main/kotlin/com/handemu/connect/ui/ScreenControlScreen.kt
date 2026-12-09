@@ -23,6 +23,8 @@ import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -51,6 +53,7 @@ fun ScreenControlScreen(
     onRetry: () -> Unit,
     onStop: () -> Unit,
 ) {
+    val currentState by rememberUpdatedState(state)
     DisposableEffect(Unit) { onDispose { onSurface(null) } }
     Column(Modifier.fillMaxSize().padding(horizontal = 10.dp)) {
         BoxWithConstraints(
@@ -75,33 +78,50 @@ fun ScreenControlScreen(
                                 if (output == null) output = Surface(texture).also(onSurface)
                             }
                             override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
-                                onSurface(null)
-                                output?.release()
-                                output = null
-                                return true
+                                // Home/切后台不等于结束控制。保留 SurfaceTexture 与解码 Surface，
+                                // 由系统停止实际显示，网络、音频和注入通道继续运行。
+                                return false
                             }
                             override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
                         }
-                        setOnTouchListener { _, event ->
-                            val action = when (event.actionMasked) {
-                                android.view.MotionEvent.ACTION_DOWN,
-                                android.view.MotionEvent.ACTION_POINTER_DOWN -> 0
-                                android.view.MotionEvent.ACTION_UP,
-                                android.view.MotionEvent.ACTION_POINTER_UP -> 1
-                                android.view.MotionEvent.ACTION_MOVE -> 2
-                                else -> -1
+                        // Android 的 pointer index 会随抬起重排，必须按 pointer id 固定映射；
+                        // 首指使用 scrcpy 的 GENERIC_FINGER，其余手指沿用稳定 id。
+                        val remotePointers = mutableMapOf<Int, Long>()
+                        fun remoteId(event: android.view.MotionEvent, index: Int): Long {
+                            val localId = event.getPointerId(index)
+                            return remotePointers.getOrPut(localId) {
+                                if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) -2L else localId.toLong()
                             }
-                            if (action == 2) {
-                                for (index in 0 until event.pointerCount) {
-                                    onTouch(2, event.getX(index), event.getY(index), event.getPointerId(index).toLong())
+                        }
+                        fun sendMapped(event: android.view.MotionEvent, action: Int, index: Int) {
+                            val state = currentState
+                            val remote = remoteId(event, index)
+                            onTouch(
+                                action,
+                                event.getX(index) * state.width / width.coerceAtLeast(1),
+                                event.getY(index) * state.height / height.coerceAtLeast(1),
+                                remote,
+                            )
+                            if (action == 1) remotePointers.remove(event.getPointerId(index))
+                        }
+                        setOnTouchListener { _, event ->
+                            when (event.actionMasked) {
+                                android.view.MotionEvent.ACTION_DOWN -> {
+                                    remotePointers.clear()
+                                    sendMapped(event, 0, event.actionIndex)
                                 }
-                            } else if (action >= 0) {
-                                val index = event.actionIndex.coerceIn(0, event.pointerCount - 1)
-                                onTouch(action, event.getX(index), event.getY(index), event.getPointerId(index).toLong())
-                            } else if (event.actionMasked == android.view.MotionEvent.ACTION_CANCEL) {
-                                // 取消必须抬起所有触点，否则对端会留下“卡住的手指”。
-                                for (index in 0 until event.pointerCount) {
-                                    onTouch(1, event.getX(index), event.getY(index), event.getPointerId(index).toLong())
+                                android.view.MotionEvent.ACTION_POINTER_DOWN,
+                                android.view.MotionEvent.ACTION_UP,
+                                android.view.MotionEvent.ACTION_POINTER_UP -> {
+                                    val action = if (event.actionMasked == android.view.MotionEvent.ACTION_POINTER_DOWN) 0 else 1
+                                    sendMapped(event, action, event.actionIndex)
+                                }
+                                android.view.MotionEvent.ACTION_MOVE -> {
+                                    for (index in 0 until event.pointerCount) sendMapped(event, 2, index)
+                                }
+                                android.view.MotionEvent.ACTION_CANCEL -> {
+                                    for (index in 0 until event.pointerCount) sendMapped(event, 1, index)
+                                    remotePointers.clear()
                                 }
                             }
                             true

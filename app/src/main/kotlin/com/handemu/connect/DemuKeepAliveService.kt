@@ -85,6 +85,8 @@ class DemuKeepAliveService : Service() {
 
     override fun onDestroy() {
         releaseLocks()
+        // 本应用没有“停止后台连接”按钮，异常销毁一律尝试恢复。
+        DemuKeepAliveService.start(this)
         super.onDestroy()
     }
 

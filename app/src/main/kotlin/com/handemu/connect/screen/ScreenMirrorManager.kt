@@ -121,11 +121,11 @@ class ScreenMirrorManager(
         val session = viewer ?: return
         val width = _state.value.width
         val height = _state.value.height
-        scope.launch { runCatching { session.control?.touch(action, x, y, width, height, pointerId) } }
+        session.control?.touch(action, x, y, width, height, pointerId)
     }
 
     fun sendKey(keyCode: Int) {
-        scope.launch { runCatching { viewer?.control?.key(keyCode) } }
+        viewer?.control?.key(keyCode)
     }
 
     fun setMuted(muted: Boolean) {
@@ -156,6 +156,12 @@ class ScreenMirrorManager(
                 if (current.accepted.complete(true)) {
                     _state.update { it.copy(message = "正在连接画面和声音…") }
                     scope.launch { connectViewer(current) }
+                }
+            }
+            "SCREEN_NOTICE" -> {
+                val id = message.optString("id")
+                viewer?.takeIf { it.id == id }?.let {
+                    _state.update { state -> state.copy(message = message.optString("message")) }
                 }
             }
             "SCREEN_ERROR" -> {
@@ -239,7 +245,7 @@ class ScreenMirrorManager(
         // 使用固定版本与固定码率，避免双端升级后二进制协议不一致。
         val command = "CLASSPATH='$path' app_process -Djava.io.tmpdir=/data/local/tmp / " +
             "com.genymobile.scrcpy.Server $SERVER_VERSION scid=$scid log_level=info " +
-            "max_size=1280 video_bit_rate=8000000 max_fps=30 " + audioParams +
+            "max_size=0 video_bit_rate=16000000 max_fps=60 " + audioParams +
             " control=true tunnel_forward=true cleanup=false power_on=true stay_awake=false " +
             "clipboard_autosync=false 2>&1"
         val privilegedProcess = privilege.openProcess(command)
@@ -253,6 +259,15 @@ class ScreenMirrorManager(
                 while (true) {
                     val line = reader.readLine() ?: break
                     if (log.length < 4000) log.append(line).append('\n')
+                    if (line.contains("inject", true) &&
+                        (line.contains("fail", true) || line.contains("could not", true))
+                    ) {
+                        DLog.i(context, "scrcpy control: $line")
+                        if (source == session) {
+                            pairing.sendToPeer(session.peerId, JSONObject().put("type", "SCREEN_NOTICE")
+                                .put("id", session.id).put("message", "控制注入失败：$line"))
+                        }
+                    }
                 }
                 session.serverLog = log.toString()
             }
@@ -347,7 +362,9 @@ class ScreenMirrorManager(
             val audio = if (session.supportsAudio) connectStream(session, "audio") else null
             val control = connectStream(session, "control")
             if (viewer != session) return
-            session.control = ControlSender(control.getOutputStream())
+            session.control = ControlSender(control.getOutputStream()) { error ->
+                if (viewer == session) failViewer(session.generation, "远程触摸通道失败：$error")
+            }
             _state.update {
                 it.copy(
                     preparing = false,
