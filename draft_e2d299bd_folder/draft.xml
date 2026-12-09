@@ -1,0 +1,125 @@
+<title>DemuConnect 设置项闪退根因与修复记录</title>
+
+<p>记录日期：2026-11-14。对应提交：<b>dd0f69a</b>。对应 CI：<b>43599052792</b>。</p>
+
+<p>结论：这次「界面外观 / 底栏形态」点开即闪退，根因不是 <b>OverlaySpinnerPreference</b> 或 <b>WindowSpinnerPreference</b> 的写法，而是 Connect 缺少 Miuix 弹层依赖的 <b>NavigationEventDispatcherOwner</b>。补上根 owner 后，两个设置项恢复 HyperFlow 同款 <b>OverlaySpinnerPreference</b>，弹层正常出现。</p>
+
+<h1 seq="auto">问题现象</h1>
+
+<p>在 DemuConnect 设置页点击「界面外观」或「底栏形态」时，选项浮层还没有出现，App 就直接退出。此前尝试过三条路径，结果都不对：</p>
+
+<ul>
+  <li>把 <b>OverlaySpinnerPreference</b> 换成自定义底部弹层：能绕开崩溃，但交互方式偏离参考实现，被否掉。</li>
+  <li>换成 InstallerX 兼容分支的 <b>WindowSpinnerPreference</b>：仍然闪退，因为两者最终走同一套弹层宿主。</li>
+  <li>只复制 HyperFlow 的 <b>OverlaySpinnerPreference</b> 调用代码：仍然闪退，因为只抄了组件，没有抄它依赖的运行环境。</li>
+</ul>
+
+<h1 seq="auto">根因定位</h1>
+
+<h2 seq="auto">崩溃发生在 Miuix 弹层宿主，不在设置行本身</h2>
+
+<p>Miuix 的 <b>Scaffold</b> 默认挂载 <b>MiuixPopupHost</b>。每个弹层状态会进入 <b>PopupEntry</b>，而 <b>PopupEntry</b> 内部固定创建一个 <b>NavigationBackHandler</b>：</p>
+
+<pre lang="kotlin" caption="Miuix PopupEntry 中的关键调用"><code>NavigationBackHandler(
+    state = navigationEventState,
+    isBackEnabled = popupState.enableBackHandler &amp;&amp; (visibleState.currentState || visibleState.targetState),
+    onBackCompleted = {
+        popupState.showState.value = false
+    },
+)</code></pre>
+
+<p><b>NavigationBackHandler</b> 来自 <b>androidx.navigationevent.compose</b>。它执行时第一件事就是取当前 owner：</p>
+
+<pre lang="kotlin" caption="NavigationBackHandler 内部的非空校验"><code>val dispatcher =
+    checkNotNull(LocalNavigationEventDispatcherOwner.current) {
+        "No NavigationEventDispatcher was provided via LocalNavigationEventDispatcherOwner"
+    }
+        .navigationEventDispatcher</code></pre>
+
+<p>Connect 的 <b>setContent</b> 只有 <b>MiuixTheme</b>，没有 <b>NavDisplay</b> 或 <b>NavHost</b>，因此这个 owner 为 <b>null</b>。弹层一开始组合，就抛出上面的 <b>IllegalStateException</b>，表现就是“选项还没弹出来就闪退”。</p>
+
+<h2 seq="auto">为什么 HyperFlow 抄同样的组件能跑</h2>
+
+<p>HyperFlow 的 <b>SettingsScreen</b> 同样使用 <b>OverlaySpinnerPreference</b>，但它的入口是 <b>AppNavigation()</b>，内部由 <b>NavDisplay</b> 提供了 <b>NavigationEventDispatcherOwner</b>。组件代码完全一样，运行环境不一样：</p>
+
+<table>
+  <colgroup>
+    <col width="180" />
+    <col width="300" />
+    <col width="340" />
+  </colgroup>
+  <thead>
+    <tr>
+      <th background-color="light-gray"><p>环节</p></th>
+      <th background-color="light-gray"><p>HyperFlow</p></th>
+      <th background-color="light-gray"><p>DemuConnect</p></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><p>页面入口</p></td>
+      <td><p><b>AppNavigation()</b> + <b>NavDisplay</b></p></td>
+      <td><p>直接 <b>setContent</b> + <b>MiuixTheme</b></p></td>
+    </tr>
+    <tr>
+      <td><p>NavigationEventDispatcherOwner</p></td>
+      <td><p>由 <b>NavDisplay</b> 提供</p></td>
+      <td><p><b>null</b></p></td>
+    </tr>
+    <tr>
+      <td><p>弹层打开时</p></td>
+      <td><p><b>checkNotNull</b> 通过</p></td>
+      <td><p>抛异常，进程退出</p></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 seq="auto">为什么 WindowSpinnerPreference 也会崩</h2>
+
+<p><b>WindowSpinnerPreference</b> 走的是 <b>WindowDropdownPopup → WindowListPopup → PopupLayout</b>；<b>OverlaySpinnerPreference</b> 走的是 <b>OverlayDropdownPopup → OverlayListPopup → PopupLayout</b>。两条路径最终都会经过同一个 <b>PopupLayout</b>，也都会创建 <b>NavigationBackHandler</b>。所以换 Window 版本不能解决，问题不在“窗口还是 Overlay”，而在 owner 缺失。</p>
+
+<h1 seq="auto">修复方案</h1>
+
+<h2 seq="auto">补依赖</h2>
+
+<p>在 App 模块显式引入 navigationevent compose，避免只靠 Miuix 的传递依赖：</p>
+
+<pre lang="kotlin" caption="app/build.gradle.kts"><code>implementation("androidx.navigationevent:navigationevent-compose:1.2.0")</code></pre>
+
+<h2 seq="auto">在 Compose 根部提供 owner</h2>
+
+<p>Connect 没有导航栈，因此显式创建 root owner；注意 <b>parent = null</b> 表示它是根，不是从上层继承：</p>
+
+<pre lang="kotlin" caption="MainActivity.setContent"><code>val navigationEventOwner =
+    rememberNavigationEventDispatcherOwner(parent = null)
+
+CompositionLocalProvider(
+    LocalNavigationEventDispatcherOwner provides navigationEventOwner,
+) {
+    MiuixTheme(controller = controller) {
+        DemuConnectApp(themeMode, onThemeModeChange = { themeMode = it })
+    }
+}</code></pre>
+
+<h2 seq="auto">设置项保持参考实现</h2>
+
+<p>修复后不再使用自定义底部弹层，也不再用 <b>WindowSpinnerPreference</b>，两个设置项恢复为 HyperFlow 同款 <b>OverlaySpinnerPreference</b>，并保留 Miuix <b>Scaffold</b> 默认 popupHost，不传空 <b>popupHost = { }</b>。</p>
+
+<h1 seq="auto">验证与影响范围</h1>
+
+<p>CI run <b>43599052792</b> 构建成功；真机安装后点击「界面外观」「底栏形态」，选项浮层正常弹出，不再闪退。</p>
+
+<p>这次修复不只影响两个设置项。Miuix 的弹层、对话框、底部弹层等只要经过 <b>PopupLayout / PopupEntry</b>，都会创建 <b>NavigationBackHandler</b>；根部 owner 补齐后，这些组件不会再因为同一个空 owner 崩溃。</p>
+
+<h2 seq="auto">当前边界</h2>
+
+<p>这里的 root owner 只用于满足 Miuix 弹层的非空校验，没有绑定 Activity 的 <b>OnBackPressedDispatcher</b>。当前两个设置项使用 <b>OverlayListPopup</b>，并显式关闭了弹层返回处理，因此不影响使用。若后续要让 Miuix 弹层支持系统返回键关闭，需要把 owner 的 dispatcher 接到 Activity 的返回分发链路，而不是继续使用独立的 root dispatcher。</p>
+
+<h1 seq="auto">可复用的排查经验</h1>
+
+<ul>
+  <li>抄参考项目不能只抄组件调用；要先确认它依赖的 CompositionLocal、导航宿主和根容器是否也一起具备。</li>
+  <li>同类弹层连续换实现仍崩，应优先找共同底层，而不是继续换 UI 组件。</li>
+  <li>看到 <b>checkNotNull(LocalXxx.current)</b> 这类报错，先查根组合树里谁负责 provide，而不是改调用点。</li>
+  <li>诊断日志能直接给出异常类名和堆栈；本次根因就是通过源码里的非空校验与异常文案对上的。</li>
+</ul>

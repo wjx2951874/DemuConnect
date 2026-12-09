@@ -1,0 +1,1 @@
+{"audience":"DemuConnect 的后续维护者和排查同类 Miuix 弹层问题的开发者","reader_task":"理解这次设置项闪退的真实根因，确认修复方式与验证边界，避免再走 WindowSpinner/底部弹层等绕路方案","genre_contract":null,"adapter":null,"presentation_mode":"rich","visual_plan":{"reason":"用文字、代码块和一张根因链路表说明问题，不需要额外图解","blocks":[]}}
