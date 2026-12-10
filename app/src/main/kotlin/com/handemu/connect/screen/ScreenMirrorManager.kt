@@ -178,7 +178,11 @@ class ScreenMirrorManager(
             "SCREEN_NOTICE" -> {
                 val id = message.optString("id")
                 viewer?.takeIf { it.id == id }?.let {
-                    _state.update { state -> state.copy(message = message.optString("message")) }
+                    val notice = message.optString("message")
+                    _state.update { state ->
+                        if (notice.contains("控制注入失败")) state.copy(error = notice, message = notice)
+                        else state.copy(message = notice)
+                    }
                 }
             }
             "SCREEN_ERROR" -> {
@@ -237,7 +241,7 @@ class ScreenMirrorManager(
         val path = "$directory/scrcpy-server-v$SERVER_VERSION.jar"
         val asset = context.assets.open(ASSET_PATH).use { it.readBytes() }
         val check = privilege.exec("mkdir -p '$directory' && sha256sum '$path'", 10_000)
-        val expected = "40a63590cc825550fb2eb647286f7bf3620b1dc449ce017d45f85b66f0ecb7dc"
+        val expected = "07e84b2e35f7dde507a67957d1a07aabbc6ae29860b7cb2d4d5e50b4988bf218"
         if (!check.ok || !check.output.startsWith(expected)) {
             _state.update { it.copy(sharingMessage = "首次使用：正在部署屏幕服务…") }
             val deploy = privilege.openProcess("mkdir -p '$directory' && cat > '$path' && chmod 644 '$path'")
@@ -260,11 +264,26 @@ class ScreenMirrorManager(
         } else "audio=false"
         // Demu 主动连接 scrcpy 的 LocalServerSocket，因此这里必须是 tunnel_forward=true。
         // 使用固定版本与固定码率，避免双端升级后二进制协议不一致。
-        val command = "CLASSPATH='$path' app_process -Djava.io.tmpdir=/data/local/tmp / " +
+        // KernelSU 的 uid=0 可能仍处在受限的 ksu SELinux 域，InputManager 会返回 false。
+        // 只有真实测试成功才切换，不能假定 runcon 在所有 ROM 上可用。
+        val identity = privilege.exec("id", 5_000)
+        var contextRunner = ""
+        if (identity.ok && identity.output.contains("uid=0") && identity.output.contains(":ksu:")) {
+            for (domain in listOf("u:r:shell:s0", "u:r:su:s0")) {
+                val probe = privilege.exec("runcon $domain id", 5_000)
+                if (probe.ok && probe.output.contains(domain)) {
+                    contextRunner = "runcon $domain env "
+                    DLog.i(context, "screen input SELinux domain: $domain")
+                    break
+                }
+            }
+        }
+        val serverCommand = "CLASSPATH='$path' app_process -Djava.io.tmpdir=/data/local/tmp / " +
             "com.genymobile.scrcpy.Server $SERVER_VERSION scid=$scid log_level=info " +
             "max_size=0 video_bit_rate=12000000 max_fps=60 " + audioParams +
             " control=true tunnel_forward=true cleanup=false power_on=true stay_awake=false " +
             "clipboard_autosync=false 2>&1"
+        val command = contextRunner + serverCommand
         val privilegedProcess = privilege.openProcess(command)
         session.process = privilegedProcess.process
         session.channel = privilegedProcess.channel.label
