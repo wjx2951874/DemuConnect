@@ -70,6 +70,7 @@ fun DevicesScreen(
     onPlanned: (String) -> Unit,
     sharingMessage: String = "",
     onStopSharing: () -> Unit = {},
+    onOpenDiagnostics: () -> Unit = {},
 ) {
     var pickFor by remember { mutableStateOf<PairedPeer?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -96,6 +97,12 @@ fun DevicesScreen(
                 fontWeight = FontWeight.Medium,
                 color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
                 modifier = Modifier.weight(1f),
+            )
+            Text(
+                "诊断",
+                fontSize = 12.sp,
+                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                modifier = Modifier.clickable(onClick = onOpenDiagnostics).padding(horizontal = 8.dp, vertical = 4.dp),
             )
             if (peers.isNotEmpty()) {
                 // 添加设备降级成右上角的小按钮，不再占一整张卡片。
@@ -140,7 +147,9 @@ fun DevicesScreen(
                     peer = peer,
                     info = infos[peer.id],
                     online = connected.contains(peer.id) || relayOnline.contains(peer.id),
-                    mode = linkModes[peer.id] ?: if (relayOnline.contains(peer.id)) LinkMode.Relay else null,
+                    // 没有链路时不要瞎猜成“中继”：之前这里一旦在途就回落到中继，
+                    // 局域网明明连着也会显示中继，看着就像走了公网。
+                    mode = linkModes[peer.id],
                     statusText = statuses[peer.id].orEmpty(),
                     p2pText = p2p[peer.id].orEmpty(),
                     transfer = transfers.lastOrNull { it.peerId == peer.id },
