@@ -79,22 +79,34 @@ class ScreenMirrorManager(
         }
     }
 
+    private val pendingTap = java.util.concurrent.atomic.AtomicReference<Pair<Float, Float>?>(null)
+
     fun openViewer(peerId: String, name: String) {
         if (viewer?.peerId == peerId && _state.value.error.isBlank()) return
         stopViewer(notify = true, keepState = false)
         val id = UUID.randomUUID().toString()
         val gen = generation.incrementAndGet()
-        viewer = ViewerSession(id, peerId, gen)
+        val session = ViewerSession(id, peerId, gen)
+        viewer = session
         _state.value = ScreenUiState(
             peerId = peerId,
             deviceName = name,
             preparing = true,
             message = "正在请求对方共享屏幕…",
         )
-        if (!pairing.sendToPeer(peerId, JSONObject()
+        scope.launch {
+            // 首次进入时链路可能还在恢复，先等连接再发请求，避免误报“对方不在线”。
+            val linked = pairing.awaitLink(peerId)
+            if (viewer !== session || generation.get() != gen) return@launch
+            if (!linked) {
+                failViewer(gen, "对方不在线，无法发起屏幕控制")
+                return@launch
+            }
+            val sent = pairing.sendToPeer(peerId, JSONObject()
                 .put("type", "SCREEN_OFFER").put("id", id).put("version", SERVER_VERSION))
-        ) {
-            failViewer(gen, "对方不在线，无法发起屏幕控制")
+            if (!sent && viewer === session) {
+                failViewer(gen, "对方不在线，无法发起屏幕控制")
+            }
         }
     }
 
@@ -129,16 +141,50 @@ class ScreenMirrorManager(
         val session = viewer ?: return
         val width = _state.value.width
         val height = _state.value.height
-        session.control?.touch(action, x, y, width, height, pointerId)
-        if (action == 0) {
-            val sequence = session.touchSent.incrementAndGet()
-            scope.launch {
-                delay(1500)
-                if (viewer == session && session.touchAck.get() < sequence) {
-                    _state.update { it.copy(message = "触摸已发送，但服务端尚未确认") }
-                }
+        val control = session.control
+        if (control == null) {
+            // 控制通道还没接通（刚进页面、刚重连），正常的 DOWN/UP 全都会丢。
+            // 这里记下落点，抬手时用系统注入补一次，避免“点了完全没反应”。
+            if (action == 0) {
+                pendingTap.set(x.toFloat() to y.toFloat())
+            } else if (action == 1) {
+                val pending = pendingTap.getAndSet(null)
+                if (pending != null) fallbackTap(pending.first, pending.second, width, height, "control missing")
+            }
+            return
+        }
+        control.touch(action, x, y, width, height, pointerId)
+        if (action == 0) pendingTap.set(null)
+    }
+
+    /** 服务端注入没有回执时的兜底：直接用系统身份执行 input tap。 */
+    private fun fallbackTap(x: Float, y: Float, videoWidth: Int, videoHeight: Int, reason: String) {
+        if (videoWidth <= 0 || videoHeight <= 0) return
+        scope.launch {
+            val size = deviceSize() ?: return@launch
+            val px = (x * size.first / videoWidth).toInt().coerceIn(0, size.first - 1)
+            val py = (y * size.second / videoHeight).toInt().coerceIn(0, size.second - 1)
+            val result = privilege.exec("input tap $px $py", 8_000)
+            DLog.i(context, "touch fallback reason=$reason tap=$px,$py ok=${result.ok} out=${result.output.take(60)}")
+            _state.update {
+                it.copy(
+                    message = if (result.ok) "已用系统注入补发触摸" else "触摸补发失败：${result.output.take(48)}",
+                )
             }
         }
+    }
+
+    private var cachedDeviceSize: Pair<Int, Int>? = null
+
+    private suspend fun deviceSize(): Pair<Int, Int>? {
+        cachedDeviceSize?.let { return it }
+        val output = privilege.exec("wm size", 6_000).output
+        val matches = Regex("(\\d{3,5})x(\\d{3,5})").findAll(output).toList()
+        val last = matches.lastOrNull() ?: return null
+        val width = last.groupValues[1].toIntOrNull() ?: return null
+        val height = last.groupValues[2].toIntOrNull() ?: return null
+        if (width < 200 || height < 200) return null
+        return (width to height).also { cachedDeviceSize = it }
     }
 
     fun sendKey(keyCode: Int) {
