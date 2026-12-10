@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -152,7 +153,21 @@ fun SystemControlSheet(
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val channel = current.channel.ifBlank { "未知通道" }
+            Tag(channel)
+            if (!current.rootReady) {
+                Text(
+                    "shell 权限 · 标「需 Root」的项不可用",
+                    fontSize = 10.sp,
+                    color = surface.copy(alpha = 0.4f),
+                )
+            } else {
+                Text("全部项可执行", fontSize = 10.sp, color = surface.copy(alpha = 0.4f))
+            }
+        }
+        Spacer(Modifier.height(10.dp))
 
         Column(
             Modifier
@@ -189,6 +204,7 @@ fun SystemControlSheet(
                 )
 
                 PanelTab.Action -> ActionTab(
+                    rootReady = current.rootReady,
                     onNavBack = onNavBack,
                     onNavHome = onNavHome,
                     onNavRecents = onNavRecents,
@@ -236,6 +252,8 @@ private fun NetworkTab(
             },
             current.mobileData == true,
             onMobileData,
+            enabled = current.rootReady,
+            tag = if (current.rootReady) null else "需 Root",
         )
         if (current.dataDebug.isNotBlank()) {
             Text(
@@ -486,6 +504,7 @@ private fun DisplayTab(
 
 @Composable
 private fun ActionTab(
+    rootReady: Boolean,
     onNavBack: () -> Unit,
     onNavHome: () -> Unit,
     onNavRecents: () -> Unit,
@@ -520,17 +539,25 @@ private fun ActionTab(
 
     Spacer(Modifier.height(12.dp))
 
-    DangerCard(onReboot = onReboot, onShutdown = onShutdown)
+    DangerCard(rootReady = rootReady, onReboot = onReboot, onShutdown = onShutdown)
 }
 
 @Composable
-private fun DangerCard(onReboot: () -> Unit, onShutdown: () -> Unit) {
+private fun DangerCard(rootReady: Boolean, onReboot: () -> Unit, onShutdown: () -> Unit) {
     var confirm by remember { mutableStateOf<String?>(null) }
     GroupCard(title = "危险操作") {
         if (confirm == null) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DangerButton("重启对方") { confirm = "reboot" }
-                DangerButton("关机对方") { confirm = "shutdown" }
+                DangerButton("重启对方", enabled = rootReady) { confirm = "reboot" }
+                DangerButton("关机对方", enabled = rootReady) { confirm = "shutdown" }
+                if (!rootReady) {
+                    Text(
+                        "需 Root",
+                        fontSize = 10.sp,
+                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                        modifier = Modifier.align(Alignment.CenterVertically),
+                    )
+                }
             }
         } else {
             val label = if (confirm == "reboot") "重启" else "关机"
@@ -608,20 +635,47 @@ private fun InfoRow(title: String, value: String) {
 }
 
 @Composable
-private fun SwitchRow(title: String, hint: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun SwitchRow(
+    title: String,
+    hint: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+    tag: String? = null,
+) {
     Row(
         Modifier
             .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.45f)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                if (tag != null) Tag(tag)
+            }
             Spacer(Modifier.height(2.dp))
             Text(hint, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f))
         }
-        Switch(checked = checked, onCheckedChange = onChange)
+        // 没权限时开关本身也置灰，避免看起来还能点。
+        Switch(checked = checked, enabled = enabled, onCheckedChange = onChange)
     }
+}
+
+@Composable
+private fun Tag(text: String) {
+    val color = MiuixTheme.colorScheme.primary
+    Text(
+        text,
+        fontSize = 9.sp,
+        fontWeight = FontWeight.Medium,
+        color = color,
+        maxLines = 1,
+        modifier = Modifier
+            .background(color.copy(alpha = 0.12f), RoundedCornerShape(5.dp))
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+    )
 }
 
 @Composable
@@ -695,18 +749,18 @@ private fun RowScope.PanelButton(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun RowScope.DangerButton(label: String, onClick: () -> Unit) {
+private fun RowScope.DangerButton(label: String, enabled: Boolean = true, onClick: () -> Unit) {
     Text(
         label,
         fontSize = 13.sp,
         fontWeight = FontWeight.Medium,
         textAlign = TextAlign.Center,
         maxLines = 1,
-        color = MiuixTheme.colorScheme.error,
+        color = MiuixTheme.colorScheme.error.copy(alpha = if (enabled) 1f else 0.35f),
         modifier = Modifier
             .weight(1f)
-            .background(MiuixTheme.colorScheme.error.copy(alpha = 0.1f), RoundedCornerShape(11.dp))
-            .clickable(onClick = onClick)
+            .background(MiuixTheme.colorScheme.error.copy(alpha = if (enabled) 0.1f else 0.04f), RoundedCornerShape(11.dp))
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 11.dp),
     )
 }
