@@ -76,7 +76,7 @@ class UdpTunnel(
 
     private fun channelOf(id: Int): Channel? = channels[id]
 
-    fun closeChannel(id: Int) {
+    internal fun closeChannel(id: Int) {
         val channel = channels[id] ?: return
         channel.closed = true
     }
