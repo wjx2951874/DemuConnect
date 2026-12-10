@@ -626,6 +626,36 @@ class PairingManager(
         scope.launch { reconnect(peer) }
     }
 
+    private val lanUpgradeAttempts = ConcurrentHashMap<String, Long>()
+
+    /**
+     * 已经跑在 P2P 上，但两台设备现在明显在同一个 Wi-Fi：隔一会儿试一次局域网握手。
+     *
+     * 局域网属于本地路由，延迟和抖动都小于打洞出来的 UDP 隧道（自带重传）。
+     * 成功时 linkOver → startLink 会把旧会话顶掉（旧链路最后才关闭），
+     * 失败就当没发生过，现有链路一动不动。
+     */
+    private fun tryUpgradeToLan(peer: PairedPeer) {
+        val now = System.currentTimeMillis()
+        if (now - (lanUpgradeAttempts[peer.id] ?: 0L) < 30_000) return
+        lanUpgradeAttempts[peer.id] = now
+        scope.launch {
+            val target = runCatching { InetAddress.getByName(peer.lastIp) }.getOrNull() ?: return@launch
+            val socket = Socket()
+            try {
+                socket.connect(InetSocketAddress(target, peer.lastPort), 3_000)
+                rememberSocketMode(socket, LinkMode.Lan)
+                linkOver(socket, peer, peer.lastPort, peer.lastIp)
+                if (_linkModes.value[peer.id] == LinkMode.Lan) {
+                    trace(peer.id, "局域网", "升级成功", "同 Wi-Fi，从 P2P 换回局域网直连")
+                }
+            } catch (t: Throwable) {
+                runCatching { socket.close() }
+                DLog.i(context, "lan upgrade failed peer=${peer.name}: ${t.message}")
+            }
+        }
+    }
+
     private suspend fun reconnect(peer: DiscoveredPeer, mode: LinkMode = LinkMode.Lan): Boolean {
         val stored = store.load().firstOrNull { it.id == peer.id } ?: return false
         val target = peer.address ?: runCatching { InetAddress.getByName(peer.ip) }.getOrNull()
@@ -1108,6 +1138,14 @@ class PairingManager(
                                 address = null,
                             ),
                         )
+                    }
+                    // 局域网比直连更好（本地路由、不走打洞隧道、没有自带的 UDP 重传）。
+                    // 之前只给「中继 → 局域网」留了升级口，晚一步连上同一个 Wi-Fi 的
+                    // 设备就永远卡在 P2P 上了；这里补上「直连 → 局域网」的降级升级。
+                    if (links[peer.id] != null && _linkModes.value[peer.id] == LinkMode.P2p &&
+                        isOnWifi() && NetAddresses.isPrivate(peer.lastIp) && peer.lastPort > 0
+                    ) {
+                        tryUpgradeToLan(peer)
                     }
                     if (links[peer.id] != null && tunnels[peer.id] == null &&
                         System.currentTimeMillis() - (p2pAttempts[peer.id] ?: 0L) > 45_000
