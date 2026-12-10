@@ -109,7 +109,7 @@ fun DeviceDetailScreen(
                     }
                     Text(
                         when {
-                            !connected && relayOnline -> "在线 · 待连接"
+                            !connected && relayOnline -> "在线 · 中继待连接"
                             !connected -> "离线"
                             linkMode == LinkMode.Relay -> "在线 · 中继"
                             linkMode == LinkMode.Lan -> "在线 · 局域网"
@@ -117,11 +117,11 @@ fun DeviceDetailScreen(
                         },
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
-                        color = if (connected) Color(0xFF34C759)
+                        color = if (connected || relayOnline) Color(0xFF34C759)
                         else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
                         modifier = Modifier
                             .background(
-                                if (connected) Color(0xFF34C759).copy(alpha = 0.12f)
+                                if (connected || relayOnline) Color(0xFF34C759).copy(alpha = 0.12f)
                                 else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f),
                                 RoundedCornerShape(9.dp),
                             )
@@ -227,7 +227,7 @@ fun DeviceDetailScreen(
                     }
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "更新于 ${formatTime(info.updatedAt)}${if (connected) "" else " · 离线显示上次记录"}",
+                        "更新于 ${formatTime(info.updatedAt)}${if (connected || relayOnline) "" else " · 离线显示上次记录"}",
                         fontSize = 11.sp,
                         color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
                     )

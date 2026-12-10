@@ -134,6 +134,11 @@ class PairingManager(
         if (message.optString("type") != "P2P_CANDIDATES") return
         val list = mutableListOf<String>()
         message.optString("public").takeIf { it.isNotBlank() }?.let { list += it }
+        message.optJSONArray("publics")?.let { array ->
+            for (index in 0 until array.length()) {
+                array.optString(index).takeIf { it.isNotBlank() }?.let { list += it }
+            }
+        }
         message.optJSONArray("hosts")?.let { array ->
             for (index in 0 until array.length()) {
                 array.optString(index).takeIf { it.isNotBlank() }?.let { list += it }
@@ -569,7 +574,7 @@ class PairingManager(
     }
 
     /**
-     * P2P 探针：先问中继要自己的公网端点，把候选发给对方，然后双方同时打洞。
+     * P2P 探针：多源端口问中继要公网映射，把“公网 + 内网网卡”候选发给对方，双方同时打洞。
      * 只探测不承载数据，失败也不影响现有链路。
      */
     private fun runP2pProbe(peerId: String) {
@@ -578,26 +583,34 @@ class PairingManager(
         p2pSessions[peerId] = session
         scope.launch {
             try {
-                val public = session.publicEndpoint() ?: ""
+                val publics = session.publicEndpoints()
                 val hosts = session.hostCandidates()
                 val message = JSONObject()
                     .put("type", "P2P_CANDIDATES")
-                    .put("public", public)
+                    .put("publics", org.json.JSONArray(publics))
                     .put("hosts", org.json.JSONArray(hosts))
                 if (!sendToPeer(peerId, message)) return@launch
-                val deadline = System.currentTimeMillis() + 8_000
+                val deadline = System.currentTimeMillis() + 6_000
                 var targets: List<String>? = null
                 while (System.currentTimeMillis() < deadline && targets == null) {
-                    delay(200)
+                    delay(150)
                     targets = peerCandidates[peerId]
                 }
                 if (targets == null) {
-                    _p2pInfo.update { it + (peerId to "P2P 探测无回应") }
+                    _p2pInfo.update { it + (peerId to "P2P 探测无回应（对端未回候选）") }
                     return@launch
                 }
-                val hit = session.punch(targets, identity.id)
-                val text = if (hit != null) "P2P 可直连 · $hit" else "P2P 打洞失败，需走中继"
-                DLog.i(context, "p2p probe peer=$peerId local=$public hosts=$hosts peer=$targets result=$text")
+                val result = session.punch(targets, identity.id)
+                val text = when {
+                    result.hit != null -> "P2P 可直连 · ${result.hit}"
+                    result.receivedAny -> "P2P 收不到回包（NAT 受限）"
+                    else -> "P2P 打洞失败，需走中继"
+                }
+                DLog.i(
+                    context,
+                    "p2p probe peer=$peerId publics=$publics hosts=$hosts " +
+                        "peer=$targets hit=${result.hit} receivedAny=${result.receivedAny}",
+                )
                 _p2pInfo.update { it + (peerId to text) }
             } catch (t: Throwable) {
                 DLog.i(context, "p2p probe failed peer=$peerId: ${t.message}")
