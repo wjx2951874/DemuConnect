@@ -782,8 +782,11 @@ class PairingManager(
         }
         val (socket, server) = pair
         val tunnel = UdpTunnel(socket, server, relayed = true)
-        tunnels.remove(peer.id)?.close()
+        val previous = tunnels.remove(peer.id)
         tunnels[peer.id] = tunnel
+        if (previous != null && links[peer.id]?.socket?.let { it is UdpTunnel.TunnelSocket } != true) {
+            previous.close()
+        }
         tunnel.onNewChannel = { channelId ->
             scope.launch {
                 runCatching { handleTunnelData(peer.id, tunnel.openChannel(channelId)) }
@@ -823,8 +826,12 @@ class PairingManager(
         val (socket, remote) = pair
         runCatching { socket.soTimeout = 0 }
         val tunnel = UdpTunnel(socket, remote)
-        tunnels.remove(peerId)?.close()
+        // 旧隧道如果正扛着当前链路，先留着，等新通道真的接上再关，否则屏幕流会被打断。
+        val previous = tunnels.remove(peerId)
         tunnels[peerId] = tunnel
+        if (previous != null && links[peerId]?.socket?.let { it is UdpTunnel.TunnelSocket } != true) {
+            previous.close()
+        }
         tunnel.onNewChannel = { channelId ->
             scope.launch {
                 runCatching { handleTunnelData(peerId, tunnel.openChannel(channelId)) }
@@ -1045,7 +1052,9 @@ class PairingManager(
                 val now = android.os.SystemClock.elapsedRealtime()
                 links.forEach { (peerId, session) ->
                     val seen = lastSeen[peerId] ?: now
-                    if (now - seen > 7_000) {
+                    // 心跳 3 秒一次，允许连丢 4 个再判假死；以前 7 秒就断，
+                    // 一次抖动就把好好的直连掐了，接着又重连，看起来就是画面一顿。
+                    if (now - seen > 15_000) {
                         DLog.i(context, "link stale, dropping peer=$peerId")
                         links.remove(peerId, session)
                         _connected.update { it - peerId }
@@ -1055,10 +1064,13 @@ class PairingManager(
                     }
                 }
                 tunnels.forEach { (peerId, tunnel) ->
-                    if (!tunnel.isAlive()) {
+                    val carrying = links[peerId]?.socket?.let { it is UdpTunnel.TunnelSocket } == true &&
+                        tunnels[peerId] === tunnel
+                    val alive = if (carrying) tunnel.isAlive(30_000) else tunnel.isAlive(300_000)
+                    if (!alive) {
                         tunnels.remove(peerId, tunnel)
                         tunnel.close()
-                        trace(peerId, "P2P", "隧道失效", "30 秒没收到数据")
+                        trace(peerId, "P2P", "隧道失效", if (carrying) "30 秒没收到数据" else "备用通道 5 分钟无响应")
                     }
                 }
                 store.load().forEach { peer ->
