@@ -26,6 +26,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.SystemClock;
+import android.system.Os;
 import android.util.Pair;
 import android.view.InputDevice;
 import android.view.KeyCharacterMap;
@@ -33,6 +34,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -513,11 +515,22 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
         return Pair.create(point, targetDisplayId);
     }
 
+    private static String selinuxContext() {
+        try (FileInputStream stream = new FileInputStream("/proc/self/attr/current")) {
+            byte[] data = new byte[256];
+            int length = stream.read(data);
+            return length > 0 ? new String(data, 0, length).replace("\0", "").trim() : "unknown";
+        } catch (IOException e) {
+            return "unavailable";
+        }
+    }
+
     private boolean injectTouch(int action, long pointerId, Position position, float pressure, int actionButton, int buttons) {
         long now = SystemClock.uptimeMillis();
 
         Pair<Point, Integer> pair = getEventPointAndDisplayId(position);
         if (pair == null) {
+            Ln.e("Demu inject failed: position mapping returned null, position=" + position);
             return false;
         }
 
@@ -621,7 +634,13 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
 
         MotionEvent event = MotionEvent.obtain(lastTouchDown, now, action, pointerCount, pointerProperties, pointerCoords, 0, buttons, 1f, 1f,
                 DEFAULT_DEVICE_ID, 0, source, 0);
-        return Device.injectEvent(event, targetDisplayId, Device.INJECT_MODE_ASYNC);
+        boolean injected = Device.injectEvent(event, targetDisplayId, Device.INJECT_MODE_ASYNC);
+        if (!injected) {
+            Ln.e("Demu inject failed: uid=" + Os.getuid() + " selinux=" + selinuxContext()
+                    + " display=" + targetDisplayId + " action=" + action + " point=" + point
+                    + " pointer=" + pointerId + " count=" + pointerCount + " position=" + position);
+        }
+        return injected;
     }
 
     private boolean injectScroll(Position position, float hScroll, float vScroll, int buttons) {
