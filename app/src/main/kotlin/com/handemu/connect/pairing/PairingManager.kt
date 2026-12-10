@@ -182,19 +182,24 @@ class PairingManager(
 
     fun loadPeers(): List<PairedPeer> = _peers.value
 
+    /** 只把“别的设备”端上界面：本机自己被云端表带进来过一次，看起来像一台离线设备。 */
+    private fun reloadPeers() {
+        _peers.value = store.load().filterNot { it.id == identity.id }
+    }
+
     fun removePeer(peerId: String) {
         links.remove(peerId)?.close()
         store.remove(peerId)
         discovered.remove(peerId)
         _connected.value = _connected.value - peerId
-        _peers.value = store.load()
+        reloadPeers()
         publishNearby()
         onPeerRemoved?.invoke(peerId)
     }
 
     fun moveLocalTo(owner: String) {
         store.moveLocalTo(owner)
-        _peers.value = store.load()
+        reloadPeers()
     }
 
     /** 合并账户云端设备表；只补本地没有的，不覆盖本机已有的最新地址/公钥。 */
@@ -224,12 +229,15 @@ class PairingManager(
                 changed = true
             }
         }
-        if (changed) _peers.value = store.load()
+        if (changed) reloadPeers()
     }
 
     fun start() {
         if (started) return
         started = true
+        // 历史脏数据：本机曾把自己当成一台配对设备存进本地表，这里一次性清掉。
+        runCatching { store.remove(identity.id) }
+        reloadPeers()
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         startServer()
         startRelayPresence()
@@ -423,7 +431,7 @@ class PairingManager(
                 }
 
                 store.upsert(current.peer)
-                _peers.value = store.load()
+                reloadPeers()
                 _state.update {
                     it.copy(
                         phase = PairPhase.Success,
@@ -482,7 +490,7 @@ class PairingManager(
         // 自己是自己的“配对设备”纯属脏数据，连它只会绕圈。
         if (peer.id == identity.id) {
             store.remove(peer.id)
-            _peers.value = store.load()
+            reloadPeers()
             return
         }
         if (links[peer.id] != null) return
@@ -666,7 +674,7 @@ class PairingManager(
                     if (isV6) stored.copy(lastIp6 = peerIp, lastPort6 = peerPort)
                     else stored.copy(lastIp = peerIp, lastPort = peerPort)
                 )
-                _peers.value = store.load()
+                reloadPeers()
             }
             startLink(stored.id, socket, reader, writer, peerPort)
             DLog.i(context, "link established peer=${stored.name} port=$peerPort relay=${peerIp == null}")
@@ -1496,7 +1504,7 @@ class PairingManager(
         val stored = store.load().firstOrNull { it.id == peerId } ?: return
         if (stored.lastIp6 == ip6 && (port6 <= 0 || stored.lastPort6 == port6)) return
         store.upsert(stored.copy(lastIp6 = ip6, lastPort6 = if (port6 > 0) port6 else stored.lastPort6))
-        _peers.value = store.load()
+        reloadPeers()
         DLog.i(context, "peer v6 updated peer=$peerId ip6=$ip6 port6=$port6")
         // 现在挂着中继、又刚知道对方的新 IPv6：立刻试一次直连，能升就升。
         if (_linkModes.value[peerId] == LinkMode.Relay && NetAddresses.globalIPv6().isNotEmpty()) {
