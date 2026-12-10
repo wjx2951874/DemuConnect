@@ -876,7 +876,10 @@ class PairingManager(
         // presence 也断掉重建，否则中继那边还以为连得上。
         presenceConn?.let { runCatching { it.close() } }
         presenceConn = null
-        store.load().forEach { peer -> runCatching { connectNow(peer) } }
+        store.load().forEach { peer ->
+            runCatching { sendToPeer(peer.id, localInfoPayload()) }
+            runCatching { connectNow(peer) }
+        }
     }
 
     private fun startRelayPresence() {
@@ -1132,7 +1135,10 @@ class PairingManager(
                     when (message.optString("type")) {
                         "PING" -> session.send(JSONObject().put("type", "PONG"))
                         "INFO_REQ" -> session.send(localInfoPayload())
-                        "INFO_RES" -> applyRemoteInfo(peerId, message)
+                        "INFO_RES" -> {
+                            applyRemoteInfo(peerId, message)
+                            rememberAddress(peerId, message.optString("ip6"), message.optInt("port6"))
+                        }
                         else -> linkMessageHandlers.forEach { handler ->
                             runCatching { handler(peerId, message) }
                                 .onFailure { DLog.i(context, "link handler failed: ${it.message}") }
@@ -1276,10 +1282,38 @@ class PairingManager(
             .put("charging", charging)
             .put("network", network)
             .put("ip", ip)
+            .put("ip6", NetAddresses.globalIPv6().firstOrNull().orEmpty())
+            .put("port6", serverPort6)
             .put("model", identity.name)
             .put("deviceModel", identity.modelName)
             .put("brand", android.os.Build.BRAND)
             .put("sdk", android.os.Build.VERSION.SDK_INT)
+    }
+
+    private fun rememberAddress(peerId: String, ip6: String, port6: Int) {
+        if (ip6.isBlank()) return
+        val stored = store.load().firstOrNull { it.id == peerId } ?: return
+        if (stored.lastIp6 == ip6 && (port6 <= 0 || stored.lastPort6 == port6)) return
+        store.upsert(stored.copy(lastIp6 = ip6, lastPort6 = if (port6 > 0) port6 else stored.lastPort6))
+        _peers.value = store.load()
+        DLog.i(context, "peer v6 updated peer=$peerId ip6=$ip6 port6=$port6")
+        // 现在挂着中继、又刚知道对方的新 IPv6：立刻试一次直连，能升就升。
+        if (_linkModes.value[peerId] == LinkMode.Relay && NetAddresses.globalIPv6().isNotEmpty()) {
+            val port = if (port6 > 0) port6 else stored.lastPort
+            if (port > 0) {
+                tryReconnect(
+                    DiscoveredPeer(
+                        id = peerId,
+                        name = stored.name,
+                        publicKey = stored.publicKey,
+                        ip = stored.lastIp,
+                        port = stored.lastPort,
+                        port6 = port,
+                        address = runCatching { InetAddress.getByName(ip6) }.getOrNull(),
+                    ),
+                )
+            }
+        }
     }
 
     private fun applyRemoteInfo(peerId: String, message: JSONObject) {
@@ -1659,11 +1693,7 @@ class PairingManager(
         publishNearby()
         val stored = store.load().firstOrNull { it.id == peerId }
         if (stored != null) {
-            val ip6 = json.optString("ip6")
-            if (ip6.isNotBlank() && ip6 != stored.lastIp6) {
-                store.upsert(stored.copy(lastIp6 = ip6))
-                _peers.value = store.load()
-            }
+            rememberAddress(peerId, json.optString("ip6"), json.optInt("port6"))
             tryReconnect(peer)
         }
     }
