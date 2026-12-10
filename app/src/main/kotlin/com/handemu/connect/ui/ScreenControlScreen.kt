@@ -57,6 +57,7 @@ fun ScreenControlScreen(
     onRetry: () -> Unit,
     onStop: () -> Unit,
     onUnlock: (String) -> Unit,
+    onSwipeTest: () -> Unit,
     onBack: () -> Unit,
 ) {
     val currentState by rememberUpdatedState(state)
@@ -64,6 +65,8 @@ fun ScreenControlScreen(
     var showStatus by remember { mutableStateOf(false) }
     var showUnlock by remember { mutableStateOf(false) }
     var pin by remember { mutableStateOf("") }
+    var debugTouch by remember { mutableStateOf(false) }
+    var debugText by remember { mutableStateOf("等待触摸") }
     LaunchedEffect(state.message) {
         showStatus = state.message.isNotBlank()
         if (showStatus) {
@@ -95,10 +98,17 @@ fun ScreenControlScreen(
                     }
                     fun sendMapped(event: android.view.MotionEvent, action: Int, index: Int) {
                         val latest = currentState
+                        val mx = event.getX(index) * latest.width / width.coerceAtLeast(1)
+                        val my = event.getY(index) * latest.height / height.coerceAtLeast(1)
+                        if (debugTouch) {
+                            debugText = "手势动作$action 原始(${event.getX(index).toInt()},${event.getY(index).toInt()})" +
+                                " 换算(${mx.toInt()},${my.toInt()}) 控件(${width}x$height)" +
+                                " 画面(${latest.width}x${latest.height}) 指针${event.pointerCount}"
+                        }
                         onTouch(
                             action,
-                            event.getX(index) * latest.width / width.coerceAtLeast(1),
-                            event.getY(index) * latest.height / height.coerceAtLeast(1),
+                            mx,
+                            my,
                             event.getPointerId(index).toLong(),
                         )
                     }
@@ -129,6 +139,17 @@ fun ScreenControlScreen(
             },
             modifier = Modifier.align(Alignment.Center).size(fitWidth.dp, fitHeight.dp),
         )
+
+        if (debugTouch) {
+            Text(
+                debugText,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 64.dp)
+                    .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                color = Color.White,
+                fontSize = 10.sp,
+            )
+        }
 
         if (!state.connected || state.error.isNotBlank()) {
             Column(
@@ -243,6 +264,11 @@ fun ScreenControlScreen(
                             onClick = { showMenu = false; onMute(state.audioEnabled) },
                         )
                         BasicComponent(title = "重新连接", onClick = { showMenu = false; onRetry() })
+                        BasicComponent(
+                            title = if (debugTouch) "隐藏触摸坐标" else "显示触摸坐标",
+                            onClick = { showMenu = false; debugTouch = !debugTouch },
+                        )
+                        BasicComponent(title = "方向自检", onClick = { showMenu = false; onSwipeTest() })
                         BasicComponent(title = "结束屏幕控制", onClick = { showMenu = false; onStop() })
                     }
                 }
