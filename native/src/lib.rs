@@ -6,10 +6,16 @@
 //!
 //! 这里只暴露最小的一组 JNI 方法。四路双向流固定顺序：
 //! 0 控制 / 1 屏幕 / 2 文件 / 3 短信，两边按同样顺序开、同样顺序接。
+//!
+//! 重要纪律（0.1.76 起）：**任何一个 JNI 入口都不许把 panic 漏到外面**。
+//! 之前 release 用了 panic=abort，iroh 在 Android 上只要有一次任务 panic，
+//! 整个进程就被带走，表现是点开就闪退、连日志都来不及看。现在统一 unwind +
+//! catch_unwind，panic 转成「返回空值 + 记下错误」，由 nativeLastError 交给界面。
 
 use std::collections::{HashMap, VecDeque};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use iroh::endpoint::{presets, Connection, RecvStream, SendStream};
 use iroh::{Endpoint, EndpointAddr, SecretKey};
@@ -22,9 +28,49 @@ use tokio::runtime::Runtime;
 const ALPN: &[u8] = b"demu/connect/1";
 const CHANNELS: i32 = 4;
 
-fn runtime() -> &'static Runtime {
-    static RT: OnceLock<Runtime> = OnceLock::new();
-    RT.get_or_init(|| Runtime::new().expect("tokio runtime"))
+/// 取锁时容忍 poison：上一次 panic 不该让后续每次调用都跟着炸。
+fn lk<T>(m: &'static Mutex<T>) -> MutexGuard<'static, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn last_error_slot() -> &'static Mutex<String> {
+    static E: OnceLock<Mutex<String>> = OnceLock::new();
+    E.get_or_init(|| Mutex::new(String::new()))
+}
+
+fn record_error(text: String) {
+    *lk(last_error_slot()) = text;
+}
+
+/// 把一段可能 panic 的逻辑包起来：出错就记一句、返回兜底值，绝不 abort。
+fn guard<T>(fallback: T, name: &str, body: impl FnOnce() -> T) -> T {
+    match catch_unwind(AssertUnwindSafe(body)) {
+        Ok(v) => v,
+        Err(payload) => {
+            let msg = if let Some(s) = payload.downcast_ref::<&str>() {
+                (*s).to_string()
+            } else if let Some(s) = payload.downcast_ref::<String>() {
+                s.clone()
+            } else {
+                "未知 panic".to_string()
+            };
+            record_error(format!("{name}: {msg}"));
+            fallback
+        }
+    }
+}
+
+fn runtime() -> Option<&'static Runtime> {
+    static RT: OnceLock<Option<Runtime>> = OnceLock::new();
+    // 建不出运行时也不再 expect 崩掉，交给上层显示错误。
+    RT.get_or_init(|| match Runtime::new() {
+        Ok(rt) => Some(rt),
+        Err(e) => {
+            record_error(format!("tokio 运行时建不起来: {e}"));
+            None
+        }
+    })
+    .as_ref()
 }
 
 fn endpoint_slot() -> &'static Mutex<Option<Endpoint>> {
@@ -47,8 +93,8 @@ struct Chan {
     recv: tokio::sync::Mutex<RecvStream>,
 }
 
-fn chans() -> &'static Mutex<HashMap<i64, Arc<Chan>>> {
-    static M: OnceLock<Mutex<HashMap<i64, Arc<Chan>>>> = OnceLock::new();
+fn chans() -> &'static Mutex<HashMap<i64, std::sync::Arc<Chan>>> {
+    static M: OnceLock<Mutex<HashMap<i64, std::sync::Arc<Chan>>>> = OnceLock::new();
     M.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -81,29 +127,22 @@ fn hex_decode(text: &str) -> Option<Vec<u8>> {
 
 fn register(conn_handle: i64, index: i32, send: SendStream, recv: RecvStream) {
     let chan = next_id();
-    chans().lock().unwrap().insert(
+    lk(chans()).insert(
         chan,
-        Arc::new(Chan {
+        std::sync::Arc::new(Chan {
             send: tokio::sync::Mutex::new(send),
             recv: tokio::sync::Mutex::new(recv),
         }),
     );
-    chan_index()
-        .lock()
-        .unwrap()
-        .insert((conn_handle, index), chan);
+    lk(chan_index()).insert((conn_handle, index), chan);
 }
 
-/// 启动端点：按传入的 32 字节种子恢复密钥（空则现生成），并开始接收来连。
-/// 返回 node id；Kotlin 侧要存下来，下次用同一把密钥，否则对方按旧 id 拨不进来。
-#[no_mangle]
-pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeStart<'local>(
-    mut env: JNIEnv<'local>,
-    _class: JClass<'local>,
-    seed_hex: JString<'local>,
-) -> jstring {
-    let seed: String = env.get_string(&seed_hex).map(|s| s.into()).unwrap_or_default();
-    let key = match hex_decode(&seed) {
+// ---------------------------------------------------------------------------
+// 真正的实现体（不对外，panic 由下面的 guard 兜）
+// ---------------------------------------------------------------------------
+
+fn start_endpoint(seed_hex: &str) -> Option<String> {
+    let key = match hex_decode(seed_hex) {
         Some(bytes) if bytes.len() == 32 => {
             let mut arr = [0u8; 32];
             arr.copy_from_slice(&bytes);
@@ -111,56 +150,57 @@ pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeStart<'local>(
         }
         _ => SecretKey::generate(),
     };
-
-    let built = runtime().block_on(async {
+    let rt = runtime()?;
+    let built = rt.block_on(async {
         Endpoint::builder(presets::N0)
             .secret_key(key)
             .alpns(vec![ALPN.to_vec()])
             .bind()
             .await
     });
-
     match built {
         Ok(ep) => {
             let node_id = ep.id().to_string();
             let ep2 = ep.clone();
-            *endpoint_slot().lock().unwrap() = Some(ep);
-            runtime().spawn(async move {
+            *lk(endpoint_slot()) = Some(ep);
+            rt.spawn(async move {
                 while let Some(pending) = ep2.accept().await {
                     if let Ok(conn) = pending.await {
-                        incoming().lock().unwrap().push_back(conn);
+                        lk(incoming()).push_back(conn);
                     }
                 }
             });
-            env.new_string(node_id)
-                .map(|s| s.into_raw())
-                .unwrap_or(std::ptr::null_mut())
+            record_error(String::new());
+            Some(node_id)
         }
-        Err(_) => std::ptr::null_mut(),
+        Err(e) => {
+            record_error(format!("endpoint bind 失败: {e}"));
+            None
+        }
     }
 }
 
-/// 按公钥拨号，成功后按固定顺序开好四路流。返回连接句柄；0 表示失败。
-#[no_mangle]
-pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeDial<'local>(
-    mut env: JNIEnv<'local>,
-    _class: JClass<'local>,
-    node_id: JString<'local>,
-) -> jlong {
-    let text: String = env.get_string(&node_id).map(|s| s.into()).unwrap_or_default();
-    let Ok(target) = text.trim().parse::<iroh::EndpointId>() else {
+fn dial(target_text: &str) -> i64 {
+    let Ok(target) = target_text.trim().parse::<iroh::EndpointId>() else {
+        record_error("node id 格式不对".to_string());
         return 0;
     };
-    let Some(ep) = endpoint_slot().lock().unwrap().clone() else {
+    let Some(ep) = lk(endpoint_slot()).clone() else {
+        record_error("端点还没启动".to_string());
         return 0;
     };
-
-    let connected = runtime().block_on(async { ep.connect(EndpointAddr::new(target), ALPN).await });
-    let Ok(conn) = connected else { return 0 };
-
+    let Some(rt) = runtime() else { return 0 };
+    let connected = rt.block_on(async { ep.connect(EndpointAddr::new(target), ALPN).await });
+    let conn = match connected {
+        Ok(c) => c,
+        Err(e) => {
+            record_error(format!("connect 失败: {e}"));
+            return 0;
+        }
+    };
     let handle = next_id();
-    conns().lock().unwrap().insert(handle, conn.clone());
-    let opened = runtime().block_on(async {
+    lk(conns()).insert(handle, conn.clone());
+    let opened = rt.block_on(async {
         for index in 0..CHANNELS {
             match conn.open_bi().await {
                 Ok((send, recv)) => register(handle, index, send, recv),
@@ -172,48 +212,107 @@ pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeDial<'local>(
     if opened {
         handle
     } else {
-        conns().lock().unwrap().remove(&handle);
+        lk(conns()).remove(&handle);
         conn.close(0u32.into(), b"open failed");
+        record_error("四路流开不齐".to_string());
         0
     }
 }
 
-/// 取一个来连，没有则返回 0。取到后要调 nativePrepareIncoming 接四路流。
+fn path_of(handle: i64) -> String {
+    match lk(conns()).get(&handle).cloned() {
+        Some(conn) => {
+            let paths = conn.paths();
+            match paths.iter().find(|p| p.is_selected()) {
+                Some(path) if path.is_relay() => "relay".to_string(),
+                Some(path) => format!("direct {}", path.remote_addr()),
+                None => "connecting".to_string(),
+            }
+        }
+        None => "closed".to_string(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// JNI 门面：所有入口都只做一件事——把实现体包进 guard
+// ---------------------------------------------------------------------------
+
+#[no_mangle]
+pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeStart<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    seed_hex: JString<'local>,
+) -> jstring {
+    let seed: String = env.get_string(&seed_hex).map(|s| s.into()).unwrap_or_default();
+    let node = guard(None, "nativeStart", move || start_endpoint(&seed));
+    match node {
+        Some(id) => env
+            .new_string(id)
+            .map(|s| s.into_raw())
+            .unwrap_or(std::ptr::null_mut()),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// 上次失败的原文；没失败过就是空串。
+#[no_mangle]
+pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeLastError<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jstring {
+    let text = lk(last_error_slot()).clone();
+    env.new_string(text)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeDial<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    node_id: JString<'local>,
+) -> jlong {
+    let text: String = env.get_string(&node_id).map(|s| s.into()).unwrap_or_default();
+    guard(0, "nativeDial", move || dial(&text))
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeTakeIncoming<'local>(
     _env: JNIEnv<'local>,
     _class: JClass<'local>,
 ) -> jlong {
-    match incoming().lock().unwrap().pop_front() {
+    guard(0, "nativeTakeIncoming", || match lk(incoming()).pop_front() {
         Some(conn) => {
             let handle = next_id();
-            conns().lock().unwrap().insert(handle, conn);
+            lk(conns()).insert(handle, conn);
             handle
         }
         None => 0,
-    }
+    })
 }
 
-/// 被动方：按顺序接四路流。返回是否接齐。
 #[no_mangle]
 pub extern "system" fn Java_com_handemu_connect_NativeLink_nativePrepareIncoming<'local>(
     _env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
 ) -> jboolean {
-    let Some(conn) = conns().lock().unwrap().get(&handle).cloned() else {
-        return 0;
-    };
-    let ok = runtime().block_on(async {
-        for index in 0..CHANNELS {
-            match conn.accept_bi().await {
-                Ok((send, recv)) => register(handle, index, send, recv),
-                Err(_) => return false,
+    guard(0, "nativePrepareIncoming", || {
+        let Some(conn) = lk(conns()).get(&handle).cloned() else {
+            return 0;
+        };
+        let Some(rt) = runtime() else { return 0 };
+        let ok = rt.block_on(async {
+            for index in 0..CHANNELS {
+                match conn.accept_bi().await {
+                    Ok((send, recv)) => register(handle, index, send, recv),
+                    Err(_) => return false,
+                }
             }
-        }
-        true
-    });
-    if ok { 1 } else { 0 }
+            true
+        });
+        if ok { 1 } else { 0 }
+    })
 }
 
 #[no_mangle]
@@ -223,14 +322,12 @@ pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeChan<'local>(
     handle: jlong,
     index: jint,
 ) -> jlong {
-    *chan_index()
-        .lock()
-        .unwrap()
-        .get(&(handle, index))
-        .unwrap_or(&0)
+    guard(0, "nativeChan", || {
+        *lk(chan_index()).get(&(handle, index)).unwrap_or(&0)
+    })
 }
 
-/// 读一段；返回 null 表示对端关闭。
+/// 读一段；返回 null 表示对端关闭或出错。
 #[no_mangle]
 pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeRead<'local>(
     mut env: JNIEnv<'local>,
@@ -238,21 +335,28 @@ pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeRead<'local>(
     chan: jlong,
     max: jint,
 ) -> jbyteArray {
-    let Some(entry) = chans().lock().unwrap().get(&chan).cloned() else {
-        return std::ptr::null_mut();
-    };
-    let mut buf = vec![0u8; max.max(1) as usize];
-    let read = runtime().block_on(async {
-        let mut recv = entry.recv.lock().await;
-        recv.read(&mut buf).await
+    let data = guard(None, "nativeRead", || {
+        let Some(entry) = lk(chans()).get(&chan).cloned() else {
+            return None;
+        };
+        let Some(rt) = runtime() else { return None };
+        let mut buf = vec![0u8; max.max(1) as usize];
+        let read = rt.block_on(async {
+            let mut recv = entry.recv.lock().await;
+            recv.read(&mut buf).await
+        });
+        // iroh 的 RecvStream::read 返回 Result<Option<usize>>：None 或 0 都算对端收工。
+        match read {
+            Ok(Some(n)) if n > 0 => Some(buf[..n].to_vec()),
+            _ => None,
+        }
     });
-    // iroh 的 RecvStream::read 返回 Result<Option<usize>>：None 或 0 都算对端收工。
-    match read {
-        Ok(Some(n)) if n > 0 => env
-            .byte_array_from_slice(&buf[..n])
+    match data {
+        Some(bytes) => env
+            .byte_array_from_slice(&bytes)
             .map(|arr| arr.into_raw())
             .unwrap_or(std::ptr::null_mut()),
-        _ => std::ptr::null_mut(),
+        None => std::ptr::null_mut(),
     }
 }
 
@@ -264,16 +368,19 @@ pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeWrite<'local>(
     chan: jlong,
     data: JByteArray<'local>,
 ) -> jint {
-    let Some(entry) = chans().lock().unwrap().get(&chan).cloned() else {
-        return -1;
-    };
     let Ok(bytes) = env.convert_byte_array(&data) else {
         return -1;
     };
     let len = bytes.len();
-    let ok = runtime().block_on(async {
-        let mut send = entry.send.lock().await;
-        send.write_all(&bytes).await.is_ok()
+    let ok = guard(false, "nativeWrite", || {
+        let Some(entry) = lk(chans()).get(&chan).cloned() else {
+            return false;
+        };
+        let Some(rt) = runtime() else { return false };
+        rt.block_on(async {
+            let mut send = entry.send.lock().await;
+            send.write_all(&bytes).await.is_ok()
+        })
     });
     if ok { len as jint } else { -1 }
 }
@@ -284,11 +391,13 @@ pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeClose<'local>(
     _class: JClass<'local>,
     handle: jlong,
 ) {
-    if let Some(conn) = conns().lock().unwrap().remove(&handle) {
-        conn.close(0u32.into(), b"bye");
-    }
-    chans().lock().unwrap().clear();
-    chan_index().lock().unwrap().retain(|(h, _), _| *h != handle);
+    guard((), "nativeClose", || {
+        if let Some(conn) = lk(conns()).remove(&handle) {
+            conn.close(0u32.into(), b"bye");
+        }
+        lk(chans()).clear();
+        lk(chan_index()).retain(|(h, _), _| *h != handle);
+    })
 }
 
 /// 当前这条连接用的是直连还是中继，附对端地址——界面上的「直连/中继」就当这个读，
@@ -299,30 +408,22 @@ pub extern "system" fn Java_com_handemu_connect_NativeLink_nativePath<'local>(
     _class: JClass<'local>,
     handle: jlong,
 ) -> jstring {
-    let text = match conns().lock().unwrap().get(&handle).cloned() {
-        Some(conn) => {
-            let paths = conn.paths();
-            match paths.iter().find(|p| p.is_selected()) {
-                Some(path) if path.is_relay() => "relay".to_string(),
-                Some(path) => format!("direct {}", path.remote_addr()),
-                None => "connecting".to_string(),
-            }
-        }
-        None => "closed".to_string(),
-    };
+    let text = guard("closed".to_string(), "nativePath", move || path_of(handle));
     env.new_string(text)
         .map(|s| s.into_raw())
         .unwrap_or(std::ptr::null_mut())
 }
 
-/// 自检：确认库链接正常、能生成密钥。
+/// 自检：确认库链接正常、密钥能生成。不碰网络，纯粹验证内核活着。
 #[no_mangle]
 pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeSelfTest<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
 ) -> jstring {
-    let key = SecretKey::generate();
-    let text = format!("demulink {} | {}", env!("CARGO_PKG_VERSION"), key.public());
+    let text = guard("demulink 自检失败".to_string(), "nativeSelfTest", || {
+        let key = SecretKey::generate();
+        format!("demulink {} | {}", env!("CARGO_PKG_VERSION"), key.public())
+    });
     env.new_string(text)
         .map(|s| s.into_raw())
         .unwrap_or(std::ptr::null_mut())

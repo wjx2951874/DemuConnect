@@ -47,8 +47,9 @@ class DemuApp : Application() {
         pairing = PairingManager(this) {
             account.state.value.accountId.ifBlank { "local" }
         }
-        // iroh 端点要在配对/连接之前起来：它按公钥拨号，node id 得先有。
-        com.handemu.connect.pairing.IrohLink.start(this)
+        // iroh 端点不在主线程起：它在主线程做 tokio 初始化和端点 bind，
+        // 一旦内核出问题就是「点开即闪退」。放后台线程，失败也只影响 iroh 测试。
+        com.handemu.connect.pairing.IrohLink.startAsync(this)
         transfers = FileTransferManager(this, pairing)
         messageCenter = com.handemu.connect.messages.MessageCenter(this, account)
         clipboardSync = ClipboardSyncManager(this, pairing)
