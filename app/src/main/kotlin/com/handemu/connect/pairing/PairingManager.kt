@@ -134,9 +134,11 @@ class PairingManager(
         if (message.optString("type") != "P2P_CANDIDATES") return
         val list = mutableListOf<String>()
         message.optString("public").takeIf { it.isNotBlank() }?.let { list += it }
-        message.optJSONArray("publics")?.let { array ->
-            for (index in 0 until array.length()) {
-                array.optString(index).takeIf { it.isNotBlank() }?.let { list += it }
+        listOf("publics", "v6").forEach { key ->
+            message.optJSONArray(key)?.let { array ->
+                for (index in 0 until array.length()) {
+                    array.optString(index).takeIf { it.isNotBlank() }?.let { list += it }
+                }
             }
         }
         message.optJSONArray("hosts")?.let { array ->
@@ -598,10 +600,12 @@ class PairingManager(
             try {
                 val publics = session.publicEndpoints()
                 val hosts = session.hostCandidates()
+                val v6 = session.v6Candidates()
                 val message = JSONObject()
                     .put("type", "P2P_CANDIDATES")
                     .put("publics", org.json.JSONArray(publics))
                     .put("hosts", org.json.JSONArray(hosts))
+                    .put("v6", org.json.JSONArray(v6))
                 if (!sendToPeer(peerId, message)) return@launch
                 val deadline = System.currentTimeMillis() + 6_000
                 var targets: List<String>? = null
@@ -621,7 +625,7 @@ class PairingManager(
                 }
                 DLog.i(
                     context,
-                    "p2p probe peer=$peerId publics=$publics hosts=$hosts " +
+                    "p2p probe peer=$peerId publics=$publics hosts=$hosts v6=$v6 " +
                         "peer=$targets hit=${result.hit} receivedAny=${result.receivedAny}",
                 )
                 _p2pInfo.update { it + (peerId to text) }
@@ -1237,10 +1241,9 @@ class PairingManager(
             else -> "未知网络"
         }
         val ip = runCatching {
-            connectivity?.getLinkProperties(connectivity.activeNetwork)
-                ?.linkAddresses
-                ?.firstOrNull { !it.address.isLoopbackAddress }
-                ?.address?.hostAddress
+            // 只报真正可直连的地址：装了 Tailscale 的设备会把 100.64/10 当成首选项，
+            // 对端拿它直连必然失败。
+            NetAddresses.preferred()
         }.getOrNull() ?: "未知"
         return JSONObject()
             .put("type", "INFO_RES")
