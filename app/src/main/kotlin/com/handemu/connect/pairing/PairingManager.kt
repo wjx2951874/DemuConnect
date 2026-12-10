@@ -72,6 +72,8 @@ class PairingManager(
     val remoteInfo = _remoteInfo.asStateFlow()
     private val links = ConcurrentHashMap<String, LinkSession>()
     private val reconnectAttempts = ConcurrentHashMap<String, Long>()
+    // 收到对端任意一行的时刻（elapsedRealtime），用来识别「socket 还在、对端已经没了」。
+    private val lastSeen = ConcurrentHashMap<String, Long>()
 
     // 中继：跨公网时由服务器把两条 TCP 拼成一条，tag 区分链路与各类数据流。
     private val relaySockets = Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
@@ -80,6 +82,13 @@ class PairingManager(
     /** 通过公网中继能看到的在线设备（不在同一局域网时也能显示在线）。 */
     val relayReachable = _relayReachable.asStateFlow()
     private var relayPresenceJob: Job? = null
+    private val _linkStatus = MutableStateFlow<Map<String, String>>(emptyMap())
+    /** 每个设备当前为什么没连上（给界面显示，省得用户只能猜）。 */
+    val linkStatus = _linkStatus.asStateFlow()
+    private fun statusOf(peerId: String, text: String) {
+        _linkStatus.update { if (text.isBlank()) it - peerId else it + (peerId to text) }
+    }
+
     private val _linkModes = MutableStateFlow<Map<String, LinkMode>>(emptyMap())
     /** 每条已建立链路的实际通路：局域网直连还是公网中继。 */
     val linkModes = _linkModes.asStateFlow()
@@ -177,6 +186,7 @@ class PairingManager(
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         startServer()
         startRelayPresence()
+        startKeepAlive()
         scope.launch {
             delay(150)
             startDiscovery()
@@ -229,6 +239,8 @@ class PairingManager(
         discovered.clear()
         publishNearby()
         if (!started) start()
+        // 回到前台时立即重连一次，不必等保活循环的下一拍。
+        store.load().forEach { peer -> if (links[peer.id] == null) runCatching { connectNow(peer) } }
     }
 
     /** Android 16+ 本地网络权限授予后，重启发现与 NSD，避免启动时绑定失败后一直不可见。 */
@@ -454,6 +466,7 @@ class PairingManager(
             } catch (error: Exception) {
                 runCatching { socket.close() }
                 DLog.i(context, "trusted reconnect failed peer=${peer.name}: ${error.message}")
+                statusOf(peer.id, "直连失败，改走中继")
             }
         }
         // 直连不通最常见的原因就是两台设备不在同一个网络，交给中继再试一次。
@@ -547,10 +560,13 @@ class PairingManager(
 
     private suspend fun relayLink(stored: PairedPeer) {
         if (links[stored.id] != null) return
+        // 对方还没在中继上露面时别死等 20 秒，尽快失败好让下一轮重试。
+        val wait = if (_relayReachable.value.contains(stored.id)) 18_000 else 6_000
         val socket = try {
-            RelayClient.openPair(identity.id, stored.id, RelayClient.LINK_TAG)
+            RelayClient.openPair(identity.id, stored.id, RelayClient.LINK_TAG, wait)
         } catch (t: Throwable) {
             DLog.i(context, "relay link open failed peer=${stored.name}: ${t.message}")
+            statusOf(stored.id, "中继等待对方回应")
             return
         }
         markRelay(socket)
@@ -584,6 +600,39 @@ class PairingManager(
         }
     }
 
+    /**
+     * 常驻自愈：每 5 秒检查一次——
+     * 1) socket 还在但对端 35 秒没吭声，判定假死并主动断开，界面立刻回到离线再自动重连；
+     * 2) 没有链路的设备持续尝试（直连 + 中继并行），不需要用户退出页面来触发。
+     */
+    private fun startKeepAlive() {
+        scope.launch {
+            while (isActive) {
+                delay(5_000)
+                val now = android.os.SystemClock.elapsedRealtime()
+                links.forEach { (peerId, session) ->
+                    val seen = lastSeen[peerId] ?: now
+                    if (now - seen > 35_000) {
+                        DLog.i(context, "link stale, dropping peer=$peerId")
+                        links.remove(peerId, session)
+                        _connected.update { it - peerId }
+                        lastSeen.remove(peerId)
+                        refreshLinkModes()
+                        session.close()
+                    }
+                }
+                store.load().forEach { peer ->
+                    if (links[peer.id] == null) {
+                        if (_relayReachable.value.none { it == peer.id } && !isOnWifi()) {
+                            statusOf(peer.id, "对方未连上中继，可能在飞行模式")
+                        }
+                        runCatching { connectNow(peer) }
+                    }
+                }
+            }
+        }
+    }
+
     private fun startRelayPresence() {
         if (relayPresenceJob?.isActive == true) return
         relayPresenceJob = scope.launch {
@@ -592,23 +641,13 @@ class PairingManager(
                 var pingJob: Job? = null
                 try {
                     presence = RelayClient.openPresence(identity.id)
+                    presenceFailures = 0
                     DLog.i(context, "relay presence ${presence.firstLine}")
                     val active = presence
                     pingJob = launch {
                         while (isActive) {
                             delay(25_000)
                             runCatching { active.ping() }
-                        }
-                    }
-                    // 空闲时定期补连：对方刚上线、事件丢了都能在一分钟内自愈。
-                    launch {
-                        while (isActive) {
-                            delay(30_000)
-                            store.load().forEach { peer ->
-                                if (links[peer.id] == null && _relayReachable.value.contains(peer.id)) {
-                                    tryRelayLink(peer)
-                                }
-                            }
                         }
                     }
                     while (isActive) {
@@ -620,13 +659,18 @@ class PairingManager(
                 } finally {
                     pingJob?.cancel()
                     presence?.close()
-                    _relayReachable.value = emptySet()
+                    // 只是这条连接断了，不代表对端下线：先留给保活循环去重连，
+                    // 连续失败才清空，避免界面无谓地闪一下离线。
+                    presenceFailures++
+                    if (presenceFailures >= 3) _relayReachable.value = emptySet()
                 }
                 if (!isActive) break
                 delay(5_000)
             }
         }
     }
+
+    private var presenceFailures = 0
 
     private fun onRelayLine(line: String) {
         val parts = line.trim().split(' ')
@@ -797,6 +841,8 @@ class PairingManager(
         }
         val session = LinkSession(socket, reader, writer, peerPort)
         links.put(peerId, session)?.close()
+        lastSeen[peerId] = android.os.SystemClock.elapsedRealtime()
+        statusOf(peerId, "")
         refreshLinkModes()
         _connected.update { it + peerId }
         linkConnectedListeners.forEach { listener ->
@@ -822,6 +868,7 @@ class PairingManager(
             try {
                 while (isActive) {
                     val line = reader.readLine() ?: break
+                    lastSeen[peerId] = android.os.SystemClock.elapsedRealtime()
                     val message = runCatching { JSONObject(line) }.getOrNull() ?: continue
                     when (message.optString("type")) {
                         "PING" -> session.send(JSONObject().put("type", "PONG"))
@@ -837,6 +884,7 @@ class PairingManager(
                 // 对端断开
             } finally {
                 val removed = links.remove(peerId, session)
+                lastSeen.remove(peerId)
                 if (links[peerId] == null) _connected.update { it - peerId }
                 refreshLinkModes()
                 session.close()

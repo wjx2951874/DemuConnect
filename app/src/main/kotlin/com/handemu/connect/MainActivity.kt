@@ -203,6 +203,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     val connectedPeers by pairing.connected.collectAsState()
     val linkModes by pairing.linkModes.collectAsState()
     val relayOnline by pairing.relayReachable.collectAsState()
+    val linkStatus by pairing.linkStatus.collectAsState()
     val fileTransfers by app.transfers.transfers.collectAsState()
     val incomingFile by app.transfers.incoming.collectAsState()
     val smsMessages by app.smsSync.messages.collectAsState()
@@ -372,6 +373,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         connected = connectedPeers,
                         linkModes = linkModes,
                         relayOnline = relayOnline,
+                        statuses = linkStatus,
                         transfers = fileTransfers,
                         onAdd = { detail = "添加设备" },
                         onOpenDetail = { peer -> detail = "设备详情:${peer.id}" },
@@ -456,6 +458,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         connected = connectedPeers,
                         linkModes = linkModes,
                         relayOnline = relayOnline,
+                        statuses = linkStatus,
                         transfers = fileTransfers,
                         onAdd = { detail = "添加设备" },
                         onOpenDetail = { peer -> detail = "设备详情:${peer.id}" },
@@ -804,6 +807,7 @@ private fun DevicesPage(
     connected: Set<String>,
     linkModes: Map<String, com.handemu.connect.pairing.LinkMode>,
     relayOnline: Set<String>,
+    statuses: Map<String, String>,
     transfers: List<FileTransferState>,
     onAdd: () -> Unit,
     onOpenDetail: (com.handemu.connect.pairing.PairedPeer) -> Unit,
@@ -822,6 +826,7 @@ private fun DevicesPage(
         connected = connected,
         linkModes = linkModes,
         relayOnline = relayOnline,
+        statuses = statuses,
         transfers = transfers,
         onAdd = onAdd,
         onOpenDetail = onOpenDetail,

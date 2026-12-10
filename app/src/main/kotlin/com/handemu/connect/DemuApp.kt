@@ -51,6 +51,19 @@ class DemuApp : Application() {
         privilege = PrivilegeManager(this)
         screen = ScreenMirrorManager(this, pairing, privilege)
         pairing.start()
+        // 每次回到前台立刻重连一次：不用退出页面、不用杀进程，状态自己会变。
+        registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
+            override fun onActivityResumed(activity: android.app.Activity) {
+                runCatching { pairing.refresh() }
+            }
+
+            override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) = Unit
+            override fun onActivityStarted(activity: android.app.Activity) = Unit
+            override fun onActivityPaused(activity: android.app.Activity) = Unit
+            override fun onActivityStopped(activity: android.app.Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) = Unit
+            override fun onActivityDestroyed(activity: android.app.Activity) = Unit
+        })
         DemuKeepAliveService.start(this)
         connectionWatchdog = ConnectionWatchdog(this, privilege, scope)
         connectionWatchdog.start()
