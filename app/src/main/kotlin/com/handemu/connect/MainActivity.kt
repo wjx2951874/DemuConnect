@@ -468,6 +468,21 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                     0 -> com.handemu.connect.messages.MessageCenterScreen(
                         messages = flowMessages,
                         state = messageState,
+                        devices = remember(visiblePeers, connectedPeers, linkStatus, linkModes,
+                            accountState.accountId) {
+                            visiblePeers.map { peer ->
+                                com.handemu.connect.messages.DeviceBadge(
+                                    id = peer.id,
+                                    name = peer.name.takeIf { it.isNotBlank() }?.let {
+                                        if (it.length > 14) it.take(13) + "…" else it
+                                    } ?: "设备",
+                                    online = connectedPeers.contains(peer.id),
+                                    link = linkStatus[peer.id].orEmpty().ifBlank {
+                                        linkModes[peer.id]?.label.orEmpty()
+                                    },
+                                )
+                            }
+                        },
                         onLogin = { detail = "账户登录" },
                         onSend = app.messageCenter::sendText,
                         onRefresh = app.messageCenter::refresh,
@@ -866,6 +881,9 @@ private fun DevicesPage(
         onStopSharing = onStopSharing,
     )
 }
+
+private fun forgetLongName(name: String): String =
+    if (name.length > 11) name.take(10) + "…" else name
 
 private fun agoLabel(at: Long): String {
     if (at <= 0L) return "还没有"
