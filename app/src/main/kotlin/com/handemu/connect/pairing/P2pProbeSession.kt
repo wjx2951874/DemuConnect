@@ -2,6 +2,7 @@ package com.handemu.connect.pairing
 
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.InetSocketAddress
 import java.net.Inet4Address
 import java.net.InetAddress
 
@@ -15,6 +16,18 @@ import java.net.InetAddress
 class P2pProbeSession(socketCount: Int = 3) : AutoCloseable {
 
     data class Result(val hit: String?, val receivedAny: Boolean, val tried: Int)
+
+    /** 打通之后把这条 socket 交给隧道，别在 close() 里关掉。 */
+    private var winner: DatagramSocket? = null
+    private var winnerRemote: InetSocketAddress? = null
+    private var handedOff = false
+
+    fun takeTunnel(): Pair<DatagramSocket, InetSocketAddress>? {
+        val socket = winner ?: return null
+        val remote = winnerRemote ?: return null
+        handedOff = true
+        return socket to remote
+    }
 
     private val sockets: List<DatagramSocket> = (0 until socketCount.coerceAtLeast(1)).map {
         runCatching { DatagramSocket() }.getOrNull()
@@ -97,8 +110,11 @@ class P2pProbeSession(socketCount: Int = 3) : AutoCloseable {
                     val text = String(packet.data, 0, packet.length).trim()
                     when {
                         // 必须先判 punched：它同样以 "DEMU1 punch" 开头，顺序反了会永远判不出成功
-                        text.startsWith("DEMU1 punched") ->
+                        text.startsWith("DEMU1 punched") -> {
+                            winner = socket
+                            winnerRemote = InetSocketAddress(packet.address, packet.port)
                             return Result("${packet.address?.hostAddress}:${packet.port}", true, parsed.size)
+                        }
                         text.startsWith("DEMU1 punch") -> runCatching {
                             socket.send(
                                 DatagramPacket(replyPayload, replyPayload.size, packet.address, packet.port),
@@ -114,6 +130,10 @@ class P2pProbeSession(socketCount: Int = 3) : AutoCloseable {
     }
 
     override fun close() {
-        sockets.forEach { runCatching { it.close() } }
+        sockets.forEach { socket ->
+            // 被隧道接管的那条要继续用，不能关
+            if (handedOff && socket === winner) return@forEach
+            runCatching { socket.close() }
+        }
     }
 }
