@@ -139,6 +139,14 @@ object PairCrypto {
             verifier.verify(Base64.decode(signature, Base64.NO_WRAP))
         }.getOrDefault(false)
 
+    /** 供账户同步密钥封装复用；不暴露账户同步密钥本身。 */
+    fun deriveSecret(
+        ikm: ByteArray,
+        salt: ByteArray,
+        info: ByteArray,
+        length: Int = 32,
+    ): ByteArray = hkdf(ikm, salt, info, length)
+
     private fun hkdf(
         ikm: ByteArray,
         salt: ByteArray,

@@ -11,8 +11,8 @@ android {
         applicationId = "com.handemu.connect"
         minSdk = 24
         targetSdk = 35
-        versionCode = 41
-        versionName = "0.1.41"
+        versionCode = 42
+        versionName = "0.1.42"
     }
 
     buildFeatures {
@@ -76,6 +76,7 @@ dependencies {
     implementation("androidx.navigationevent:navigationevent-compose:1.2.0")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }
 
 kotlin {

@@ -1,0 +1,490 @@
+package com.handemu.connect.messages
+
+import android.content.Context
+import com.handemu.connect.account.DemuAccount
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+
+/** 消息中心展示项；所有正文都是在本机解密后的内容，不上传明文日志。 */
+enum class FlowKind { USER_TEXT, SMS, APP_NOTIFICATION, CLIPBOARD }
+
+data class FlowMessage(
+    val id: String,
+    val kind: FlowKind,
+    val sourceDeviceId: String,
+    val sourceName: String,
+    val occurredAt: Long,
+    val title: String = "",
+    val body: String = "",
+    val address: String = "",
+    val appPackage: String = "",
+    val own: Boolean = false,
+)
+
+data class MessageCenterState(
+    val loggedIn: Boolean = false,
+    val connection: String = "未登录",
+    val pending: Int = 0,
+    val needsKey: Boolean = false,
+    val deviceCount: Int = 0,
+    val lastSyncAt: Long = 0,
+    val error: String = "",
+)
+
+class MessageCenter(
+    private val context: Context,
+    private val account: DemuAccount,
+) {
+    private val prefs = context.getSharedPreferences("demu_message_center", Context.MODE_PRIVATE)
+    private val crypto = AccountMessageCrypto(context)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val client = OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).build()
+    private val _messages = MutableStateFlow(loadMessages())
+    val messages = _messages.asStateFlow()
+    private val _state = MutableStateFlow(MessageCenterState(pending = loadOutbox().size))
+    val state = _state.asStateFlow()
+    private var socket: WebSocket? = null
+    private var accountJob: kotlinx.coroutines.Job? = null
+    private var activeAccount = ""
+    private var directory = listOf<SyncDevice>()
+    private val lastNotification = mutableMapOf<String, String>()
+    private val publishLock = Any()
+    private val syncRequested = AtomicLong(0)
+    var onClipboard: ((text: String, eventId: String) -> Unit)? = null
+
+    init {
+        scope.launch {
+            account.state.collectLatest { state ->
+                accountJob?.cancel()
+                socket?.close(1000, "账户状态改变")
+                socket = null
+                activeAccount = ""
+                _state.value = MessageCenterState(
+                    loggedIn = state.loggedIn,
+                    connection = if (state.loggedIn) "正在连接" else "未登录",
+                    pending = loadOutbox().size,
+                )
+                if (state.loggedIn && state.accountId.isNotBlank()) {
+                    activeAccount = state.accountId
+                    accountJob = launch { runAccount(state.accountId) }
+                }
+            }
+        }
+    }
+
+    fun sendText(text: String) {
+        val clean = text.trim().take(8_000)
+        if (clean.isEmpty()) return
+        val id = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        val payload = JSONObject().put("type", FlowKind.USER_TEXT.name).put("text", clean)
+        // 本地群聊立即上屏；网络失败时密文留在待发队列，重连继续发送。
+        accept(payload, id, crypto.deviceId, crypto.deviceName, now, true)
+        enqueue(id, now, payload)
+        requestSync()
+    }
+
+    fun publishSms(stableId: String, address: String, body: String, occurredAt: Long) {
+        if (body.isBlank()) return
+        enqueue(
+            stableEventId("sms:$stableId"), occurredAt,
+            JSONObject().put("type", FlowKind.SMS.name)
+                .put("address", address.take(80))
+                .put("body", body.take(32_000)),
+        )
+        requestSync()
+    }
+
+    fun publishNotification(
+        notificationKey: String,
+        packageName: String,
+        appName: String,
+        title: String,
+        text: String,
+        occurredAt: Long,
+    ) {
+        if (packageName == context.packageName || (title.isBlank() && text.isBlank())) return
+        val fingerprint = "$title\n$text"
+        synchronized(lastNotification) {
+            if (lastNotification[notificationKey] == fingerprint) return
+            lastNotification[notificationKey] = fingerprint
+            if (lastNotification.size > 500) {
+                lastNotification.keys.take(100).forEach(lastNotification::remove)
+            }
+        }
+        enqueue(
+            stableEventId("notification:$notificationKey:$fingerprint"), occurredAt,
+            JSONObject().put("type", FlowKind.APP_NOTIFICATION.name)
+                .put("packageName", packageName.take(180))
+                .put("appName", appName.take(100))
+                .put("title", title.take(1_000))
+                .put("body", text.take(16_000)),
+        )
+        requestSync()
+    }
+
+    fun publishClipboard(text: String) {
+        if (text.isBlank()) return
+        enqueue(
+            UUID.randomUUID().toString(), System.currentTimeMillis(),
+            JSONObject().put("type", FlowKind.CLIPBOARD.name).put("text", text.take(32_000)),
+        )
+        requestSync()
+    }
+
+    fun refresh() = requestSync()
+
+    /** 设备列表移除后撤销云端成员资格并轮换密钥，阻止其读取后续消息。 */
+    suspend fun revokeDevice(deviceId: String) {
+        val accountId = activeAccount.ifBlank { return }
+        if (deviceId == crypto.deviceId) return
+        account.syncRequest(
+            "/api/sync/devices/$deviceId?sourceDeviceId=${crypto.deviceId}",
+            method = "DELETE",
+        )
+        crypto.rotateGroupKey(accountId)
+        refreshDirectory(accountId)
+        requestSync()
+    }
+
+    private fun requestSync() {
+        syncRequested.incrementAndGet()
+        socket?.close(1000, "立即同步")
+    }
+
+    private suspend fun runAccount(accountId: String) = supervisorScope {
+        launch {
+            var previousRequest = -1L
+            while (true) {
+                try {
+                    refreshDirectory(accountId)
+                    flushHolding(accountId)
+                    flushOutbox(accountId)
+                    pull(accountId)
+                    _state.value = _state.value.copy(error = "", pending = loadOutbox().size)
+                } catch (error: Exception) {
+                    _state.value = _state.value.copy(error = error.message ?: "同步失败")
+                }
+                val requested = syncRequested.get()
+                val wait = if (requested != previousRequest) 100L else 15_000L
+                previousRequest = requested
+                delay(wait)
+            }
+        }
+        launch {
+            while (true) {
+                try {
+                    if (directory.none { it.id == crypto.deviceId }) refreshDirectory(accountId)
+                    connectRealtime(accountId)
+                } catch (_: Exception) {
+                }
+                delay(3_000)
+            }
+        }
+    }
+
+    private suspend fun refreshDirectory(accountId: String) {
+        val ownKey = crypto.groupKey(accountId)
+        val ownVersion = crypto.currentVersion(accountId)
+        val selfShare = if (ownKey != null) {
+            JSONObject()
+                .put("keyVersion", ownVersion)
+                .put("envelope", crypto.wrapGroupKey(ownKey, SyncDevice(crypto.deviceId, crypto.deviceName, crypto.publicKey, null, 0), ownVersion))
+        } else null
+        val register = JSONObject()
+            .put("deviceId", crypto.deviceId)
+            .put("name", crypto.deviceName)
+            .put("publicKey", crypto.publicKey)
+            .also { if (selfShare != null) it.put("keyShare", selfShare) }
+        var response = account.syncRequest("/api/sync/register", "POST", register)
+        var devices = parseDevices(response)
+        if (crypto.groupKey(accountId) == null && devices.size == 1) {
+            val key = crypto.createGroupKey(accountId)
+            val self = devices.first { it.id == crypto.deviceId }
+            response = account.syncRequest(
+                "/api/sync/register", "POST", register.put(
+                    "keyShare", JSONObject().put("keyVersion", crypto.currentVersion(accountId))
+                        .put("envelope", crypto.wrapGroupKey(key, self, crypto.currentVersion(accountId))),
+                ),
+            )
+            devices = parseDevices(response)
+        }
+        directory = devices
+        val me = devices.firstOrNull { it.id == crypto.deviceId }
+        val keySource = devices.firstOrNull { it.id == me?.keySourceDeviceId }
+        if (me != null && me.keyShare != null && keySource != null &&
+            me.keyVersion >= crypto.currentVersion(accountId) &&
+            crypto.groupKey(accountId, me.keyVersion) == null
+        ) {
+            crypto.unwrapGroupKey(accountId, keySource, me.keyShare, me.keyVersion)
+        }
+        val key = crypto.groupKey(accountId)
+        val currentVersion = crypto.currentVersion(accountId)
+        val shares = JSONArray()
+        if (key != null) {
+            devices.filter { it.keyVersion < currentVersion }.forEach { target ->
+                shares.put(JSONObject()
+                    .put("targetDeviceId", target.id)
+                    .put("keyVersion", currentVersion)
+                    .put("envelope", crypto.wrapGroupKey(key, target, currentVersion)))
+            }
+        }
+        if (shares.length() > 0) {
+            response = account.syncRequest(
+                "/api/sync/key-shares", "POST",
+                JSONObject().put("deviceId", crypto.deviceId).put("shares", shares),
+            )
+            directory = parseDevices(response)
+        }
+        _state.value = _state.value.copy(
+            loggedIn = true,
+            deviceCount = directory.size,
+            needsKey = crypto.groupKey(accountId) == null,
+            connection = if (key == null) "等待同账户设备加密授权" else "已开启端到端加密",
+        )
+    }
+
+    private suspend fun flushOutbox(accountId: String) {
+        if (crypto.groupKey(accountId) == null) return
+        val pending = loadOutbox()
+        pending.forEach { item ->
+            val event = CipherEvent.fromJson(item)
+            account.syncRequest("/api/sync/events", "POST", event.toJson())
+            removeOutbox(event.eventId)
+        }
+        _state.value = _state.value.copy(pending = loadOutbox().size)
+    }
+
+    private suspend fun pull(accountId: String) {
+        if (crypto.groupKey(accountId) == null) return
+        var after = prefs.getLong(cursorName(accountId), 0)
+        while (true) {
+            val result = account.syncRequest("/api/sync/events?deviceId=${crypto.deviceId}&after=$after&limit=100")
+            val events = result.optJSONArray("events") ?: JSONArray()
+            for (index in 0 until events.length()) {
+                val event = CipherEvent.fromJson(events.getJSONObject(index))
+                processEvent(accountId, event)
+                after = maxOf(after, event.sequence)
+            }
+            prefs.edit().putLong(cursorName(accountId), after).apply()
+            _state.value = _state.value.copy(lastSyncAt = System.currentTimeMillis(), pending = loadOutbox().size)
+            if (events.length() < 100) break
+        }
+    }
+
+    private suspend fun connectRealtime(accountId: String) {
+        if (crypto.groupKey(accountId) == null) return
+        val token = account.syncToken() ?: return
+        val request = Request.Builder()
+            .url("wss://account.handemu.com/api/sync/realtime?deviceId=${crypto.deviceId}")
+            .header("Authorization", "Bearer $token")
+            .build()
+        val closed = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val webSocket = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                _state.value = _state.value.copy(connection = "实时同步中", error = "")
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                scope.launch {
+                    val message = runCatching { JSONObject(text) }.getOrNull() ?: return@launch
+                    val event = message.optJSONObject("event") ?: return@launch
+                    processEvent(accountId, CipherEvent.fromJson(event))
+                    pull(accountId)
+                }
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(code, reason)
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                closed.complete(Unit)
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                closed.complete(Unit)
+            }
+        })
+        socket = webSocket
+        try {
+            closed.await()
+        } finally {
+            if (socket === webSocket) socket = null
+        }
+    }
+
+    private suspend fun processEvent(accountId: String, event: CipherEvent) {
+        if (_messages.value.any { it.id == event.eventId }) return
+        val source = directory.firstOrNull { it.id == event.deviceId }
+            ?: run {
+                refreshDirectory(accountId)
+                directory.firstOrNull { it.id == event.deviceId }
+            }
+            ?: return
+        val payload = runCatching { crypto.open(accountId, event, source) }.getOrNull() ?: return
+        accept(payload, event.eventId, event.deviceId, source.name, event.createdAt, event.deviceId == crypto.deviceId)
+    }
+
+    private fun accept(
+        payload: JSONObject,
+        id: String,
+        sourceId: String,
+        sourceName: String,
+        occurredAt: Long,
+        own: Boolean,
+    ) {
+        val kind = runCatching { FlowKind.valueOf(payload.getString("type")) }.getOrNull() ?: return
+        val body = payload.optString(if (kind == FlowKind.USER_TEXT || kind == FlowKind.CLIPBOARD) "text" else "body")
+        val item = FlowMessage(
+            id = id,
+            kind = kind,
+            sourceDeviceId = sourceId,
+            sourceName = sourceName,
+            occurredAt = occurredAt,
+            title = payload.optString("title").ifBlank { payload.optString("appName") },
+            body = body,
+            address = payload.optString("address"),
+            appPackage = payload.optString("packageName"),
+            own = own,
+        )
+        val updated = (_messages.value.filterNot { it.id == id } + item)
+            .sortedBy { it.occurredAt }.takeLast(500)
+        _messages.value = updated
+        saveMessages(updated)
+        if (kind == FlowKind.CLIPBOARD && !own) onClipboard?.invoke(item.body, id)
+    }
+
+    private fun enqueue(id: String, occurredAt: Long, payload: JSONObject) {
+        synchronized(publishLock) {
+            if (loadOutbox().any { it.optString("eventId") == id }) return
+            val accountId = activeAccount.ifBlank { return }
+            // 还没拿到账户同步密钥时不能丢消息：先落本地待封存队列，拿到密钥后补加密。
+            val event = runCatching { crypto.seal(accountId, id, occurredAt, payload) }.getOrNull()
+            if (event == null) {
+                val hold = loadHolding().filterNot { it.optString("eventId") == id } + JSONObject()
+                    .put("eventId", id).put("occurredAt", occurredAt).put("payload", payload)
+                saveHolding(hold.takeLast(300))
+                return
+            }
+            val pending = loadOutbox() + event.toJson()
+            saveOutbox(pending.takeLast(500))
+        }
+    }
+
+    /** 密钥到位或切换账户后，把待封存事件补加密进 outbox。 */
+    private fun flushHolding(accountId: String) {
+        synchronized(publishLock) {
+            val holding = loadHolding()
+            if (holding.isEmpty()) return
+            val remaining = mutableListOf<JSONObject>()
+            val sealed = mutableListOf<JSONObject>()
+            holding.forEach { item ->
+                val event = runCatching {
+                    crypto.seal(
+                        accountId,
+                        item.optString("eventId"),
+                        item.optLong("occurredAt"),
+                        item.optJSONObject("payload") ?: JSONObject(),
+                    )
+                }.getOrNull()
+                if (event == null) remaining += item else sealed += event.toJson()
+            }
+            if (sealed.isEmpty()) return
+            saveHolding(remaining)
+            saveOutbox((loadOutbox() + sealed).takeLast(500))
+        }
+    }
+
+    private fun loadHolding(): List<JSONObject> = parseArray(prefs.getString("holding", null))
+    private fun saveHolding(items: List<JSONObject>) {
+        prefs.edit().putString("holding", JSONArray(items).toString()).apply()
+        _state.value = _state.value.copy(pending = loadOutbox().size + items.size)
+    }
+
+    private fun removeOutbox(id: String) {
+        synchronized(publishLock) {
+            saveOutbox(loadOutbox().filterNot { it.optString("eventId") == id })
+        }
+    }
+
+    private fun stableEventId(value: String): String =
+        UUID.nameUUIDFromBytes(value.toByteArray(Charsets.UTF_8)).toString()
+
+    private fun parseDevices(json: JSONObject): List<SyncDevice> {
+        val array = json.optJSONArray("devices") ?: JSONArray()
+        return buildList {
+            for (index in 0 until array.length()) {
+                val item = array.getJSONObject(index)
+                add(SyncDevice(
+                    id = item.getString("deviceId"), name = item.optString("name", "Android 设备"),
+                    publicKey = item.getString("publicKey"),
+                    keyShare = item.optString("keyShare").takeIf { it.isNotBlank() && it != "null" },
+                    keyVersion = item.optInt("keyVersion", 0),
+                    keySourceDeviceId = item.optString("keySourceDeviceId").takeIf { it.isNotBlank() && it != "null" },
+                ))
+            }
+        }
+    }
+
+    private fun loadOutbox(): List<JSONObject> = parseArray(prefs.getString("outbox", null))
+    private fun saveOutbox(items: List<JSONObject>) {
+        prefs.edit().putString("outbox", JSONArray(items).toString()).apply()
+        _state.value = _state.value.copy(pending = items.size)
+    }
+
+    private fun loadMessages(): List<FlowMessage> = parseArray(prefs.getString("messages", null)).mapNotNull { json ->
+        runCatching {
+            FlowMessage(
+                id = json.getString("id"), kind = FlowKind.valueOf(json.getString("kind")),
+                sourceDeviceId = json.getString("sourceDeviceId"), sourceName = json.optString("sourceName"),
+                occurredAt = json.getLong("occurredAt"), title = json.optString("title"),
+                body = json.optString("body"), address = json.optString("address"),
+                appPackage = json.optString("appPackage"), own = json.optBoolean("own"),
+            )
+        }.getOrNull()
+    }
+
+    private fun saveMessages(items: List<FlowMessage>) {
+        val array = JSONArray()
+        items.forEach { item ->
+            array.put(JSONObject().put("id", item.id).put("kind", item.kind.name)
+                .put("sourceDeviceId", item.sourceDeviceId).put("sourceName", item.sourceName)
+                .put("occurredAt", item.occurredAt).put("title", item.title)
+                .put("body", item.body).put("address", item.address)
+                .put("appPackage", item.appPackage).put("own", item.own))
+        }
+        prefs.edit().putString("messages", array.toString()).apply()
+    }
+
+    private fun parseArray(raw: String?): List<JSONObject> {
+        val array = runCatching { JSONArray(raw ?: "[]") }.getOrDefault(JSONArray())
+        return buildList { for (index in 0 until array.length()) add(array.getJSONObject(index)) }
+    }
+
+    private fun cursorName(accountId: String) = "cursor_$accountId"
+
+    fun close() {
+        socket?.close(1000, null)
+        client.dispatcher.executorService.shutdown()
+        scope.cancel()
+    }
+}

@@ -31,6 +31,8 @@ class DemuApp : Application() {
         private set
     lateinit var smsSync: SmsSyncManager
         private set
+    lateinit var messageCenter: com.handemu.connect.messages.MessageCenter
+        private set
     lateinit var privilege: PrivilegeManager
         private set
     lateinit var screen: ScreenMirrorManager
@@ -46,8 +48,15 @@ class DemuApp : Application() {
             account.state.value.accountId.ifBlank { "local" }
         }
         transfers = FileTransferManager(this, pairing)
+        messageCenter = com.handemu.connect.messages.MessageCenter(this, account)
         clipboardSync = ClipboardSyncManager(this, pairing)
-        smsSync = SmsSyncManager(this, pairing)
+        clipboardSync.cloudSync = messageCenter::publishClipboard
+        clipboardSync.cloudActive = { account.state.value.loggedIn }
+        messageCenter.onClipboard = { text, eventId ->
+            clipboardSync.applyRemoteClipboard(text, eventId)
+        }
+        smsSync = SmsSyncManager(this, pairing, messageCenter::publishSms)
+        smsSync.start()
         privilege = PrivilegeManager(this)
         screen = ScreenMirrorManager(this, pairing, privilege)
         pairing.start()
