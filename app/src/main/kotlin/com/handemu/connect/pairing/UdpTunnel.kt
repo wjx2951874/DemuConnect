@@ -39,7 +39,7 @@ class UdpTunnel(
         private const val MAX_RETRY = 6
     }
 
-    private class Channel {
+    internal class Channel {
         val incoming = LinkedBlockingQueue<ByteArray>()
         val sendQueue = ConcurrentHashMap<Int, Segment>()
         val sendLock = Any()
@@ -50,7 +50,7 @@ class UdpTunnel(
         @Volatile var finSent = false
     }
 
-    private class Segment(val bytes: ByteArray, val sentAt: Long, var tries: Int)
+    internal class Segment(val bytes: ByteArray, val sentAt: Long, var tries: Int)
 
     private val channels = ConcurrentHashMap<Int, Channel>()
     private val running = AtomicBoolean(true)
@@ -69,12 +69,12 @@ class UdpTunnel(
     fun isAlive(): Boolean = running.get() && System.currentTimeMillis() - lastReceive < 30_000
 
     /** 开一条逻辑字节流，返回伪装成 Socket 的句柄，现有代码不用改。 */
-    fun openChannel(id: Int): TunnelSocket {
+    internal fun openChannel(id: Int): TunnelSocket {
         val channel = channels.getOrPut(id) { Channel() }
         return TunnelSocket(this, id, channel)
     }
 
-    fun channelOf(id: Int): Channel? = channels[id]
+    private fun channelOf(id: Int): Channel? = channels[id]
 
     fun closeChannel(id: Int) {
         val channel = channels[id] ?: return
@@ -256,7 +256,7 @@ class UdpTunnel(
     }
 
     /** 让现有基于 Socket 的代码直接跑在这条通道上。 */
-    class TunnelSocket(
+    internal class TunnelSocket(
         private val tunnel: UdpTunnel,
         private val channelId: Int,
         private val channel: UdpTunnel.Channel,

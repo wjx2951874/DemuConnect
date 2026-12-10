@@ -26,6 +26,13 @@ import java.util.concurrent.atomic.AtomicLong
 /** 消息中心展示项；所有正文都是在本机解密后的内容，不上传明文日志。 */
 enum class FlowKind { USER_TEXT, SMS, APP_NOTIFICATION, CLIPBOARD }
 
+/** 剪贴板去重窗口：同一段内容 10 分钟内只算一条。 */
+private const val ClipboardWindow = 10 * 60_000L
+
+private fun clipboardHash(text: String): String =
+    java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
+        .take(8).joinToString("") { "%02x".format(it) }
+
 data class FlowMessage(
     val id: String,
     val kind: FlowKind,
@@ -70,8 +77,11 @@ class MessageCenter(
     private var activeAccount = ""
     private var directory = listOf<SyncDevice>()
     private val lastNotification = mutableMapOf<String, String>()
+    private val recentClipboard = mutableMapOf<String, Long>()
     private val publishLock = Any()
     private val syncRequested = AtomicLong(0)
+    /** 有新消息要发/要收时立刻叫醒同步循环，不用等下一轮 15 秒。 */
+    private val syncSignal = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
     var onClipboard: ((text: String, eventId: String) -> Unit)? = null
 
     init {
@@ -148,10 +158,19 @@ class MessageCenter(
     }
 
     fun publishClipboard(text: String) {
-        if (text.isBlank()) return
+        val clean = text.trim()
+        // 单字符抖动（"1"、"%") 是输入法和广告 SDK 干的，不进群聊。
+        if (clean.length < 2) return
+        val hash = clipboardHash(clean)
+        val now = System.currentTimeMillis()
+        synchronized(recentClipboard) {
+            recentClipboard.entries.removeAll { now - it.value > ClipboardWindow }
+            if (recentClipboard.containsKey(hash)) return
+            recentClipboard[hash] = now
+        }
         enqueue(
             UUID.randomUUID().toString(), System.currentTimeMillis(),
-            JSONObject().put("type", FlowKind.CLIPBOARD.name).put("text", text.take(32_000)),
+            JSONObject().put("type", FlowKind.CLIPBOARD.name).put("text", clean.take(32_000)),
         )
         requestSync()
     }
@@ -173,6 +192,7 @@ class MessageCenter(
 
     private fun requestSync() {
         syncRequested.incrementAndGet()
+        syncSignal.trySend(Unit)
         socket?.close(1000, "立即同步")
     }
 
@@ -195,9 +215,14 @@ class MessageCenter(
                     }
                 }
                 val requested = syncRequested.get()
-                val wait = if (requested != previousRequest) 100L else 15_000L
-                previousRequest = requested
-                delay(wait)
+                // 有实时通道时 15 秒兜底；没连上实时通道时 4 秒轮一次，避免“发出去要等十几秒”。
+                val fallback = if (socket != null) 15_000L else 4_000L
+                if (requested != previousRequest) {
+                    previousRequest = requested
+                    delay(100L)
+                } else {
+                    kotlinx.coroutines.withTimeoutOrNull(fallback) { syncSignal.receive() }
+                }
             }
         }
         launch {
@@ -312,6 +337,8 @@ class MessageCenter(
         val webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 _state.value = _state.value.copy(connection = "实时同步中", error = "")
+                // 连上就把断线期间漏掉的事件补回来，不用等下一轮兜底轮询。
+                scope.launch { runCatching { pull(accountId) } }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -378,8 +405,15 @@ class MessageCenter(
             icon = payload.optString("icon"),
             own = own,
         )
-        val updated = (_messages.value.filterNot { it.id == id } + item)
-            .sortedBy { it.occurredAt }.takeLast(500)
+        var updated = _messages.value.filterNot { it.id == id } + item
+        if (kind == FlowKind.CLIPBOARD) {
+            // 剪贴板是“当前状态”而不是聊天记录：同一内容只保留最新一条。
+            val cutoff = occurredAt - ClipboardWindow
+            updated = updated.filterNot {
+                it.id != id && it.kind == FlowKind.CLIPBOARD && it.body == body && it.occurredAt >= cutoff
+            }
+        }
+        updated = updated.sortedBy { it.occurredAt }.takeLast(500)
         _messages.value = updated
         saveMessages(updated)
         if (kind == FlowKind.CLIPBOARD && !own) onClipboard?.invoke(item.body, id)
