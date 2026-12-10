@@ -93,6 +93,7 @@ import com.handemu.connect.transfer.IncomingFileOffer
 import com.handemu.connect.sync.SyncedCode
 import com.handemu.connect.sync.SyncedSms
 import com.handemu.connect.pairing.PairingManager
+import com.handemu.connect.pairing.PeerPermission
 import com.handemu.connect.privilege.PrivilegeChannel
 import com.handemu.connect.privilege.PrivilegeState
 import com.handemu.connect.privilege.ShizukuRequestResult
@@ -203,6 +204,8 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     val remoteInfos by pairing.remoteInfo.collectAsState()
     val connectedPeers by pairing.connected.collectAsState()
     val linkModes by pairing.linkModes.collectAsState()
+    val peerGrants by pairing.peerGrants.collectAsState()
+    val grants by pairing.grants.collectAsState()
     val relayOnline by pairing.relayReachable.collectAsState()
     val linkStatus by pairing.linkStatus.collectAsState()
     val selfRelay by pairing.selfRelay.collectAsState()
@@ -470,6 +473,11 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                                         }
                                     }.start()
                                 }
+                            },
+                            grants = grants[peer.id] ?: PeerPermission.defaults(),
+                            peerGrants = peerGrants[peer.id] ?: PeerPermission.defaults(),
+                            onGrantChange = { permission, allowed ->
+                                pairing.setAllowed(peer.id, permission, allowed)
                             },
                             onDelete = {
                                 pairing.removePeer(peer.id)

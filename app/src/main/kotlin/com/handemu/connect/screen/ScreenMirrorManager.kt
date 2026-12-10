@@ -8,6 +8,7 @@ import android.view.Surface
 import com.handemu.connect.DLog
 import com.handemu.connect.pairing.LinkMode
 import com.handemu.connect.pairing.PairingManager
+import com.handemu.connect.pairing.PeerPermission
 import com.handemu.connect.privilege.PrivilegeManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -44,6 +45,8 @@ data class ScreenUiState(
     val message: String = "",
     val error: String = "",
     val audioEnabled: Boolean = true,
+    /** 对端是否允许本机注入触摸：false 时界面只显示画面，不再把手势发出去。 */
+    val canControl: Boolean = true,
     val sharingPeerId: String = "",
     val sharingMessage: String = "",
 )
@@ -68,6 +71,42 @@ class ScreenMirrorManager(
 
     init {
         pairing.addLinkMessageHandler { peerId, message -> onMessage(peerId, message) }
+        // 本机关掉某台设备的权限：正在进行的共享/控制当场中断，不等下一次操作失败。
+        pairing.addLocalGrantsListener { peerId, grants ->
+            if (!grants.contains(PeerPermission.Mirror)) {
+                source?.takeIf { it.peerId == peerId }?.let {
+                    closeSource(it, "已关闭该设备的屏幕共享权限", notify = true)
+                }
+            }
+            if (!grants.contains(PeerPermission.Control)) {
+                source?.takeIf { it.peerId == peerId }?.let { session ->
+                    session.streams.remove("control")?.let { runCatching { it.close() } }
+                    if (session.inputPermissionReported) {
+                        pairing.sendToPeer(
+                            peerId,
+                            JSONObject().put("type", "SCREEN_NOTICE").put("id", session.id)
+                                .put("message", "对端已关闭远程控制，请改用「仅观看」"),
+                        )
+                    }
+                }
+            }
+        }
+        // 对方在我们正看屏幕的时候关掉「远程控制」：立刻停手，别让用户以为点了没反应。
+        pairing.addPeerGrantsListener { peerId, grants ->
+            val current = viewer ?: return@addPeerGrantsListener
+            if (current.peerId != peerId) return@addPeerGrantsListener
+            if (!grants.contains(PeerPermission.Mirror)) {
+                failViewer(current.generation, "对方已关闭屏幕共享")
+                return@addPeerGrantsListener
+            }
+            if (grants.contains(PeerPermission.Control)) return@addPeerGrantsListener
+            if (!current.allowControl) return@addPeerGrantsListener
+            // 只停控制，不拆会话：画面继续看，控制通道留着空转即可。
+            current.allowControl = false
+            current.control = null
+            _state.update { it.copy(canControl = false, message = "对方已关闭远程控制，当前仅可观看") }
+            DLog.i(context, "control revoked peer=$peerId")
+        }
         pairing.addLinkDisconnectedListener { peerId ->
             source?.takeIf { it.peerId == peerId }?.let { closeSource(it, "设备连接已断开，共享已停止") }
             viewer?.takeIf { it.peerId == peerId }?.let { resumeViewer(it.peerId, _state.value.deviceName, it.generation) }
@@ -369,6 +408,7 @@ class ScreenMirrorManager(
                 if (message.optString("id") != current.id || peerId != current.peerId) return
                 current.token = message.optString("token")
                 current.supportsAudio = message.optBoolean("audio", false)
+                current.allowControl = message.optBoolean("control", true)
                 if (current.token.isBlank()) {
                     failViewer(current.generation, "对方未返回有效的连接凭证")
                     return
@@ -411,6 +451,12 @@ class ScreenMirrorManager(
                 .put("message", "请把两台设备都更新到最新版本"))
             return
         }
+        // 「能看」和「能控」是两件事：这里先卡能不能看，控在下面 SCREEN_READY 里单独回。
+        if (!pairing.isAllowed(peerId, PeerPermission.Mirror)) {
+            pairing.sendToPeer(peerId, JSONObject().put("type", "SCREEN_ERROR").put("id", message.optString("id"))
+                .put("message", "对方未允许查看本机屏幕"))
+            return
+        }
         val readiness = privilege.awaitReady()
         if (!readiness.ok) {
             pairing.sendToPeer(peerId, JSONObject().put("type", "SCREEN_ERROR").put("id", message.optString("id"))
@@ -445,7 +491,8 @@ class ScreenMirrorManager(
             if (source != newSource) return
             pairing.sendToPeer(peerId, JSONObject().put("type", "SCREEN_READY").put("id", id)
                 .put("token", newSource.token)
-                .put("version", SERVER_VERSION).put("audio", Build.VERSION.SDK_INT >= 30))
+                .put("version", SERVER_VERSION).put("audio", Build.VERSION.SDK_INT >= 30)
+                .put("control", pairing.isAllowed(peerId, PeerPermission.Control)))
             _state.update { it.copy(sharingMessage = "对方正在查看和控制本机屏幕") }
         } catch (t: Throwable) {
             val exception = "${t.javaClass.simpleName}: ${t.message ?: "无异常消息"}"
@@ -594,6 +641,12 @@ class ScreenMirrorManager(
         if (kind !in listOf("video", "audio", "control")) {
             remote.close(); return true
         }
+        // 兜底：就算对方无视 SCREEN_READY 里的 control=false 硬开控制通道，这里也不放行。
+        if (kind == "control" && !pairing.isAllowed(session.peerId, PeerPermission.Control)) {
+            DLog.i(context, "control stream denied peer=${session.peerId}")
+            runCatching { remote.close() }
+            return true
+        }
         // 同一种流重连（链路从局域网升到 P2P、网络切换后重接管）是正常操作：
         // 以前 pending 只加不减，第二回就被当重复通道关掉，对方只能看到“连接被关闭”。
         session.streams.put(kind, remote)?.let { stale ->
@@ -627,13 +680,15 @@ class ScreenMirrorManager(
      * 链路刚从局域网升到 P2P 的那一刻，对端可能正在换通道，第一次大概率会被关掉，
      * 所以这里自己再试一次，别把“连接被关闭”直接甩给用户。
      */
-    private suspend fun openStreams(session: ViewerSession): Triple<Socket, Socket?, Socket> {
+    private suspend fun openStreams(session: ViewerSession): Triple<Socket, Socket?, Socket?> {
         var last: Throwable? = null
         repeat(2) { attempt ->
             try {
                 val video = connectStream(session, "video")
                 val audio = if (session.supportsAudio) connectStream(session, "audio") else null
-                val control = connectStream(session, "control")
+                // 对方没允许远程控制时根本不建控制通道：建了也只会被对方立刻关掉，
+                // 表现为「连接被关闭」这种莫名其妙的错误。
+                val control = if (session.allowControl) connectStream(session, "control") else null
                 return Triple(video, audio, control)
             } catch (t: Throwable) {
                 last = t
@@ -697,12 +752,15 @@ class ScreenMirrorManager(
         try {
             val (video, audio, control) = openStreams(session)
             if (viewer != session) return
-            session.control = ControlSender(control.getOutputStream()) { error ->
-                if (viewer == session) failViewer(session.generation, "远程触摸通道失败：$error")
+            if (control != null) {
+                session.control = ControlSender(control.getOutputStream()) { error ->
+                    if (viewer == session) failViewer(session.generation, "远程触摸通道失败：$error")
+                }
             }
-            scope.launch {
+            val controlSocket = control
+            if (controlSocket != null) scope.launch {
                 try {
-                    ControlReceiver(control.getInputStream()) { accepted ->
+                    ControlReceiver(controlSocket.getInputStream()) { accepted ->
                         if (viewer != session) return@ControlReceiver
                         session.touchAck.incrementAndGet()
                         DLog.i(context, "touch injection accepted=$accepted")
@@ -720,7 +778,13 @@ class ScreenMirrorManager(
                     preparing = false,
                     connected = true,
                     audioEnabled = session.supportsAudio,
-                    message = if (session.supportsAudio) "画面已连接，正在接通声音…" else "画面已连接 · 对端系统不支持音频捕获",
+                    canControl = session.allowControl,
+                    message = when {
+                        !session.allowControl && session.supportsAudio -> "画面已连接，正在接通声音 · 对方未允许控制"
+                        !session.allowControl -> "画面已连接 · 对方未允许远程控制"
+                        session.supportsAudio -> "画面已连接，正在接通声音…"
+                        else -> "画面已连接 · 对端系统不支持音频捕获"
+                    },
                 )
             }
             if (audio != null) {
@@ -741,7 +805,14 @@ class ScreenMirrorManager(
                 onSize = { w, h -> if (viewer == session) _state.update { it.copy(width = w, height = h) } },
                 onFrame = {
                     if (viewer == session && !session.firstFrame.getAndSet(true)) {
-                        _state.update { it.copy(connected = true, preparing = false, message = "实时画面 · 支持点击和滑动") }
+                        _state.update {
+                            it.copy(
+                                connected = true,
+                                preparing = false,
+                                message = if (session.allowControl) "实时画面 · 支持点击和滑动"
+                                else "实时画面 · 对方未允许控制，仅可观看",
+                            )
+                        }
                     }
                 },
                 onError = { error -> if (viewer == session) failViewer(session.generation, "画面连接中断：$error") })
@@ -832,6 +903,8 @@ class ScreenMirrorManager(
         val touchSent = AtomicLong()
         val touchAck = AtomicLong()
         val sockets = Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
+        /** 对端是否允许本机注入触摸/按键（SCREEN_READY 里回传，默认允许）。 */
+        @Volatile var allowControl: Boolean = true
         @Volatile var control: ControlSender? = null
         @Volatile var audio: AudioPlayer? = null
         @Volatile var video: VideoDecoder? = null

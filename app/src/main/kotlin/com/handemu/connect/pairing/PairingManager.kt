@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.BufferedWriter
@@ -65,6 +66,13 @@ class PairingManager(
 
     private val identity = DeviceIdentity(context)
     private val store = PeerStore(context)
+    private val permissions = PeerPermissionStore(context)
+    /** 本机对每台设备的授权（权威值，只有它能决定「允不允许」）。 */
+    private val _grants = MutableStateFlow(permissions.loadAll())
+    val grants = _grants.asStateFlow()
+    /** 对端上报给我的授权（只用于界面提示「本机能不能对他做某事」）。 */
+    private val _peerGrants = MutableStateFlow<Map<String, Set<PeerPermission>>>(emptyMap())
+    val peerGrants = _peerGrants.asStateFlow()
     private val _state = MutableStateFlow(PairingUiState())
     val state = _state.asStateFlow()
     private val _peers = MutableStateFlow(store.load())
@@ -205,6 +213,68 @@ class PairingManager(
 
     fun connectedPeers(): List<String> = links.keys.toList()
 
+    /** 对方能不能对我做这件事。只有这个判断有权威性，功能入口和协议拦截都走它。 */
+    fun isAllowed(peerId: String, permission: PeerPermission): Boolean =
+        _grants.value[peerId]?.contains(permission) ?: permission.defaultGranted
+
+    /** 我能不能对对方做这件事（读对端上报的授权，仅用于界面提示）。 */
+    fun canUse(peerId: String, permission: PeerPermission): Boolean =
+        _peerGrants.value[peerId]?.contains(permission) ?: permission.defaultGranted
+
+    fun grantOf(peerId: String): Set<PeerPermission> =
+        _grants.value[peerId] ?: PeerPermission.defaults()
+
+    fun setAllowed(peerId: String, permission: PeerPermission, allowed: Boolean) {
+        val current = grantOf(peerId).toMutableSet()
+        if (allowed) current += permission else current -= permission
+        permissions.save(peerId, current)
+        _grants.update { it + (peerId to current.toSet()) }
+        // 立刻把新授权推给对方：对方界面上的入口要紧跟着变灰/变亮，不能等下次握手。
+        pushGrants(peerId)
+        // 本机也要当场响应：刚关掉的权限，正在进行的会话必须立刻中断。
+        localGrantListeners.toList().forEach { listener ->
+            runCatching { listener(peerId, current.toSet()) }
+        }
+        trace(
+            peerId,
+            "权限",
+            if (allowed) "允许「${permission.title}」" else "关闭「${permission.title}」",
+        )
+    }
+
+    private fun grantsPayload(peerId: String): JSONArray =
+        PeerPermission.toArray(grantOf(peerId))
+
+    private fun pushGrants(peerId: String) {
+        runCatching {
+            sendToPeer(peerId, JSONObject().put("type", "GRANTS").put("grants", grantsPayload(peerId)))
+        }
+    }
+
+    private fun applyPeerGrants(peerId: String, array: JSONArray?) {
+        if (array == null) return
+        val parsed = PeerPermission.parse(array)
+        if (_peerGrants.value[peerId] == parsed) return
+        _peerGrants.update { it + (peerId to parsed) }
+        // 对方收紧了权限（比如关掉了远程控制），正在进行的控制要立刻停，不能靠超时。
+        peerGrantListeners.toList().forEach { listener ->
+            runCatching { listener(peerId, parsed) }
+        }
+    }
+
+    private val peerGrantListeners = java.util.concurrent.CopyOnWriteArrayList<(String, Set<PeerPermission>) -> Unit>()
+
+    fun addPeerGrantsListener(listener: (String, Set<PeerPermission>) -> Unit) {
+        peerGrantListeners += listener
+    }
+
+    private val localGrantListeners = java.util.concurrent.CopyOnWriteArrayList<(String, Set<PeerPermission>) -> Unit>()
+
+    /** 本机改了某台设备的授权：正在进行的投屏/控制要据此立刻收尾。 */
+    fun addLocalGrantsListener(listener: (String, Set<PeerPermission>) -> Unit) {
+        localGrantListeners += listener
+    }
+
     fun loadPeers(): List<PairedPeer> = _peers.value
 
     /** 只把“别的设备”端上界面：本机自己被云端表带进来过一次，看起来像一台离线设备。 */
@@ -215,6 +285,11 @@ class PairingManager(
     fun removePeer(peerId: String) {
         links.remove(peerId)?.close()
         store.remove(peerId)
+        // 设备解绑了就必须把授权一起抹掉：否则下次同一台设备重新配对，
+        // 会连「远程控制」这种一次性授权也一起继承过来。
+        permissions.clear(peerId)
+        _grants.update { it - peerId }
+        _peerGrants.update { it - peerId }
         discovered.remove(peerId)
         _connected.value = _connected.value - peerId
         reloadPeers()
@@ -1262,7 +1337,7 @@ class PairingManager(
         presenceConn?.let { runCatching { it.close() } }
         presenceConn = null
         store.load().forEach { peer ->
-            runCatching { sendToPeer(peer.id, localInfoPayload()) }
+            runCatching { sendToPeer(peer.id, localInfoPayload(peer.id)) }
             runCatching { connectNow(peer) }
         }
     }
@@ -1530,6 +1605,9 @@ class PairingManager(
         scope.launch {
             delay(150)
             requestDeviceInfo(peerId)
+            // 链路一建立就把授权互推一次：对方界面上的「发送文件 / 屏幕控制」入口
+            // 应该立刻变灰或变亮，而不是等 15 秒一轮的 INFO_REQ 才更新。
+            pushGrants(peerId)
         }
         if (!isTunneled(socket)) scope.launch { keepStandby(peerId) }
         scope.launch { delay(3_000); runP2pProbe(peerId) }
@@ -1554,9 +1632,10 @@ class PairingManager(
                     val message = runCatching { JSONObject(line) }.getOrNull() ?: continue
                     when (message.optString("type")) {
                         "PING" -> session.send(JSONObject().put("type", "PONG"))
-                        "INFO_REQ" -> session.send(localInfoPayload())
+                        "INFO_REQ" -> session.send(localInfoPayload(peerId))
                         "INFO_RES" -> {
                             applyRemoteInfo(peerId, message)
+                            applyPeerGrants(peerId, message.optJSONArray("grants"))
                             rememberAddress(peerId, message.optString("ip6"), message.optInt("port6"))
                             // 顺手把对方报的局域网地址落库：它换 Wi-Fi 之后旧地址就废了，
                             // 不更新的话“当场切局域网”会一直拨到一个打不通的地址。
@@ -1572,6 +1651,7 @@ class PairingManager(
                             // 对方刚报了自己的局域网地址：统一重估一次，必要时当场切过去。
                             rethinkLink(peerId, "对方上报网络地址")
                         }
+                        "GRANTS" -> applyPeerGrants(peerId, message.optJSONArray("grants"))
                         else -> linkMessageHandlers.forEach { handler ->
                             runCatching { handler(peerId, message) }
                                 .onFailure { DLog.i(context, "link handler failed: ${it.message}") }
@@ -1710,7 +1790,7 @@ class PairingManager(
         }
     }
 
-    private fun localInfoPayload(): JSONObject {
+    private fun localInfoPayload(peerId: String): JSONObject {
         val batteryManager = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
         val battery = batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 0
         val charging = batteryManager?.isCharging ?: false
@@ -1740,6 +1820,9 @@ class PairingManager(
             .put("deviceModel", identity.modelName)
             .put("brand", android.os.Build.BRAND)
             .put("sdk", android.os.Build.VERSION.SDK_INT)
+            // 顺带上报本机对这台设备的授权：对端据此把用不了的入口提前变灰，
+            // 而不是点下去再等一个拒绝。
+            .put("grants", grantsPayload(peerId))
     }
 
     private fun rememberAddress(peerId: String, ip6: String, port6: Int) {
