@@ -276,9 +276,16 @@ class PrivilegeManager(private val context: Context) {
             }
             var last = ExecResult(-1, "没有可用的提权通道", null)
             for (channel in order) {
-                if (!_state.value.ready(channel)) continue
+                // Shizuku 必须先有 Binder + 授权；Root 则直接实测 su。
+                // rootAvailable 只是 UI 缓存，绝不能作为执行门禁，否则一次历史失败
+                // 或 Shizuku 中途失效都会把已授权的 KernelSU 错误排除。
+                if (channel == PrivilegeChannel.Shizuku && !_state.value.ready(channel)) continue
                 val result = runCommand(command, timeoutMs, channel)
                 if (result.ok) {
+                    if (channel == PrivilegeChannel.Root) {
+                        prefs.edit().putBoolean(KEY_ROOT_OK, true).putBoolean(KEY_ROOT_CHECKED, true).apply()
+                        _state.update { it.copy(rootAvailable = true, rootChecked = true) }
+                    }
                     _state.update { it.copy(active = channel, lastMessage = "") }
                     return@withContext result
                 }
@@ -308,13 +315,17 @@ class PrivilegeManager(private val context: Context) {
         }
         var error = "没有可用的提权通道"
         for (channel in order) {
-            if (!_state.value.ready(channel)) continue
+            if (channel == PrivilegeChannel.Shizuku && !_state.value.ready(channel)) continue
             try {
                 val process = when (channel) {
                     PrivilegeChannel.Shizuku ->
                         rikka.shizuku.DemuShizukuExec.newProcess(arrayOf("sh", "-c", command))
                     PrivilegeChannel.Root -> ProcessBuilder("su", "-c", command)
                         .redirectErrorStream(true).start()
+                }
+                if (channel == PrivilegeChannel.Root) {
+                    prefs.edit().putBoolean(KEY_ROOT_OK, true).putBoolean(KEY_ROOT_CHECKED, true).apply()
+                    _state.update { it.copy(rootAvailable = true, rootChecked = true) }
                 }
                 _state.update { it.copy(active = channel) }
                 return PrivilegedProcess(process, channel)
