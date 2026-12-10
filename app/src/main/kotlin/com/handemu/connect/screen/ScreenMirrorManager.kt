@@ -99,7 +99,9 @@ class ScreenMirrorManager(
     }
 
     fun attachSurface(value: Surface?) {
-        surface.set(value)
+        val previous = surface.getAndSet(value)
+        if (value != null) viewer?.video?.updateSurface(value)
+        if (previous != null && previous !== value) runCatching { previous.release() }
         synchronized(surface) { (surface as Object).notifyAll() }
         // 从后台返回会重建 TextureView；已有会话断掉时自动重新发起一次，不需要手动重进设备。
         if (value != null && viewer == null && _state.value.error.isNotBlank() && _state.value.peerId.isNotBlank()) {
@@ -122,6 +124,15 @@ class ScreenMirrorManager(
         val width = _state.value.width
         val height = _state.value.height
         session.control?.touch(action, x, y, width, height, pointerId)
+        if (action == 0) {
+            val sequence = session.touchSent.incrementAndGet()
+            scope.launch {
+                delay(1500)
+                if (viewer == session && session.touchAck.get() < sequence) {
+                    _state.update { it.copy(message = "触摸已发送，但服务端尚未确认") }
+                }
+            }
+        }
     }
 
     fun sendKey(keyCode: Int) {
@@ -220,7 +231,7 @@ class ScreenMirrorManager(
         val path = "$directory/scrcpy-server-v$SERVER_VERSION.jar"
         val asset = context.assets.open(ASSET_PATH).use { it.readBytes() }
         val check = privilege.exec("mkdir -p '$directory' && sha256sum '$path'", 10_000)
-        val expected = "764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536"
+        val expected = "e7b407a8e6156f3dd81c59f9c11f3b14e3ca5365498f1acca20f9fce028c5885"
         if (!check.ok || !check.output.startsWith(expected)) {
             _state.update { it.copy(sharingMessage = "首次使用：正在部署屏幕服务…") }
             val deploy = privilege.openProcess("mkdir -p '$directory' && cat > '$path' && chmod 644 '$path'")
@@ -365,6 +376,21 @@ class ScreenMirrorManager(
             session.control = ControlSender(control.getOutputStream()) { error ->
                 if (viewer == session) failViewer(session.generation, "远程触摸通道失败：$error")
             }
+            scope.launch {
+                try {
+                    ControlReceiver(control.getInputStream()) { accepted ->
+                        if (viewer != session) return@ControlReceiver
+                        session.touchAck.incrementAndGet()
+                        DLog.i(context, "touch injection accepted=$accepted")
+                        _state.update {
+                            if (accepted) it.copy(message = "对端系统已接收触摸")
+                            else it.copy(error = "对端系统拒绝触摸注入，请检查高级权限")
+                        }
+                    }.run()
+                } catch (_: Throwable) {
+                    // 主动停止或断开时关闭输入流会退出读取循环。
+                }
+            }
             _state.update {
                 it.copy(
                     preparing = false,
@@ -474,6 +500,8 @@ class ScreenMirrorManager(
         val accepted = CompletableDeferred<Boolean>()
         val running = AtomicBoolean(true)
         val firstFrame = AtomicBoolean(false)
+        val touchSent = AtomicLong()
+        val touchAck = AtomicLong()
         val sockets = Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
         @Volatile var control: ControlSender? = null
         @Volatile var audio: AudioPlayer? = null

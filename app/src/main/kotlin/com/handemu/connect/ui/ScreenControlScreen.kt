@@ -22,7 +22,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -54,7 +53,6 @@ fun ScreenControlScreen(
     onStop: () -> Unit,
 ) {
     val currentState by rememberUpdatedState(state)
-    DisposableEffect(Unit) { onDispose { onSurface(null) } }
     Column(Modifier.fillMaxSize().padding(horizontal = 10.dp)) {
         BoxWithConstraints(
             Modifier.fillMaxWidth().weight(1f).background(Color.Black, androidx.compose.foundation.shape.RoundedCornerShape(16.dp)),
@@ -71,7 +69,6 @@ fun ScreenControlScreen(
                         surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                             private var output: Surface? = null
                             override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
-                                output?.release()
                                 output = Surface(texture).also(onSurface)
                             }
                             override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {
