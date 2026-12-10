@@ -63,7 +63,7 @@ fun MessageCenterScreen(
     var filter by remember { mutableStateOf(MessageFilter.ALL) }
     var draft by remember { mutableStateOf("") }
     val filtered = remember(messages, filter) {
-        messages.filter {
+        val base = messages.filter {
             when (filter) {
                 MessageFilter.ALL -> true
                 MessageFilter.SMS -> it.kind == FlowKind.SMS
@@ -71,6 +71,11 @@ fun MessageCenterScreen(
                 MessageFilter.CLIPBOARD -> it.kind == FlowKind.CLIPBOARD
             }
         }
+        // 剪贴板是“当前剪贴板是什么”，不是聊天记录：全部里只占一行，翻历史去剪贴板页签。
+        if (filter == MessageFilter.ALL) {
+            val latest = base.lastOrNull { it.kind == FlowKind.CLIPBOARD }
+            base.filter { it.kind != FlowKind.CLIPBOARD || it.id == latest?.id }
+        } else base
     }
     val listState = rememberLazyListState()
     val nearBottom by remember {
@@ -114,10 +119,10 @@ fun MessageCenterScreen(
                         if (previous == null || !isSameDay(previous.occurredAt, item.occurredAt)) {
                             DateDivider(item.occurredAt)
                         }
-                        if (item.kind == FlowKind.USER_TEXT && item.own) {
-                            OwnBubble(item, copyText)
-                        } else {
-                            MessageRow(item, copyText)
+                        when {
+                            item.kind == FlowKind.CLIPBOARD -> ClipboardLine(item, copyText)
+                            item.kind == FlowKind.USER_TEXT && item.own -> OwnBubble(item, copyText)
+                            else -> MessageRow(item, copyText)
                         }
                     }
                 }
@@ -233,6 +238,35 @@ private fun DateDivider(timestamp: Long) {
         Text(
             SimpleDateFormat("M月d日 EEE", Locale.CHINA).format(Date(timestamp)),
             fontSize = 10.5.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+        )
+    }
+}
+
+/** 剪贴板：一行细字条，不占聊天消息的高度。 */
+@Composable
+private fun ClipboardLine(item: FlowMessage, onCopy: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(9.dp))
+            .background(MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.5f))
+            .clickable { if (item.body.isNotBlank()) onCopy(item.body) }
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Filled.ContentPaste, null, Modifier.size(11.dp),
+            tint = MiuixTheme.colorScheme.primary.copy(alpha = 0.75f),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            item.body, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f), color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            "${item.sourceName.ifBlank { "未知设备" }} · ${formatTime(item.occurredAt)}",
+            fontSize = 9.5.sp, maxLines = 1,
+            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.3f),
         )
     }
 }

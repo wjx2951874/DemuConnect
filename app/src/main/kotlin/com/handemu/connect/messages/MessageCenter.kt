@@ -508,6 +508,19 @@ class MessageCenter(
                 own = json.optBoolean("own"),
             )
         }.getOrNull()
+    }.let(::cleanClipboardHistory)
+
+    /** 老版本把输入法抖动的“1”“%”和重复内容都存进来了，读盘时顺手清一遍（同内容只留最新一条）。 */
+    private fun cleanClipboardHistory(items: List<FlowMessage>): List<FlowMessage> {
+        val seen = HashSet<String>()
+        val keep = BooleanArray(items.size) { true }
+        for (index in items.indices.reversed()) {
+            val item = items[index]
+            if (item.kind != FlowKind.CLIPBOARD) continue
+            val key = item.body.trim()
+            if (key.length < 2 || !seen.add(key)) keep[index] = false
+        }
+        return items.filterIndexed { index, _ -> keep[index] }
     }
 
     private fun saveMessages(items: List<FlowMessage>) {
