@@ -627,46 +627,100 @@ class PairingManager(
     }
 
     private val lanUpgradeAttempts = ConcurrentHashMap<String, Long>()
+    /** 升级失败后的冷静期：60 秒内不再拿同一条路去撞，避免链路来回跳。 */
+    private val upgradeCooldown = ConcurrentHashMap<String, Long>()
+    private val upgradeInFlight: MutableSet<String> =
+        java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val lastUpgradeTarget = ConcurrentHashMap<String, LinkMode>()
 
-    /**
-     * 已经跑在 P2P 上，但两台设备现在明显在同一个 Wi-Fi：隔一会儿试一次局域网握手。
-     *
-     * 局域网属于本地路由，延迟和抖动都小于打洞出来的 UDP 隧道（自带重传）。
-     * 成功时 linkOver → startLink 会把旧会话顶掉（旧链路最后才关闭），
-     * 失败就当没发生过，现有链路一动不动。
-     */
-    private fun tryUpgradeToLan(peer: PairedPeer, immediate: Boolean = false) {
-        val now = System.currentTimeMillis()
-        val gap = if (immediate) 3_000L else 60_000L
-        if (now - (lanUpgradeAttempts[peer.id] ?: 0L) < gap) return
-        lanUpgradeAttempts[peer.id] = now
-        scope.launch {
-            val target = runCatching { InetAddress.getByName(peer.lastIp) }.getOrNull() ?: return@launch
-            val socket = Socket()
-            try {
-                socket.connect(InetSocketAddress(target, peer.lastPort), 3_000)
-                rememberSocketMode(socket, LinkMode.Lan)
-                linkOver(socket, peer, peer.lastPort, peer.lastIp)
-                if (_linkModes.value[peer.id] == LinkMode.Lan) {
-                    trace(peer.id, "局域网", "升级成功", "同 Wi-Fi，从 P2P 换回局域网直连")
-                }
-            } catch (t: Throwable) {
-                runCatching { socket.close() }
-                DLog.i(context, "lan upgrade failed peer=${peer.name}: ${t.message}")
-            }
-        }
+    /** 链路质量排序：数字越小越好。判断“值不值得换路”只看这一张表。 */
+    private fun linkRank(mode: LinkMode?): Int = when (mode) {
+        LinkMode.Lan -> 0
+        LinkMode.P2p -> 1
+        LinkMode.Turn -> 2
+        LinkMode.Relay -> 3
+        null -> 9
     }
 
     /**
-     * 一旦确认「对方就在我这个网段」，当场切局域网，不等轮询。
-     * 触发点：对端推来新的 Wi-Fi 地址、局域网发现收到对方广播、保活兜底。
+     * 统一的重估入口：所有会影响“该走哪条路”的信号都只叫它。
+     *
+     * 触发点：本机换网、对端上报设备信息、局域网发现、隧道打通、链路断开、15 秒兜底。
+     * 规则只有一条：**有链路时，只要存在严格更好的候选路，就去尝试换过去**；
+     * 换路时旧链路一直留着（startLink 里新链路就位后才关旧的），所以对上层是无缝的。
      */
-    private fun maybeUpgradeToLan(peerId: String, immediate: Boolean) {
-        if (_linkModes.value[peerId] != LinkMode.P2p) return
-        if (!isOnWifi()) return
+    private fun rethinkLink(peerId: String, reason: String) {
         val stored = store.load().firstOrNull { it.id == peerId } ?: return
-        if (stored.lastPort <= 0 || !NetAddresses.sameSubnet(stored.lastIp)) return
-        tryUpgradeToLan(stored, immediate)
+        val session = links[peerId]
+        if (session == null) {
+            connectNow(stored)
+            return
+        }
+        val current = _linkModes.value[peerId] ?: return
+        if (upgradeInFlight.contains(peerId)) return
+        val now = System.currentTimeMillis()
+        if (now < (upgradeCooldown[peerId] ?: 0L)) return
+
+        val candidates = buildList {
+            if (isOnWifi() && stored.lastPort > 0 && NetAddresses.sameSubnet(stored.lastIp)) {
+                add(LinkMode.Lan)
+            }
+            if (NetAddresses.globalIPv6().isNotEmpty() && stored.lastIp6.isNotBlank() && stored.lastPort6 > 0) {
+                add(LinkMode.P2p)
+            }
+        }
+        val better = candidates.firstOrNull { linkRank(it) < linkRank(current) } ?: return
+        attemptUpgrade(stored, better, reason)
+    }
+
+    /** 按优先级尝试把链路换成 [target]；成功时旧链路由 startLink 顶替。 */
+    private fun attemptUpgrade(peer: PairedPeer, target: LinkMode, reason: String) {
+        val now = System.currentTimeMillis()
+        if (now - (lanUpgradeAttempts[peer.id] ?: 0L) < 3_000) return
+        if (!upgradeInFlight.add(peer.id)) return
+        lanUpgradeAttempts[peer.id] = now
+        lastUpgradeTarget[peer.id] = target
+        scope.launch {
+            val dialog = when (target) {
+                LinkMode.Lan -> "${peer.lastIp}:${peer.lastPort}"
+                LinkMode.P2p -> "${peer.lastIp6}:${peer.lastPort6}"
+                else -> ""
+            }
+            trace(peer.id, target.label, "尝试切换", "$reason · $dialog")
+            val ok = try {
+                when (target) {
+                    LinkMode.Lan -> reconnect(
+                        DiscoveredPeer(
+                            id = peer.id, name = peer.name, publicKey = peer.publicKey,
+                            ip = peer.lastIp, port = peer.lastPort, address = null,
+                        ),
+                        LinkMode.Lan,
+                    )
+                    LinkMode.P2p -> reconnect(
+                        DiscoveredPeer(
+                            id = peer.id, name = peer.name, publicKey = peer.publicKey,
+                            ip = peer.lastIp, port = peer.lastPort, port6 = peer.lastPort6,
+                            address = runCatching { InetAddress.getByName(peer.lastIp6) }.getOrNull(),
+                        ),
+                        LinkMode.P2p,
+                    )
+                    else -> false
+                }
+            } catch (t: Throwable) {
+                DLog.i(context, "link upgrade failed peer=${peer.name} target=$target: ${t.message}")
+                false
+            } finally {
+                upgradeInFlight.remove(peer.id)
+            }
+            if (ok && _linkModes.value[peer.id] == target) {
+                upgradeCooldown.remove(peer.id)
+                trace(peer.id, target.label, "切换完成", reason)
+            } else {
+                // 换不过去就安静 60 秒，期间继续用现有链路，别把好好的连接折腾断。
+                upgradeCooldown[peer.id] = System.currentTimeMillis() + 60_000
+                trace(peer.id, target.label, "切换失败", "继续用${_linkModes.value[peer.id]?.label ?: "现有链路"}")
+            }
+        }
     }
 
     private suspend fun reconnect(peer: DiscoveredPeer, mode: LinkMode = LinkMode.Lan): Boolean {
@@ -1107,6 +1161,7 @@ class PairingManager(
                         links.remove(peerId, session)
                         _connected.update { it - peerId }
                         lastSeen.remove(peerId)
+                        statusOf(peerId, "")
                         refreshLinkModes()
                         session.close()
                     }
@@ -1137,26 +1192,9 @@ class PairingManager(
                     }
                 }
                 store.load().forEach { peer ->
-                    // 已经在中继上、但确实在同一个 Wi-Fi 里：定期再试一次直连，能升就升。
-                    if (links[peer.id] != null && _linkModes.value[peer.id] == LinkMode.Relay &&
-                        isOnWifi() && peer.lastIp.isNotBlank()
-                    ) {
-                        tryReconnect(
-                            DiscoveredPeer(
-                                id = peer.id,
-                                name = peer.name,
-                                publicKey = peer.publicKey,
-                                ip = peer.lastIp,
-                                port = peer.lastPort,
-                                address = null,
-                            ),
-                        )
-                    }
                     // 兜底：正常情况靠 INFO_RES / 局域网发现 / 网络切换当场触发，
                     // 这里只是防止信号漏掉（比如对方 IP 换了但没推过来）。
-                    if (_linkModes.value[peer.id] == LinkMode.P2p) {
-                        maybeUpgradeToLan(peer.id, immediate = false)
-                    }
+                    if (links[peer.id] != null) rethinkLink(peer.id, "定期重估")
                     if (links[peer.id] != null && tunnels[peer.id] == null &&
                         System.currentTimeMillis() - (p2pAttempts[peer.id] ?: 0L) > 45_000
                     ) {
@@ -1522,8 +1560,8 @@ class PairingManager(
                                     reloadPeers()
                                 }
                             }
-                            // 对方刚报了自己的局域网地址：如果它就在我这个网段，立刻切过去。
-                            maybeUpgradeToLan(peerId, immediate = true)
+                            // 对方刚报了自己的局域网地址：统一重估一次，必要时当场切过去。
+                            rethinkLink(peerId, "对方上报网络地址")
                         }
                         else -> linkMessageHandlers.forEach { handler ->
                             runCatching { handler(peerId, message) }
@@ -1535,8 +1573,15 @@ class PairingManager(
                 // 对端断开
             } finally {
                 val removed = links.remove(peerId, session)
-                lastSeen.remove(peerId)
-                if (links[peerId] == null) _connected.update { it - peerId }
+                // 只有真的是「这条链路下线」才清心跳时间；
+                // 换路时旧会话是被新链路顶替的，这时清掉会把新链路的心跳一起抹了。
+                if (removed) {
+                    lastSeen.remove(peerId)
+                    if (links[peerId] == null) {
+                        _connected.update { it - peerId }
+                        statusOf(peerId, "")
+                    }
+                }
                 refreshLinkModes()
                 session.close()
                 if (removed) {
@@ -1588,7 +1633,10 @@ class PairingManager(
         return runCatching { session.send(message); true }.getOrElse { error ->
             DLog.i(context, "send to peer failed peer=$peerId: ${error.message}")
             links.remove(peerId, session)
-            if (links[peerId] == null) _connected.update { it - peerId }
+            if (links[peerId] == null) {
+                _connected.update { it - peerId }
+                statusOf(peerId, "")
+            }
             // 链路已经废了，链路类型必须同步清掉：以前只清 connected，
             // 界面上就会出现“未连接 + 还写着直连”这种自相矛盾的状态。
             refreshLinkModes()
@@ -2089,14 +2137,17 @@ class PairingManager(
         val stored = store.load().firstOrNull { it.id == peerId }
         if (stored != null) {
             rememberAddress(peerId, json.optString("ip6"), json.optInt("port6"))
-            tryReconnect(peer)
-            // 收到对方的局域网广播，等于当场确认「就在同一个 Wi-Fi」：
-            // 直接拿这个包里带的地址去拨，不依赖设备记录里可能已经过期的 IP。
-            if (_linkModes.value[peerId] == LinkMode.P2p && port > 0 &&
-                NetAddresses.sameSubnet(ip)
+            // 广播里带的地址就是它现在真实的局域网地址，先落库再重估：
+            // 拿过期 IP 去拨只会白等 3 秒。
+            if (port > 0 && NetAddresses.sameSubnet(ip) &&
+                (stored.lastIp != ip || stored.lastPort != port)
             ) {
-                tryUpgradeToLan(stored.copy(lastIp = ip, lastPort = port), immediate = true)
+                store.upsert(stored.copy(lastIp = ip, lastPort = port))
+                reloadPeers()
             }
+            tryReconnect(peer)
+            // 收到对方的局域网广播，等于当场确认「就在同一个 Wi-Fi」。
+            rethinkLink(peerId, "局域网发现")
         }
     }
 

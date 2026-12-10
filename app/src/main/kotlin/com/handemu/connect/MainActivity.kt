@@ -485,9 +485,13 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                                         if (it.length > 14) it.take(13) + "…" else it
                                     } ?: "设备",
                                     online = connectedPeers.contains(peer.id),
-                                    link = linkStatus[peer.id].orEmpty().ifBlank {
-                                        linkModes[peer.id]?.label.orEmpty()
-                                    },
+                                    // 链路标签只在真的连着时才有意义：
+                                    // 断开状态下残留的“局域网/直连”会让人以为还通着。
+                                    link = if (connectedPeers.contains(peer.id)) {
+                                        linkStatus[peer.id].orEmpty().ifBlank {
+                                            linkModes[peer.id]?.label.orEmpty()
+                                        }
+                                    } else "",
                                 )
                             }
                         },
