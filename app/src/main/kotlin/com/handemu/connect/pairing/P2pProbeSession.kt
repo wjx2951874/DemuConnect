@@ -99,13 +99,14 @@ class P2pProbeSession(socketCount: Int = 3) : AutoCloseable {
                     receivedAny = true
                     val text = String(packet.data, 0, packet.length).trim()
                     when {
+                        // 必须先判 punched：它同样以 "DEMU1 punch" 开头，顺序反了会永远判不出成功
+                        text.startsWith("DEMU1 punched") ->
+                            return Result("${packet.address?.hostAddress}:${packet.port}", true, parsed.size)
                         text.startsWith("DEMU1 punch") -> runCatching {
                             socket.send(
                                 DatagramPacket(replyPayload, replyPayload.size, packet.address, packet.port),
                             )
                         }
-                        text.startsWith("DEMU1 punched") ->
-                            return Result("${packet.address?.hostAddress}:${packet.port}", true, parsed.size)
                     }
                 }
                 if (!gotSomething) break
