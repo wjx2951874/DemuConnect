@@ -85,6 +85,7 @@ func main() {
 	log.Printf("demu relay listening on %s (token check: %v)", *addr, r.token != "")
 
 	go r.janitor()
+	go r.serveProbeUDP(*addr)
 
 	for {
 		conn, err := ln.Accept()
@@ -93,6 +94,40 @@ func main() {
 			continue
 		}
 		go r.handle(conn)
+	}
+}
+
+// serveProbeUDP 充当极简 STUN：客户端发一行 "DEMU1 probe"，
+// 服务器把它自己看到的外网 IP:端口回过去。P2P 打洞靠这个地址。
+func (r *relay) serveProbeUDP(hostport string) {
+	_, portStr, err := net.SplitHostPort(hostport)
+	if err != nil || portStr == "" {
+		log.Printf("probe: bad addr %s", hostport)
+		return
+	}
+	addr, err := net.ResolveUDPAddr("udp", ":"+portStr)
+	if err != nil {
+		log.Printf("probe: resolve: %v", err)
+		return
+	}
+	conn, err := net.ListenUDP("udp", addr)
+	if err != nil {
+		log.Printf("probe: listen udp %s: %v", addr, err)
+		return
+	}
+	log.Printf("probe udp listening on %s", addr)
+	buf := make([]byte, 1500)
+	for {
+		n, remote, err := conn.ReadFromUDP(buf)
+		if err != nil {
+			continue
+		}
+		line := strings.TrimSpace(string(buf[:n]))
+		if !strings.HasPrefix(line, "DEMU1 probe") {
+			continue
+		}
+		reply := fmt.Sprintf("PROBE %s %d\n", remote.IP.String(), remote.Port)
+		_, _ = conn.WriteToUDP([]byte(reply), remote)
 	}
 }
 

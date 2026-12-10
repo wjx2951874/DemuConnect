@@ -205,6 +205,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     val relayOnline by pairing.relayReachable.collectAsState()
     val linkStatus by pairing.linkStatus.collectAsState()
     val selfRelay by pairing.selfRelay.collectAsState()
+    val p2pInfo by pairing.p2pInfo.collectAsState()
     val fileTransfers by app.transfers.transfers.collectAsState()
     val incomingFile by app.transfers.incoming.collectAsState()
     val smsMessages by app.smsSync.messages.collectAsState()
@@ -378,6 +379,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         relayOnline = relayOnline,
                         statuses = linkStatus,
                         selfRelay = selfRelay,
+                        p2p = p2pInfo,
                         transfers = fileTransfers,
                         onAdd = { detail = "添加设备" },
                         onOpenDetail = { peer -> detailOrigin = "已配对设备"; detail = "设备详情:${peer.id}" },
@@ -464,6 +466,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         relayOnline = relayOnline,
                         statuses = linkStatus,
                         selfRelay = selfRelay,
+                        p2p = p2pInfo,
                         transfers = fileTransfers,
                         onAdd = { detail = "添加设备" },
                         onOpenDetail = { peer -> detailOrigin = null; detail = "设备详情:${peer.id}" },
@@ -814,6 +817,7 @@ private fun DevicesPage(
     relayOnline: Set<String>,
     statuses: Map<String, String>,
     selfRelay: Boolean,
+    p2p: Map<String, String>,
     transfers: List<FileTransferState>,
     onAdd: () -> Unit,
     onOpenDetail: (com.handemu.connect.pairing.PairedPeer) -> Unit,
@@ -834,6 +838,7 @@ private fun DevicesPage(
         relayOnline = relayOnline,
         statuses = statuses,
         selfRelay = selfRelay,
+        p2p = p2p,
         transfers = transfers,
         onAdd = onAdd,
         onOpenDetail = onOpenDetail,

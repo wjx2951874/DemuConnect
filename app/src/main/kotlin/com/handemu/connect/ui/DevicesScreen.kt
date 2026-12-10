@@ -60,6 +60,7 @@ fun DevicesScreen(
     relayOnline: Set<String> = emptySet(),
     statuses: Map<String, String> = emptyMap(),
     selfRelay: Boolean = false,
+    p2p: Map<String, String> = emptyMap(),
     transfers: List<FileTransferState>,
     onAdd: () -> Unit,
     onOpenDetail: (PairedPeer) -> Unit,
@@ -141,6 +142,7 @@ fun DevicesScreen(
                     online = connected.contains(peer.id) || relayOnline.contains(peer.id),
                     mode = linkModes[peer.id] ?: if (relayOnline.contains(peer.id)) LinkMode.Relay else null,
                     statusText = statuses[peer.id].orEmpty(),
+                    p2pText = p2p[peer.id].orEmpty(),
                     transfer = transfers.lastOrNull { it.peerId == peer.id },
                     onOpen = { onOpenDetail(peer) },
                     onSendFile = {
@@ -214,6 +216,7 @@ private fun DeviceCard(
     online: Boolean,
     mode: LinkMode?,
     statusText: String = "",
+    p2pText: String = "",
     transfer: FileTransferState?,
     onOpen: () -> Unit,
     onSendFile: () -> Unit,
@@ -246,7 +249,7 @@ private fun DeviceCard(
                         val subtitle = when {
                             !online -> " · " + statusText.ifBlank { "正在重连" }
                             info == null -> " · 正在同步"
-                            info.network.isNotBlank() -> " · ${info.network}"
+                            info.network.isNotBlank() -> " · ${info.network}" + if (p2pText.isBlank()) "" else " · $p2pText"
                             else -> ""
                         }
                         Text(

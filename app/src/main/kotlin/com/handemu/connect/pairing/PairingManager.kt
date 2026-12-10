@@ -93,6 +93,12 @@ class PairingManager(
         _linkStatus.update { if (text.isBlank()) it - peerId else it + (peerId to text) }
     }
 
+    private val _p2pInfo = MutableStateFlow<Map<String, String>>(emptyMap())
+    /** P2P 打洞探测结论：能直连 / 打不通（对称 NAT）。 */
+    val p2pInfo = _p2pInfo.asStateFlow()
+    private val peerCandidates = ConcurrentHashMap<String, List<String>>()
+    private val p2pSessions = ConcurrentHashMap<String, P2pProbeSession>()
+
     private val _linkModes = MutableStateFlow<Map<String, LinkMode>>(emptyMap())
     /** 每条已建立链路的实际通路：局域网直连还是公网中继。 */
     val linkModes = _linkModes.asStateFlow()
@@ -123,6 +129,18 @@ class PairingManager(
     private val linkMessageHandlers = java.util.concurrent.CopyOnWriteArrayList<(String, JSONObject) -> Unit>()
     private val linkConnectedListeners = java.util.concurrent.CopyOnWriteArrayList<(String) -> Unit>()
     private val linkDisconnectedListeners = java.util.concurrent.CopyOnWriteArrayList<(String) -> Unit>()
+
+    private fun handleP2pMessage(peerId: String, message: JSONObject) {
+        if (message.optString("type") != "P2P_CANDIDATES") return
+        val list = mutableListOf<String>()
+        message.optString("public").takeIf { it.isNotBlank() }?.let { list += it }
+        message.optJSONArray("hosts")?.let { array ->
+            for (index in 0 until array.length()) {
+                array.optString(index).takeIf { it.isNotBlank() }?.let { list += it }
+            }
+        }
+        if (list.isNotEmpty()) peerCandidates[peerId] = list.distinct()
+    }
 
     fun addLinkMessageHandler(handler: (String, JSONObject) -> Unit) {
         linkMessageHandlers.add(handler)
@@ -191,6 +209,7 @@ class PairingManager(
         startServer()
         startRelayPresence()
         startKeepAlive()
+        addLinkMessageHandler { peerId, message -> handleP2pMessage(peerId, message) }
         registerNetworkCallback()
         scope.launch {
             delay(150)
@@ -547,6 +566,46 @@ class PairingManager(
     private fun markRelay(socket: Socket) {
         runCatching { relaySockets.removeIf { it.isClosed } }
         relaySockets.add(socket)
+    }
+
+    /**
+     * P2P 探针：先问中继要自己的公网端点，把候选发给对方，然后双方同时打洞。
+     * 只探测不承载数据，失败也不影响现有链路。
+     */
+    private fun runP2pProbe(peerId: String) {
+        if (p2pSessions.containsKey(peerId)) return
+        val session = P2pProbeSession()
+        p2pSessions[peerId] = session
+        scope.launch {
+            try {
+                val public = session.publicEndpoint() ?: ""
+                val hosts = session.hostCandidates()
+                val message = JSONObject()
+                    .put("type", "P2P_CANDIDATES")
+                    .put("public", public)
+                    .put("hosts", org.json.JSONArray(hosts))
+                if (!sendToPeer(peerId, message)) return@launch
+                val deadline = System.currentTimeMillis() + 8_000
+                var targets: List<String>? = null
+                while (System.currentTimeMillis() < deadline && targets == null) {
+                    delay(200)
+                    targets = peerCandidates[peerId]
+                }
+                if (targets == null) {
+                    _p2pInfo.update { it + (peerId to "P2P 探测无回应") }
+                    return@launch
+                }
+                val hit = session.punch(targets, identity.id)
+                val text = if (hit != null) "P2P 可直连 · $hit" else "P2P 打洞失败，需走中继"
+                DLog.i(context, "p2p probe peer=$peerId local=$public hosts=$hosts peer=$targets result=$text")
+                _p2pInfo.update { it + (peerId to text) }
+            } catch (t: Throwable) {
+                DLog.i(context, "p2p probe failed peer=$peerId: ${t.message}")
+            } finally {
+                session.close()
+                p2pSessions.remove(peerId)
+            }
+        }
     }
 
     /** 局域网链路正常时预建一条空闲中继管道；对端断网时会在这条管上直接开始握手。 */
@@ -966,6 +1025,7 @@ class PairingManager(
             requestDeviceInfo(peerId)
         }
         if (!isTunneled(socket)) scope.launch { keepStandby(peerId) }
+        scope.launch { delay(3_000); runP2pProbe(peerId) }
         scope.launch {
             try {
                 var ticks = 0
