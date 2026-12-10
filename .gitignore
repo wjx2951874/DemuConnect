@@ -18,3 +18,7 @@ node_modules/
 .env.*
 dist/
 .tmp-tool-results/
+
+# 签名密钥与口令只放本地或 CI Secret
+keystore/
+.kotlin/

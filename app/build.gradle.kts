@@ -22,10 +22,25 @@ android {
 
     signingConfigs {
         create("release") {
-            storeFile = rootProject.file("keystore/demu-release.jks")
-            storePassword = "DemuConnect2026"
-            keyAlias = "demu"
-            keyPassword = "DemuConnect2026"
+            // 签名密钥不入仓库：CI 用 Secret 还原后通过环境变量提供，本地放在 keystore/ 且已被 .gitignore 忽略。
+            val storePath = System.getenv("DEMU_KEYSTORE_FILE")
+                ?: rootProject.file("keystore/demu-release.jks").absolutePath
+            val storePass = System.getenv("DEMU_KEYSTORE_PASSWORD")
+            val keyPass = System.getenv("DEMU_KEY_PASSWORD") ?: storePass
+            val alias = System.getenv("DEMU_KEY_ALIAS") ?: "demu"
+            val store = file(storePath)
+            if (store.exists() && !storePass.isNullOrBlank()) {
+                storeFile = store
+                storePassword = storePass
+                keyAlias = alias
+                keyPassword = keyPass
+            } else {
+                val reason = when {
+                    !store.exists() -> "缺少密钥文件 $storePath"
+                    else -> "缺少 DEMU_KEYSTORE_PASSWORD"
+                }
+                logger.lifecycle("release 签名未配置：$reason")
+            }
         }
     }
 
@@ -33,7 +48,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signingConfigs.getByName("release").takeIf { it.storeFile != null }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
