@@ -683,6 +683,8 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
             onKillBackground = { app.system.killBackground() },
             onReboot = { app.system.reboot() },
             onShutdown = { app.system.shutdown() },
+            onConnectWifi = { net, password -> app.system.connectWifi(net, password) },
+            onForgetWifi = { net -> app.system.forgetWifi(net) },
             onRefresh = { app.system.refresh() },
         )
     }
