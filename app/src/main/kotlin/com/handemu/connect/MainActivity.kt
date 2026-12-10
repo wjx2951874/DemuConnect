@@ -633,13 +633,15 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                 } else {
                     Toast.makeText(context, "正在测 iroh 直连…", Toast.LENGTH_SHORT).show()
                     Thread {
-                        val path = com.handemu.connect.pairing.IrohLink.probe(node)
+                        val path = com.handemu.connect.pairing.IrohLink.probe(context, node)
+                        val err = com.handemu.connect.pairing.IrohLink.lastError()
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            Toast.makeText(
-                                context,
-                                path?.let { "iroh：$it" } ?: "iroh：连不上（可能是对称 NAT 或对方未启动内核）",
-                                Toast.LENGTH_LONG,
-                            ).show()
+                            val text = when {
+                                path != null -> "iroh：$path"
+                                err.isNotBlank() -> "iroh 失败：$err"
+                                else -> "iroh：连不上（可能是对称 NAT 或对方未启动内核）"
+                            }
+                            Toast.makeText(context, text, Toast.LENGTH_LONG).show()
                         }
                     }.start()
                 }
