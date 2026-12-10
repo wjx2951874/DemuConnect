@@ -468,12 +468,13 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                                         val path = com.handemu.connect.pairing.IrohLink.probe(app, node)
                                         val err = com.handemu.connect.pairing.IrohLink.lastError()
                                         val kernel = com.handemu.connect.NativeLink.available
+                                        val diag = com.handemu.connect.pairing.IrohLink.diagnose()
                                         android.os.Handler(android.os.Looper.getMainLooper()).post {
                                             val text = when {
                                                 path != null -> "iroh：$path"
                                                 !kernel -> "iroh：内核没加载进来（这个 ABI 的 .so 缺失）"
-                                                err.isNotBlank() -> "iroh 失败：$err"
-                                                else -> "iroh：连不上（内存里没报错，多半是对方没启动内核）"
+                                                err.isNotBlank() -> "iroh 失败：$err\n$diag\n对方=$node"
+                                                else -> "iroh：连不上\n$diag\n对方=$node"
                                             }
                                             Toast.makeText(context, text, Toast.LENGTH_LONG).show()
                                         }
@@ -635,11 +636,12 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                     Thread {
                         val path = com.handemu.connect.pairing.IrohLink.probe(context, node)
                         val err = com.handemu.connect.pairing.IrohLink.lastError()
+                        val diag = com.handemu.connect.pairing.IrohLink.diagnose()
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
                             val text = when {
                                 path != null -> "iroh：$path"
-                                err.isNotBlank() -> "iroh 失败：$err"
-                                else -> "iroh：连不上（可能是对称 NAT 或对方未启动内核）"
+                                err.isNotBlank() -> "iroh 失败：$err\n$diag\n对方=$node"
+                                else -> "iroh：连不上\n$diag\n对方=$node"
                             }
                             Toast.makeText(context, text, Toast.LENGTH_LONG).show()
                         }

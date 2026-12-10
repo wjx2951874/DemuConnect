@@ -48,4 +48,7 @@ object NativeLink {
 
     /** 内核上一次失败/panic 的原文；空串表示没出过错。 */
     external fun nativeLastError(): String?
+
+    /** 内核自检报告：node id、连接数、失败原因、绑定时长、mDNS 是否装上。 */
+    external fun nativeDiagnose(): String?
 }
