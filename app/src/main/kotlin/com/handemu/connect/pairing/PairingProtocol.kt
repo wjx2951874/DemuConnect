@@ -41,6 +41,8 @@ data class PairedPeer(
     val lastIp6: String = "",
     /** 对端 IPv6 监听端口（与 IPv4 端口不是同一个）。 */
     val lastPort6: Int = 0,
+    /** 对端的 iroh node id（Ed25519 公钥）。有它就能按公钥拨号，不必再交换地址。 */
+    val node: String = "",
     val pairedAt: Long,
     val owner: String = "local",
 )
@@ -270,6 +272,7 @@ class PeerStore(context: Context) {
                             lastPort = item.optInt("last_port"),
                             lastIp6 = item.optString("last_ip6"),
                             lastPort6 = item.optInt("last_port6"),
+                            node = item.optString("node"),
                             pairedAt = item.optLong("paired_at"),
                             owner = item.optString("owner", "local"),
                         )
@@ -296,6 +299,7 @@ class PeerStore(context: Context) {
                     .put("last_port", item.lastPort)
                     .put("last_ip6", item.lastIp6)
                     .put("last_port6", item.lastPort6)
+                    .put("node", item.node)
                     .put("paired_at", item.pairedAt)
                     .put("owner", item.owner)
             )
@@ -325,6 +329,9 @@ class PeerStore(context: Context) {
                     .put("public_key", item.publicKey)
                     .put("last_ip", item.lastIp)
                     .put("last_port", item.lastPort)
+                    .put("last_ip6", item.lastIp6)
+                    .put("last_port6", item.lastPort6)
+                    .put("node", item.node)
                     .put("paired_at", item.pairedAt)
                     .put("owner", item.owner)
             )

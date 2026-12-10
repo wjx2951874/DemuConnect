@@ -1,0 +1,78 @@
+package com.handemu.connect.pairing
+
+import android.content.Context
+import android.util.Base64
+import com.handemu.connect.DLog
+import com.handemu.connect.NativeLink
+import java.security.SecureRandom
+
+/**
+ * iroh 连接内核的宿主：持有本机 node 身份、按公钥拨号、读真实路径。
+ *
+ * 为什么另起一把密钥：iroh 的 node id 就是 Ed25519 公钥，而我们原来的配对密钥是
+ * P-256（用来签名校验的），格式不通用。两把密钥各管各的，互不影响。
+ */
+object IrohLink {
+    private const val PREFS = "demu_iroh"
+    private const val KEY_SEED = "seed"
+
+    @Volatile private var nodeId: String? = null
+    @Volatile private var started = false
+
+    fun isReady(): Boolean = started && nodeId != null
+
+    /** 本机 node id；没启动成功就是 null。 */
+    fun nodeId(): String? = nodeId
+
+    @Synchronized
+    fun start(context: Context) {
+        if (started) return
+        if (!NativeLink.available) return
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        var seed = prefs.getString(KEY_SEED, null)
+        if (seed.isNullOrBlank() || seed.length != 64) {
+            val bytes = ByteArray(32)
+            SecureRandom().nextBytes(bytes)
+            seed = bytes.joinToString("") { "%02x".format(it) }
+            prefs.edit().putString(KEY_SEED, seed).apply()
+        }
+        val id = runCatching { NativeLink.nativeStart(seed) }.getOrNull() ?: return
+        nodeId = id
+        started = true
+        DLog.i(context, "iroh endpoint up node=${id.take(12)}…")
+    }
+
+    /**
+     * 拨一次试试，只为了知道「现在能不能直连、走的是哪条路」。
+     * 最多等 [timeoutMs]，拿到 direct/relay 就返回；连不上返回 null。
+     */
+    fun probe(peerNode: String, timeoutMs: Long = 10_000): String? {
+        if (!isReady() || peerNode.isBlank()) return null
+        val handle = runCatching { NativeLink.nativeDial(peerNode) }.getOrDefault(0L)
+        if (handle == 0L) return null
+        return try {
+            val deadline = System.currentTimeMillis() + timeoutMs
+            var last: String? = null
+            while (System.currentTimeMillis() < deadline) {
+                val path = runCatching { NativeLink.nativePath(handle) }.getOrNull()
+                if (path != null && (path.startsWith("direct") || path == "relay")) {
+                    last = path
+                    break
+                }
+                Thread.sleep(300)
+            }
+            last
+        } finally {
+            runCatching { NativeLink.nativeClose(handle) }
+        }
+    }
+
+    /** 把 32 字节种子转成 hex，给 Rust 侧恢复密钥用（内部用，保留给以后换存法）。 */
+    fun seedHint(context: Context): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SEED, null)
+
+    /** 诊断展示用：内核版本和 node id 摘要。 */
+    fun summary(): String = runCatching { NativeLink.nativeSelfTest() }.getOrDefault("不可用")
+
+    fun base64(bytes: ByteArray): String = Base64.encodeToString(bytes, Base64.NO_WRAP)
+}
