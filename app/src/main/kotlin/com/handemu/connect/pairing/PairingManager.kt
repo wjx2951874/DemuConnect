@@ -603,7 +603,7 @@ class PairingManager(
                 val result = session.punch(targets, identity.id)
                 val text = when {
                     result.hit != null -> "P2P 可直连 · ${result.hit}"
-                    result.receivedAny -> "P2P 收不到回包（NAT 受限）"
+                    result.receivedAny -> "P2P 回包被拦（NAT 受限）"
                     else -> "P2P 打洞失败，需走中继"
                 }
                 DLog.i(
