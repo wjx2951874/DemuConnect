@@ -264,7 +264,9 @@ class FileTransferManager(
      */
     private suspend fun sendViaDataChannel(id: String, peerId: String, uri: Uri, size: Long): Boolean =
         withContext(Dispatchers.IO) {
-            val endpoint = pairing.dataEndpoint(peerId) ?: return@withContext false
+            if (!pairing.hasLink(peerId)) return@withContext false
+            // 中继链路没有直连端口，只能单流，否则每条并行流都要额外占一条隧道。
+            val direct = pairing.dataEndpoint(peerId) != null
             val descriptor = runCatching { context.contentResolver.openFileDescriptor(uri, "r") }.getOrNull()
                 ?: return@withContext false
             try {
@@ -272,7 +274,7 @@ class FileTransferManager(
                 val channel = source.channel
                 // 只有真正可随机读的 fd 才敢并行拆段，管道类 uri 一律顺序传。
                 val seekable = size > 0 && runCatching { channel.size() >= size }.getOrDefault(false)
-                val streams = if (seekable && size >= PARALLEL_MIN_BYTES) PARALLEL_STREAMS else 1
+                val streams = if (direct && seekable && size >= PARALLEL_MIN_BYTES) PARALLEL_STREAMS else 1
                 val token = UUID.randomUUID().toString()
                 val request = JSONObject()
                     .put("type", "FILE_STREAM_REQ")
@@ -285,7 +287,7 @@ class FileTransferManager(
                 delay(80)
 
                 val ranges = buildRanges(size, streams)
-                val probe = openData(endpoint, id, token, ranges[0].first, ranges[0].second)
+                val probe = openData(peerId, id, token, ranges[0].first, ranges[0].second)
                     ?: return@withContext false
                 val socket = probe.first
                 val ack = probe.second
@@ -314,7 +316,7 @@ class FileTransferManager(
                     val to = ranges[index].second
                     val worker = Thread {
                         try {
-                            val extra = openData(endpoint, id, token, from, to) ?: error("数据连接建立失败")
+                            val extra = openData(peerId, id, token, from, to) ?: error("数据连接建立失败")
                             try {
                                 if (extra.second != "DATA_OK2") error("对端拒绝并发流")
                                 pump(channel, source, true, extra.first.getOutputStream(), from, to, counter, lastUi, startMs, id)
@@ -358,28 +360,25 @@ class FileTransferManager(
 
     /** 建立一条数据连接并完成握手，返回 (socket, 对方应答)。 */
     private fun openData(
-        endpoint: Pair<InetAddress, Int>,
+        peerId: String,
         id: String,
         token: String,
         from: Long,
         to: Long,
     ): Pair<Socket, String>? {
-        val socket = Socket()
+        val hello = JSONObject()
+            .put("type", "FILE_DATA_CONNECT")
+            .put("id", id)
+            .put("token", token)
+            .put("start", from)
+            .put("end", to)
         return try {
+            val socket = pairing.openDataStream(peerId, hello)
             socket.tcpNoDelay = true
             socket.sendBufferSize = SOCKET_BUFFER
             socket.receiveBufferSize = SOCKET_BUFFER
             socket.soTimeout = 15_000
-            socket.connect(InetSocketAddress(endpoint.first, endpoint.second), 6_000)
-            val hello = JSONObject()
-                .put("type", "FILE_DATA_CONNECT")
-                .put("id", id)
-                .put("token", token)
-                .put("start", from)
-                .put("end", to)
-            val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream()))
-            writer.write(hello.toString() + "\n")
-            writer.flush()
+            socket.getOutputStream().flush()
             val line = BufferedReader(InputStreamReader(socket.getInputStream())).readLine()
             if (line == null) {
                 runCatching { socket.close() }
@@ -388,7 +387,6 @@ class FileTransferManager(
                 socket to line.trim()
             }
         } catch (error: Exception) {
-            runCatching { socket.close() }
             DLog.i(context, "data connect failed id=$id: ${error.message}")
             null
         }

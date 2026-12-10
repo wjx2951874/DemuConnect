@@ -445,9 +445,12 @@ class ScreenMirrorManager(
             remote.close(); return true
         }
         // 控制信令来自已配对连接，其 peerId 与 socket 地址必须吻合。
-        val endpoint = pairing.dataEndpoint(session.peerId)
-        if (endpoint == null || endpoint.first.hostAddress != remote.inetAddress.hostAddress) {
-            remote.close(); return true
+        // 经中继时对端地址是服务器地址，改由配对层标记的隧道身份确认来源。
+        if (!pairing.isTunneled(remote)) {
+            val endpoint = pairing.dataEndpoint(session.peerId)
+            if (endpoint == null || endpoint.first.hostAddress != remote.inetAddress.hostAddress) {
+                remote.close(); return true
+            }
         }
         val kind = handshake.optString("kind")
         if (kind !in listOf("video", "audio", "control") || !session.pending.add(kind)) {
@@ -586,16 +589,12 @@ class ScreenMirrorManager(
     }
 
     private fun connectStream(session: ViewerSession, kind: String): Socket {
-        val endpoint = pairing.dataEndpoint(session.peerId) ?: throw IllegalStateException("对方已离线")
-        val socket = Socket()
+        val request = JSONObject().put("type", "SCREEN_DATA_CONNECT")
+            .put("id", session.id).put("token", session.token)
+            .put("peer", session.peerId).put("kind", kind)
+        val socket = pairing.openDataStream(session.peerId, request)
         try {
-            socket.connect(InetSocketAddress(endpoint.first, endpoint.second), 8_000)
             socket.soTimeout = 20_000
-            val request = JSONObject().put("type", "SCREEN_DATA_CONNECT")
-                .put("id", session.id).put("token", session.token)
-                .put("peer", session.peerId).put("kind", kind)
-            socket.getOutputStream().write((request.toString() + "\n").toByteArray())
-            socket.getOutputStream().flush()
             val ack = readAsciiLine(socket.getInputStream())
             if (ack != "DEMU_STREAM_OK") throw IllegalStateException("对方未接受 $kind 通道")
             session.sockets += socket

@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.handemu.connect.pairing.LinkMode
 import com.handemu.connect.pairing.PairedPeer
 import com.handemu.connect.pairing.RemoteDeviceInfo
 import com.handemu.connect.transfer.FileTransferState
@@ -58,6 +59,7 @@ fun DeviceDetailScreen(
     peer: PairedPeer,
     info: RemoteDeviceInfo?,
     connected: Boolean,
+    linkMode: LinkMode? = null,
     transfer: FileTransferState?,
     onRequestInfo: () -> Unit,
     onSendFile: (Uri) -> Unit,
@@ -105,7 +107,12 @@ fun DeviceDetailScreen(
                         )
                     }
                     Text(
-                        if (connected) "在线" else "离线",
+                        when {
+                            !connected -> "离线"
+                            linkMode == LinkMode.Relay -> "在线 · 中继"
+                            linkMode == LinkMode.Lan -> "在线 · 局域网"
+                            else -> "在线"
+                        },
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         color = if (connected) Color(0xFF34C759)
