@@ -93,6 +93,19 @@ class PairingManager(
         _linkStatus.update { if (text.isBlank()) it - peerId else it + (peerId to text) }
     }
 
+    /** 连接尝试留痕：每一步都必须留下结果，不允许静默跳过。 */
+    private val _trace = MutableStateFlow<List<String>>(emptyList())
+    val connectTrace = _trace.asStateFlow()
+    private fun trace(peerId: String, step: String, result: String, reason: String = "") {
+        val line = buildString {
+            append(android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis()))
+            append(" [").append(step).append("] ").append(result)
+            if (reason.isNotBlank()) append(" · ").append(reason)
+        }
+        DLog.i(context, "connect[$peerId] $step $result ${reason}")
+        _trace.update { (it + line).takeLast(80) }
+    }
+
     private val _p2pInfo = MutableStateFlow<Map<String, String>>(emptyMap())
     /** P2P 打洞探测结论：能直连 / 打不通（对称 NAT）。 */
     val p2pInfo = _p2pInfo.asStateFlow()
@@ -462,49 +475,91 @@ class PairingManager(
      */
     private fun connectNow(peer: PairedPeer) {
         if (links[peer.id] != null) return
-        // 优先级：同网段 IPv4 > 公网 IPv6 > 中继。
-        // 局域网是一跳直达、不经过任何 NAT/防火墙，最稳；IPv6 跨网时没有 NAT，
-        // 但同网时可能被路由器的 IPv6 防火墙拦，所以放在局域网后面。
-        if (isOnWifi() && peer.lastIp.isNotBlank()) {
-            scope.launch {
-                val address = runCatching { InetAddress.getByName(peer.lastIp) }.getOrNull()
-                if (address != null && links[peer.id] == null) {
-                    reconnect(
-                        DiscoveredPeer(
-                            id = peer.id,
-                            name = peer.name,
-                            publicKey = peer.publicKey,
-                            ip = peer.lastIp,
-                            port = peer.lastPort,
-                            address = address,
-                        )
-                    )
-                }
-            }
-        }
+        // 同一对端只允许一条在途连接：之前四条路并发抢，链路互相顶掉，
+        // 屏幕流跟着一起被打断，看起来就是“卡一下又好了”。
+        if (!connectingNow.add(peer.id)) return
         scope.launch {
-            if (links[peer.id] != null) return@launch
-            delay(if (isOnWifi()) 1_500 else 0)
-            if (links[peer.id] != null) return@launch
-            if (peer.lastIp6.isNotBlank() && NetAddresses.globalIPv6().isNotEmpty()) {
-                val target = runCatching { InetAddress.getByName(peer.lastIp6) }.getOrNull()
-                val port = if (peer.lastPort6 > 0) peer.lastPort6 else peer.lastPort
-                if (target != null && port > 0) {
-                    reconnect(
-                        DiscoveredPeer(
-                            id = peer.id,
-                            name = peer.name,
-                            publicKey = peer.publicKey,
-                            ip = peer.lastIp,
-                            port = peer.lastPort,
-                            port6 = port,
-                            address = target,
-                        ),
-                    )
+            var lastReason = ""
+            try {
+                // 第一级：同网段 IPv4，最好情况，一跳直达。
+                if (!isOnWifi()) {
+                    trace(peer.id, "局域网", "跳过", "当前不是 Wi-Fi")
+                } else if (peer.lastIp.isBlank()) {
+                    trace(peer.id, "局域网", "跳过", "没有对方的局域网地址")
+                } else {
+                    val address = runCatching { InetAddress.getByName(peer.lastIp) }.getOrNull()
+                    if (address == null) {
+                        trace(peer.id, "局域网", "跳过", "地址解析失败")
+                    } else {
+                        val began = System.currentTimeMillis()
+                        val ok = runCatching {
+                            reconnect(
+                                DiscoveredPeer(
+                                    id = peer.id,
+                                    name = peer.name,
+                                    publicKey = peer.publicKey,
+                                    ip = peer.lastIp,
+                                    port = peer.lastPort,
+                                    address = address,
+                                ),
+                            )
+                        }.getOrDefault(false)
+                        trace(
+                            peer.id, "局域网", if (ok) "成功" else "失败",
+                            "${System.currentTimeMillis() - began}ms",
+                        )
+                        if (ok) return@launch
+                        lastReason = "局域网不通"
+                    }
                 }
+
+                // 第二级：公网 IPv6，跨网时没有 NAT，等于免打洞直连。
+                when {
+                    NetAddresses.globalIPv6().isEmpty() -> {
+                        trace(peer.id, "IPv6", "跳过", "本机没有公网 IPv6")
+                    }
+                    peer.lastIp6.isBlank() -> {
+                        trace(peer.id, "IPv6", "跳过", "还没拿到对方的 IPv6")
+                        lastReason = "对方 IPv6 未知"
+                    }
+                    peer.lastPort6 <= 0 -> {
+                        trace(peer.id, "IPv6", "跳过", "还没拿到对方的 IPv6 端口")
+                        lastReason = "对方 IPv6 端口未知"
+                    }
+                    else -> {
+                        val target = runCatching { InetAddress.getByName(peer.lastIp6) }.getOrNull()
+                        if (target == null) {
+                            trace(peer.id, "IPv6", "跳过", "地址解析失败")
+                        } else {
+                            val began = System.currentTimeMillis()
+                            val ok = runCatching {
+                                reconnect(
+                                    DiscoveredPeer(
+                                        id = peer.id,
+                                        name = peer.name,
+                                        publicKey = peer.publicKey,
+                                        ip = peer.lastIp,
+                                        port = peer.lastPort,
+                                        port6 = peer.lastPort6,
+                                        address = target,
+                                    ),
+                                )
+                            }.getOrDefault(false)
+                            val cost = System.currentTimeMillis() - began
+                            trace(peer.id, "IPv6", if (ok) "成功" else "失败", "${cost}ms")
+                            if (ok) return@launch
+                            lastReason = if (cost >= 4_000) "IPv6 无响应" else "IPv6 被拒"
+                        }
+                    }
+                }
+
+                // 第三级：中继兜底，并且把前面失败的原因带出来。
+                if (lastReason.isNotBlank()) statusOf(peer.id, lastReason)
+                trace(peer.id, "中继", "尝试", lastReason)
+                tryRelayLink(peer)
+            } finally {
+                connectingNow.remove(peer.id)
             }
-            if (links[peer.id] != null) return@launch
-            tryRelayLink(peer)
         }
     }
 
@@ -517,24 +572,22 @@ class PairingManager(
         scope.launch { reconnect(peer) }
     }
 
-    private suspend fun reconnect(peer: DiscoveredPeer) {
-        val stored = store.load().firstOrNull { it.id == peer.id } ?: return
+    private suspend fun reconnect(peer: DiscoveredPeer): Boolean {
+        val stored = store.load().firstOrNull { it.id == peer.id } ?: return false
         val target = peer.address ?: runCatching { InetAddress.getByName(peer.ip) }.getOrNull()
         val targetPort = if (target is Inet6Address && peer.port6 > 0) peer.port6 else peer.port
         if (target != null && targetPort > 0) {
             val socket = Socket()
             try {
-                socket.connect(InetSocketAddress(target, targetPort), 6_000)
+                socket.connect(InetSocketAddress(target, targetPort), 4_000)
                 linkOver(socket, stored, targetPort, peer.ip)
-                return
+                return links[peer.id] != null
             } catch (error: Exception) {
                 runCatching { socket.close() }
                 DLog.i(context, "trusted reconnect failed peer=${peer.name}: ${error.message}")
-                statusOf(peer.id, "直连失败，改走中继")
             }
         }
-        // 直连不通最常见的原因就是两台设备不在同一个网络，交给中继再试一次。
-        tryRelayLink(stored)
+        return false
     }
 
     /** 直连与中继共用的链路握手：发起方发 LINK_HELLO，对方回挑战并校验签名。 */
@@ -923,6 +976,7 @@ class PairingManager(
     }
 
     private val relayInFlight: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val connectingNow: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private var presenceFailures = 0
     @Volatile private var presenceConn: RelayClient.Presence? = null
     // 局域网正常时预先把一条中继管道握手好、挂空在这儿，
