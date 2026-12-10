@@ -14,6 +14,8 @@ class SmsNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val current = sbn ?: return
         if (current.packageName == packageName) return
+        // 系统“某某共 3 条新消息”这类汇总条目没有正文，跳过避免占位。
+        if (current.notification?.flags?.and(Notification.FLAG_GROUP_SUMMARY) != 0) return
         val notification = current.notification ?: return
         val extras = notification.extras ?: return
         val title = sequenceOf(
@@ -39,9 +41,9 @@ class SmsNotificationListener : NotificationListenerService() {
         }
         if (text.isBlank() && title.isBlank()) return
         val app = applicationContext as? DemuApp ?: return
-        val looksLikeSms = current.packageName in smsPackages ||
-            title == "短信" || title == "信息" ||
-            text.contains("验证码") || text.contains("verification", ignoreCase = true)
+        // 只有短信应用的通知才进短信通道。以前只要正文带“验证码”就抢走，
+        // 结果微信、支付宝、淘宝的验证码通知全被吞进「短信」页签，通知流里看不到。
+        val looksLikeSms = current.packageName in smsPackages || title == "短信" || title == "信息"
         if (looksLikeSms) {
             val address = title.ifBlank { "短信" }
             app.smsSync.onSmsReceived(address, text.ifBlank { title }, current.postTime)

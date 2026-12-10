@@ -133,6 +133,10 @@ class ClipboardSyncManager(
         }.onFailure { DLog.i(context, "clipboard apply failed: ${it.message}") }
     }
 
+    /** 尾随换行、零宽字符这类差异不该被当成“新内容”。 */
+    private fun normalize(text: String): String =
+        text.replace("\u200b", "").replace("\ufeff", "").trim().replace(Regex("\\s+"), " ")
+
     /** 输入法、广告 SDK 会往剪贴板里塞单字符或纯空白，这类抖动不该进群聊。 */
     private fun isNoise(text: String): Boolean {
         val trimmed = text.trim()
@@ -153,5 +157,5 @@ class ClipboardSyncManager(
     }
 
     private fun hash(text: String): String = MessageDigest.getInstance("SHA-256")
-        .digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+        .digest(normalize(text).toByteArray()).joinToString("") { "%02x".format(it) }
 }
