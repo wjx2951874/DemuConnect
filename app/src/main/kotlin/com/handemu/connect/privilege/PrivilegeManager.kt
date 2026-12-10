@@ -148,21 +148,38 @@ class PrivilegeManager(private val context: Context) {
     suspend fun awaitReady(timeoutMs: Long = 4_000): ExecResult {
         val deadline = System.currentTimeMillis() + timeoutMs
         var last = ExecResult(-1, "没有可用的提权通道", null)
+        var rootProbe: ExecResult? = null
         do {
             refresh()
             if (_state.value.anyReady) {
                 last = exec("id", TIMEOUT_SHORT)
                 if (last.ok) return last
             }
+            // rootAvailable=false 可能只是上次超时/拒绝留下的缓存。
+            // 共享请求必须重新调用 su，不能让历史结果永久屏蔽已授权的 KernelSU。
+            if (rootProbe == null &&
+                (!_state.value.ready(PrivilegeChannel.Shizuku) || last.channel == PrivilegeChannel.Shizuku)
+            ) {
+                rootProbe = probeRoot()
+                if (rootProbe.ok) return rootProbe
+                last = rootProbe
+            }
             delay(200)
         } while (System.currentTimeMillis() < deadline)
         refresh()
         val current = _state.value
-        val detail = when {
-            current.shizukuInstalled && !current.shizukuAvailable -> "Shizuku 服务未连接，请打开 Shizuku 后重连"
-            current.shizukuAvailable && !current.shizukuAuthorized -> "Shizuku 已连接，但 Demu 未获授权"
-            current.rootChecked && !current.rootAvailable -> "Root 未授权，Shizuku 也未连接"
-            else -> last.output.ifBlank { "未检测到可用的 Shizuku 或 Root" }
+        val details = mutableListOf<String>()
+        if (current.shizukuInstalled && !current.shizukuAvailable) {
+            details += "Shizuku 服务未连接"
+        } else if (current.shizukuAvailable && !current.shizukuAuthorized) {
+            details += "Shizuku 已连接，但 Demu 未获授权"
+        }
+        rootProbe?.takeIf { !it.ok }?.let {
+            val output = it.output.ifBlank { "无错误输出" }.take(120)
+            details += "Root 实测失败（${it.code}）：$output"
+        }
+        val detail = details.joinToString("；").ifBlank {
+            last.output.ifBlank { "未检测到可用的 Shizuku 或 Root" }
         }
         return ExecResult(-1, detail, last.channel)
     }
@@ -220,19 +237,28 @@ class PrivilegeManager(private val context: Context) {
     fun checkRoot() {
         if (!checkingRoot.compareAndSet(false, true)) return
         scope.launch {
-            val result = runCommand("id", TIMEOUT_SHORT, PrivilegeChannel.Root)
-            val ok = result.ok && result.output.contains("uid=0")
-            prefs.edit().putBoolean(KEY_ROOT_OK, ok).putBoolean(KEY_ROOT_CHECKED, true).apply()
-            _state.update {
-                it.copy(
-                    rootAvailable = ok,
-                    rootChecked = true,
-                    lastMessage = if (ok) "Root 已就绪" else "Root 不可用：${result.output.take(60)}",
-                )
-            }
+            probeRoot()
             checkingRoot.set(false)
-            DLog.i(context, "root check ok=$ok output=${result.output.take(80)}")
         }
+    }
+
+    /** 直接实测 KernelSU/Magisk，不允许历史失败缓存阻止本次检测。 */
+    private suspend fun probeRoot(): ExecResult = withContext(Dispatchers.IO) {
+        val result = runCommand("id", 8_000, PrivilegeChannel.Root)
+        val ok = result.ok && result.output.contains("uid=0")
+        val actual = if (ok) result else result.copy(
+            output = result.output.ifBlank { "su 未返回 uid=0" },
+        )
+        prefs.edit().putBoolean(KEY_ROOT_OK, ok).putBoolean(KEY_ROOT_CHECKED, true).apply()
+        _state.update {
+            it.copy(
+                rootAvailable = ok,
+                rootChecked = true,
+                lastMessage = if (ok) "Root 已就绪" else "Root 不可用：${actual.output.take(100)}",
+            )
+        }
+        DLog.i(context, "root probe ok=$ok code=${result.code} output=${result.output.take(120)}")
+        actual
     }
 
     /**
