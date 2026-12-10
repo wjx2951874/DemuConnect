@@ -2,6 +2,7 @@ package com.handemu.connect.pairing
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
@@ -187,6 +188,7 @@ class PairingManager(
         startServer()
         startRelayPresence()
         startKeepAlive()
+        registerNetworkCallback()
         scope.launch {
             delay(150)
             startDiscovery()
@@ -208,6 +210,11 @@ class PairingManager(
         serverJob?.cancel()
         relayPresenceJob?.cancel()
         relayPresenceJob = null
+        networkCallback?.let { callback ->
+            (context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)
+                ?.let { runCatching { it.unregisterNetworkCallback(callback) } }
+        }
+        networkCallback = null
         relaySockets.forEach { runCatching { it.close() } }
         relaySockets.clear()
         _relayReachable.value = emptySet()
@@ -602,7 +609,7 @@ class PairingManager(
 
     /**
      * 常驻自愈：每 5 秒检查一次——
-     * 1) socket 还在但对端 35 秒没吭声，判定假死并主动断开，界面立刻回到离线再自动重连；
+     * 1) socket 还在但对端 12 秒没吭声（两次心跳），判定假死并主动断开，界面立刻回到离线再自动重连；
      * 2) 没有链路的设备持续尝试（直连 + 中继并行），不需要用户退出页面来触发。
      */
     private fun startKeepAlive() {
@@ -612,7 +619,7 @@ class PairingManager(
                 val now = android.os.SystemClock.elapsedRealtime()
                 links.forEach { (peerId, session) ->
                     val seen = lastSeen[peerId] ?: now
-                    if (now - seen > 35_000) {
+                    if (now - seen > 12_000) {
                         DLog.i(context, "link stale, dropping peer=$peerId")
                         links.remove(peerId, session)
                         _connected.update { it - peerId }
@@ -633,6 +640,41 @@ class PairingManager(
         }
     }
 
+    /**
+     * 换网（关 Wi-Fi、切数据）时旧 socket 已经废了，等心跳超时就是十几秒的“假在线”。
+     * 这里直接在网络事件上动手：断开旧链路、重建 presence、立刻重新连。
+     */
+    private fun registerNetworkCallback() {
+        if (networkCallback != null) return
+        val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = onNetworkChanged("网络可用")
+            override fun onLost(network: Network) = onNetworkChanged("网络断开")
+            override fun onCapabilitiesChanged(
+                network: Network,
+                capabilities: android.net.NetworkCapabilities,
+            ) = Unit
+        }
+        networkCallback = callback
+        runCatching { connectivity.registerDefaultNetworkCallback(callback) }
+    }
+
+    private fun onNetworkChanged(reason: String) {
+        if (!started) return
+        DLog.i(context, "network changed: $reason，立即切换链路")
+        // 旧链路全部作废，界面马上回到“重连中”，而不是挂着假在线。
+        links.values.forEach { session -> runCatching { session.close() } }
+        links.clear()
+        lastSeen.clear()
+        _connected.value = emptySet()
+        refreshLinkModes()
+        // presence 也断掉重建，否则中继那边还以为连得上。
+        presenceConn?.let { runCatching { it.close() } }
+        presenceConn = null
+        store.load().forEach { peer -> runCatching { connectNow(peer) } }
+    }
+
     private fun startRelayPresence() {
         if (relayPresenceJob?.isActive == true) return
         relayPresenceJob = scope.launch {
@@ -641,12 +683,13 @@ class PairingManager(
                 var pingJob: Job? = null
                 try {
                     presence = RelayClient.openPresence(identity.id)
+                    presenceConn = presence
                     presenceFailures = 0
                     DLog.i(context, "relay presence ${presence.firstLine}")
                     val active = presence
                     pingJob = launch {
                         while (isActive) {
-                            delay(25_000)
+                            delay(15_000)
                             runCatching { active.ping() }
                         }
                     }
@@ -671,6 +714,8 @@ class PairingManager(
     }
 
     private var presenceFailures = 0
+    @Volatile private var presenceConn: RelayClient.Presence? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private fun onRelayLine(line: String) {
         val parts = line.trim().split(' ')
@@ -854,11 +899,12 @@ class PairingManager(
         }
         scope.launch {
             try {
+                var ticks = 0
                 while (isActive) {
-                    delay(20_000)
+                    delay(6_000)
                     session.send(JSONObject().put("type", "PING"))
-                    // 每 20 秒双向拉一次，电量变化不需要重新打开详情页。
-                    session.send(JSONObject().put("type", "INFO_REQ"))
+                    // 电量、网络这类信息按 30 秒拉一次就够，心跳本身要快。
+                    if (++ticks % 5 == 0) session.send(JSONObject().put("type", "INFO_REQ"))
                 }
             } catch (_: Exception) {
                 session.close()

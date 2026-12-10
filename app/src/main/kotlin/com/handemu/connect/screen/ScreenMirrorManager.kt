@@ -69,7 +69,7 @@ class ScreenMirrorManager(
         pairing.addLinkMessageHandler { peerId, message -> onMessage(peerId, message) }
         pairing.addLinkDisconnectedListener { peerId ->
             source?.takeIf { it.peerId == peerId }?.let { closeSource(it, "设备连接已断开，共享已停止") }
-            viewer?.takeIf { it.peerId == peerId }?.let { failViewer(it.generation, "设备连接已断开") }
+            viewer?.takeIf { it.peerId == peerId }?.let { resumeViewer(it.peerId, _state.value.deviceName, it.generation) }
         }
         pairing.addDataConnectionHandler { socket, handshake ->
             if (handshake.optString("type") == "SCREEN_DATA_CONNECT") {
@@ -107,6 +107,47 @@ class ScreenMirrorManager(
             if (!sent && viewer === session) {
                 failViewer(gen, "对方不在线，无法发起屏幕控制")
             }
+        }
+    }
+
+    /**
+     * 网络切换（关 Wi-Fi、切 4G）时旧的三条裸 TCP 必然失效。
+     * 这里不退出控制页：保留页面、等链路恢复后自动重新接管画面，
+     * 用户看到的是“网络切换，正在恢复”而不是“连接已断开”。
+     */
+    private fun resumeViewer(peerId: String, name: String, gen: Long) {
+        if (generation.get() != gen) return
+        _state.update {
+            it.copy(connected = false, error = "", message = "网络切换，正在切到中继恢复…")
+        }
+        scope.launch {
+            var linked = false
+            repeat(40) { round ->
+                if (generation.get() != gen) return@launch
+                if (pairing.awaitLink(peerId, 1_000)) {
+                    linked = true
+                    return@repeat
+                }
+                if (round == 0) {
+                    _state.update { it.copy(message = "正在通过中继重新连接…") }
+                }
+            }
+            if (generation.get() != gen) return@launch
+            if (!linked) {
+                failViewer(gen, "网络切换后无法恢复连接，请重新进入")
+                return@launch
+            }
+            // 链路回来了，但旧 socket 已死：重新协商一次采集会话，画面几秒内接上。
+            stopViewer(notify = true, keepState = true)
+            _state.value = _state.value.copy(
+                peerId = peerId,
+                deviceName = name,
+                preparing = true,
+                connected = false,
+                error = "",
+                message = "链路已恢复，正在重新接管画面…",
+            )
+            openViewer(peerId, name)
         }
     }
 
