@@ -261,9 +261,17 @@ class ScreenMirrorManager(
                 .put("version", SERVER_VERSION).put("audio", Build.VERSION.SDK_INT >= 30))
             _state.update { it.copy(sharingMessage = "对方正在查看和控制本机屏幕") }
         } catch (t: Throwable) {
-            if (source == newSource) closeSource(newSource, "共享启动失败")
+            val exception = "${t.javaClass.simpleName}: ${t.message ?: "无异常消息"}"
+            val serverDetail = newSource.serverLog.lines().filter { it.isNotBlank() }.takeLast(8)
+                .joinToString(" · ").take(700)
+            val detail = "共享端启动失败：$exception" +
+                if (serverDetail.isBlank()) "" else "\n服务端日志：$serverDetail"
+            DLog.i(context, "screen source launch failed: $detail")
+            // 先静默清理，再发 SCREEN_ERROR；否则通用 SCREEN_STOP 会先关闭观看会话，
+            // 随后到达的真实错误被丢弃，只剩“共享启动失败”。
+            if (source == newSource) closeSource(newSource, "共享启动失败", notify = false)
             pairing.sendToPeer(peerId, JSONObject().put("type", "SCREEN_ERROR").put("id", id)
-                .put("message", "共享端启动失败：${t.message?.take(100)}"))
+                .put("message", detail.take(900)))
         }
     }
 
@@ -539,12 +547,14 @@ class ScreenMirrorManager(
         }
     }
 
-    private fun closeSource(session: SourceSession, message: String) {
+    private fun closeSource(session: SourceSession, message: String, notify: Boolean = true) {
         if (!sourceRefCompareAndClear(session)) return
         session.sockets.forEach { runCatching { it.close() } }
         session.locals.forEach { runCatching { it.close() } }
         runCatching { session.process?.destroy() }
-        pairing.sendToPeer(session.peerId, JSONObject().put("type", "SCREEN_STOP").put("id", session.id).put("message", message))
+        if (notify) {
+            pairing.sendToPeer(session.peerId, JSONObject().put("type", "SCREEN_STOP").put("id", session.id).put("message", message))
+        }
         _state.update { it.copy(sharingPeerId = "", sharingMessage = message) }
     }
 
