@@ -1,6 +1,7 @@
 package com.handemu.connect.pairing
 
 import android.content.Context
+import android.net.wifi.WifiManager
 import android.util.Base64
 import com.handemu.connect.DLog
 import com.handemu.connect.NativeLink
@@ -19,6 +20,9 @@ object IrohLink {
     @Volatile private var nodeId: String? = null
     @Volatile private var started = false
 
+    /** Android 收组播必须持有这把锁，否则 mDNS 基本收不到包。 */
+    @Volatile private var multicastLock: WifiManager.MulticastLock? = null
+
     fun isReady(): Boolean = started && nodeId != null
 
     /** 本机 node id；没启动成功就是 null。 */
@@ -30,6 +34,33 @@ object IrohLink {
         Thread({ runCatching { start(context) } }, "iroh-boot").start()
     }
 
+    /** 拿住组播锁；拿不到就只是 mDNS 效果差，不影响其它路径。 */
+    private fun acquireMulticast(context: Context) {
+        if (multicastLock?.isHeld == true) return
+        runCatching {
+            val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            val lock = wifi.createMulticastLock("demu-iroh-mdns")
+            lock.setReferenceCounted(false)
+            lock.acquire()
+            multicastLock = lock
+            DLog.i(context, "mDNS 组播锁已持有")
+        }.onFailure { DLog.i(context, "mDNS 组播锁获取失败: ${it.message}") }
+    }
+
+    /** 等端点起来（给握手用：赶在 iroh 就绪前发的 hello 会带空的 node）。 */
+    suspend fun awaitNode(timeoutMs: Long = 3_000): String? {
+        nodeId?.let { return it }
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            nodeId?.let { return it }
+            kotlinx.coroutines.delay(100)
+        }
+        return nodeId
+    }
+
+    /** 内核自检报告，失败时一并弹给用户看。 */
+    fun diagnose(): String = runCatching { NativeLink.nativeDiagnose() }.getOrNull().orEmpty()
+
     /** 内核上一次失败的原因，给界面显示用；没失败过是空串。 */
     fun lastError(): String = runCatching { NativeLink.nativeLastError() }.getOrNull().orEmpty()
 
@@ -37,6 +68,7 @@ object IrohLink {
     fun start(context: Context) {
         if (started) return
         if (!NativeLink.available) return
+        acquireMulticast(context)
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         var seed = prefs.getString(KEY_SEED, null)
         if (seed.isNullOrBlank() || seed.length != 64) {

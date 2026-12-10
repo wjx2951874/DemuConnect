@@ -864,7 +864,7 @@ class PairingManager(
                 .put("nonce", nonceA)
                 .put("port", serverPort)
                 .put("port6", serverPort6)
-                .put("node", IrohLink.nodeId() ?: "")
+                .put("node", IrohLink.nodeId() ?: IrohLink.awaitNode(3_000) ?: "")
             writer.write(hello.toString() + "\n")
             writer.flush()
 

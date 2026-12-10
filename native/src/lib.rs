@@ -34,6 +34,14 @@ fn lk<T>(m: &'static Mutex<T>) -> MutexGuard<'static, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// 32 字节种子 -> Ed25519 节点密钥。
+fn key_from(raw: &[u8]) -> SecretKey {
+    let mut arr = [0u8; 32];
+    let n = raw.len().min(32);
+    arr[..n].copy_from_slice(&raw[..n]);
+    SecretKey::from_bytes(&arr)
+}
+
 fn last_error_slot() -> &'static Mutex<String> {
     static E: OnceLock<Mutex<String>> = OnceLock::new();
     E.get_or_init(|| Mutex::new(String::new()))
@@ -142,19 +150,36 @@ fn register(conn_handle: i64, index: i32, send: SendStream, recv: RecvStream) {
 // 真正的实现体（不对外，panic 由下面的 guard 兜）
 // ---------------------------------------------------------------------------
 
+/// 自检信息：给界面看「内核到底走到哪一步」，比一句 timed out 有用得多。
+fn diag_slot() -> &'static Mutex<Vec<String>> {
+    static D: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+    D.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn note(text: impl Into<String>) {
+    let mut d = lk(diag_slot());
+    d.push(text.into());
+    if d.len() > 20 {
+        d.remove(0);
+    }
+}
+
 fn start_endpoint(seed_hex: &str) -> Option<String> {
-    let key = match hex_decode(seed_hex) {
-        Some(bytes) if bytes.len() == 32 => {
-            let mut arr = [0u8; 32];
-            arr.copy_from_slice(&bytes);
-            SecretKey::from_bytes(&arr)
+    let raw = match hex_decode(seed_hex) {
+        Some(bytes) if bytes.len() == 32 => bytes,
+        _ => {
+            let fresh = SecretKey::generate();
+            fresh.to_bytes().to_vec()
         }
-        _ => SecretKey::generate(),
     };
     let rt = runtime()?;
-    let built = rt.block_on(async {
+    *lk(diag_slot()) = Vec::new();
+
+    let begin = std::time::Instant::now();
+    // 先带 mDNS 试；它失败不能让整个端点起不来，退回只有公网发现的版本。
+    let with_mdns = rt.block_on(async {
         Endpoint::builder(presets::N0)
-            .secret_key(key)
+            .secret_key(key_from(&raw))
             .alpns(vec![ALPN.to_vec()])
             // mDNS 局域网发现必须挂在 builder 上：它的 build 内部要拿 tokio 句柄，
             // 在运行时外面调用会直接 panic。挂这里由 iroh 在 bind 过程中完成。
@@ -166,6 +191,22 @@ fn start_endpoint(seed_hex: &str) -> Option<String> {
             .bind()
             .await
     });
+
+    let (built, mdns_ok) = match with_mdns {
+        Ok(ep) => (Ok(ep), true),
+        Err(e) => {
+            note(format!("mDNS 装上失败，退回公网发现：{e}"));
+            let plain = rt.block_on(async {
+                Endpoint::builder(presets::N0)
+                    .secret_key(key_from(&raw))
+                    .alpns(vec![ALPN.to_vec()])
+                    .bind()
+                    .await
+            });
+            (plain, false)
+        }
+    };
+
     match built {
         Ok(ep) => {
             let node_id = ep.id().to_string();
@@ -178,11 +219,17 @@ fn start_endpoint(seed_hex: &str) -> Option<String> {
                     }
                 }
             });
+            note(format!(
+                "端点就绪 用时 {}ms mDNS={}",
+                begin.elapsed().as_millis(),
+                if mdns_ok { "开" } else { "关" }
+            ));
             record_error(String::new());
             Some(node_id)
         }
         Err(e) => {
             record_error(format!("endpoint bind 失败: {e}"));
+            note(format!("endpoint bind 失败：{e}"));
             None
         }
     }
@@ -269,6 +316,32 @@ pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeLastError<'loca
     _class: JClass<'local>,
 ) -> jstring {
     let text = lk(last_error_slot()).clone();
+    env.new_string(text)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+/// 内核自检报告：多行文本，给「iroh 测试」失败时一并显示。
+#[no_mangle]
+pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeDiagnose<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jstring {
+    let text = guard("自检失败".to_string(), "nativeDiagnose", || {
+        let node = match lk(endpoint_slot()).as_ref() {
+            Some(ep) => ep.id().to_string(),
+            None => "-".to_string(),
+        };
+        let mut lines = vec![
+            format!("node={node}"),
+            format!("连接数={}", lk(conns()).len()),
+            format!("失败={}", lk(last_error_slot()).clone()),
+        ];
+        for item in lk(diag_slot()).iter() {
+            lines.push(item.clone());
+        }
+        lines.join(" | ")
+    });
     env.new_string(text)
         .map(|s| s.into_raw())
         .unwrap_or(std::ptr::null_mut())
