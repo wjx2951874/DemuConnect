@@ -6,6 +6,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -26,6 +27,8 @@ import top.yukonga.miuix.kmp.layout.DialogDefaults
 @Composable
 fun DemuBottomSheet(
     onDismiss: () -> Unit,
+    /** 大于 0 时面板固定占屏幕这个比例的高度，让内部滚动区能拿到真实可用高度。 */
+    heightFraction: Float = 0f,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(
@@ -51,6 +54,9 @@ fun DemuBottomSheet(
                 Modifier
                     .fillMaxWidth()
                     .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp)
+                    .then(
+                        if (heightFraction > 0f) Modifier.fillMaxHeight(heightFraction) else Modifier,
+                    )
                     .clip(RoundedCornerShape(28.dp))
                     .background(DialogDefaults.backgroundColor())
                     .clickable(

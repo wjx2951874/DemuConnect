@@ -26,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -86,10 +85,12 @@ fun SystemControlSheet(
     onRefresh: () -> Unit,
 ) {
     var tab by remember { mutableStateOf(PanelTab.Network) }
-    val maxHeight = (LocalConfiguration.current.screenHeightDp - 210).dp
     val surface = MiuixTheme.colorScheme.onSurface
 
-    DemuBottomSheet(onDismiss = onClose) {
+    // 固定占屏 92%：内部滚动区用 weight(1f) 拿到真实剩余高度，不再靠屏幕高度做减法。
+    // 只有内容成形时才撑满；未授权/没读到状态时保持包内容高度，不让空面板占满一屏。
+    val expanded = allowed && state.state != null
+    DemuBottomSheet(onDismiss = onClose, heightFraction = if (expanded) 0.92f else 0f) {
         Box(
             Modifier
                 .fillMaxWidth()
@@ -156,7 +157,7 @@ fun SystemControlSheet(
         Column(
             Modifier
                 .fillMaxWidth()
-                .heightIn(max = maxHeight)
+                .weight(1f)
                 .verticalScroll(rememberScrollState()),
         ) {
             when (tab) {
