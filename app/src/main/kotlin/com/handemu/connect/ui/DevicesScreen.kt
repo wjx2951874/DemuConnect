@@ -58,6 +58,7 @@ fun DevicesScreen(
     connected: Set<String>,
     linkModes: Map<String, LinkMode> = emptyMap(),
     relayOnline: Set<String> = emptySet(),
+    statuses: Map<String, String> = emptyMap(),
     transfers: List<FileTransferState>,
     onAdd: () -> Unit,
     onOpenDetail: (PairedPeer) -> Unit,
@@ -138,6 +139,7 @@ fun DevicesScreen(
                     info = infos[peer.id],
                     online = connected.contains(peer.id) || relayOnline.contains(peer.id),
                     mode = linkModes[peer.id] ?: if (relayOnline.contains(peer.id)) LinkMode.Relay else null,
+                    statusText = statuses[peer.id].orEmpty(),
                     transfer = transfers.lastOrNull { it.peerId == peer.id },
                     onOpen = { onOpenDetail(peer) },
                     onSendFile = {
@@ -202,6 +204,7 @@ private fun DeviceCard(
     info: RemoteDeviceInfo?,
     online: Boolean,
     mode: LinkMode?,
+    statusText: String = "",
     transfer: FileTransferState?,
     onOpen: () -> Unit,
     onSendFile: () -> Unit,
@@ -232,7 +235,7 @@ private fun DeviceCard(
                             else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.50f),
                         )
                         val subtitle = when {
-                            !online -> " · 打开对端应用可自动重连"
+                            !online -> " · " + statusText.ifBlank { "正在重连" }
                             info == null -> " · 正在同步"
                             info.network.isNotBlank() -> " · ${info.network}"
                             else -> ""
