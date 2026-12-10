@@ -110,6 +110,7 @@ import com.handemu.connect.ui.DiagnosticsScreen
 import com.handemu.connect.ui.ScreenControlScreen
 import com.handemu.connect.ui.DeviceDetailScreen
 import com.handemu.connect.ui.PairingScreen
+import com.handemu.connect.ui.SystemControlSheet
 
 class MainActivity : ComponentActivity() {
     private fun startKeepAliveService() = DemuKeepAliveService.start(this)
@@ -205,6 +206,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     val connectedPeers by pairing.connected.collectAsState()
     val linkModes by pairing.linkModes.collectAsState()
     val peerGrants by pairing.peerGrants.collectAsState()
+    val sysControl by app.system.ui.collectAsState()
     val grants by pairing.grants.collectAsState()
     val relayOnline by pairing.relayReachable.collectAsState()
     val linkStatus by pairing.linkStatus.collectAsState()
@@ -456,6 +458,8 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                             },
                             onOpenReceived = { path -> app.transfers.openSaved(path) },
                             onOpenDiagnostics = { detail = "诊断" },
+                            onOpenSystemControl = { app.system.open(peer.id, peer.name) },
+                            onOpenMore = { moreFor = peer },
                             onTestIroh = {
                                 val node = peer.node
                                 if (node.isBlank()) {
@@ -1014,6 +1018,7 @@ private fun SettingsPage(
     var updateInfo by remember { mutableStateOf<com.handemu.connect.updater.UpdateInfo?>(null) }
     var checkingUpdate by remember { mutableStateOf(false) }
     var showUpdateSheet by remember { mutableStateOf(false) }
+    var moreFor by remember { mutableStateOf<PairedPeer?>(null) }
     var downloading by remember { mutableStateOf(false) }
     var downloadPct by remember { mutableIntStateOf(0) }
     var updateReadyFile by remember { mutableStateOf<java.io.File?>(null) }
@@ -1464,6 +1469,78 @@ private fun SettingsPage(
                 }
             }
         }
+    }
+
+    if (moreFor != null) {
+        val target = moreFor!!
+        DemuBottomSheet(onDismiss = { moreFor = null }) {
+            Text(
+                target.name.ifBlank { "这台设备" },
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(14.dp))
+            MoreSheetRow("刷新设备信息") {
+                moreFor = null
+                pairing.requestDeviceInfo(target.id)
+            }
+            MoreSheetRow("连接诊断") {
+                moreFor = null
+                detail = "诊断"
+            }
+            MoreSheetRow("iroh 直连测试") {
+                moreFor = null
+                val node = target.node
+                if (node.isBlank()) {
+                    Toast.makeText(context, "对方还没有上报 node id：等它连上一次再来测", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(context, "正在测 iroh 直连…", Toast.LENGTH_SHORT).show()
+                    Thread {
+                        val path = com.handemu.connect.pairing.IrohLink.probe(node)
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            Toast.makeText(
+                                context,
+                                path?.let { "iroh：$it" } ?: "iroh：连不上（可能是对称 NAT 或对方未启动内核）",
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                    }.start()
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+    }
+
+    val sysPeer = sysControl.peerId
+    if (sysPeer != null) {
+        SystemControlSheet(
+            state = sysControl,
+            allowed = peerGrants[sysPeer]?.contains(PeerPermission.SystemControl) ?: false,
+            onClose = { app.system.close() },
+            onDnd = { app.system.setDnd(it) },
+            onAutoRotate = { app.system.setAutoRotate(it) },
+            onBrightness = { app.system.setBrightness(it) },
+            onVolumeDown = { app.system.volumeDown() },
+            onVolumeUp = { app.system.volumeUp() },
+            onMute = { app.system.mute() },
+            onRefresh = { app.system.refresh() },
+        )
+    }
+}
+
+@Composable
+private fun MoreSheetRow(label: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        Text("›", fontSize = 17.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.3f))
     }
 }
 

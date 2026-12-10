@@ -20,6 +20,7 @@ enum class PeerPermission(
     Files("files", "文件接收", "对方可以把文件传到本机", true),
     Mirror("mirror", "屏幕共享", "对方可以查看本机屏幕画面", true),
     Control("control", "远程控制", "对方可以在本机屏幕上点击、滑动、输入文字", false),
+    SystemControl("system", "按钮控制", "对方可以改本机勿扰、亮度、音量、旋转", false),
     ;
 
     companion object {
