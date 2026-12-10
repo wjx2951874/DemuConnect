@@ -72,6 +72,27 @@ class ScreenMirrorManager(
             source?.takeIf { it.peerId == peerId }?.let { closeSource(it, "设备连接已断开，共享已停止") }
             viewer?.takeIf { it.peerId == peerId }?.let { resumeViewer(it.peerId, _state.value.deviceName, it.generation) }
         }
+        // 有设备重新连上本机时，把属于它（或已经没救）的旧共享会话自动收掉，
+        // 否则残留会话会一直拦住新的共享请求。
+        pairing.addLinkConnectedListener { peerId ->
+            val current = source ?: return@addLinkConnectedListener
+            if (current.peerId != peerId && isSourceAlive(current)) return@addLinkConnectedListener
+            if (!isSourceAlive(current) || current.sockets.none { !it.isClosed }) {
+                DLog.i(context, "auto close stale share on link connect peer=$peerId")
+                closeSource(current, "设备重新连接，旧共享已结束", notify = current.peerId == peerId)
+            }
+        }
+        // 兜底：链路已经不在了就别让 source 一直挂着等别人来撞。
+        scope.launch {
+            while (true) {
+                delay(5_000)
+                val current = source ?: continue
+                if (pairing.linkModeOf(current.peerId) == null) {
+                    closeSource(current, "设备连接已断开，共享已停止", notify = false)
+                    DLog.i(context, "source watchdog: link gone peer=${current.peerId}")
+                }
+            }
+        }
         // 链路从中继升级到局域网 / P2P 时，旧的数据 socket 还挂在旧路径上，
         // 不重新协商就一直是“徽标写着局域网、画面还是绕道”的状态。
         pairing.addLinkModeListener { peerId, mode ->
@@ -396,10 +417,24 @@ class ScreenMirrorManager(
                 .put("message", readiness.output))
             return
         }
-        if (source != null) {
-            pairing.sendToPeer(peerId, JSONObject().put("type", "SCREEN_ERROR").put("id", message.optString("id"))
-                .put("message", "这台设备正在向另一台设备共享屏幕"))
-            return
+        val existing = source
+        if (existing != null) {
+            // 只有「那条共享确实还活着」才算冲突。以前只要 source 对象不为空就一律拒绝，
+            // 上一台设备断线/换网后残留的僵尸会话会把后面所有请求都挡掉，
+            // 对方看到的就是一直“这台设备正在向另一台设备共享屏幕”。
+            if (isSourceAlive(existing) && existing.peerId != peerId) {
+                pairing.sendToPeer(peerId, JSONObject().put("type", "SCREEN_ERROR").put("id", message.optString("id"))
+                    .put("message", "这台设备正在向另一台设备共享屏幕"))
+                return
+            }
+            if (!isSourceAlive(existing)) {
+                DLog.i(context, "drop stale share peer=${existing.peerId} before serving $peerId")
+                closeSource(existing, "旧共享已失效", notify = true)
+            } else if (existing.peerId == peerId) {
+                // 同一台设备重新连上来（断线重试 / 重进页面）：先把旧会话收干净再重开。
+                DLog.i(context, "restart share for same peer=$peerId")
+                closeSource(existing, "对方重新发起共享", notify = false)
+            }
         }
         val id = message.optString("id")
         val newSource = SourceSession(id, peerId, (System.nanoTime() and 0x7fffffff).toInt())
@@ -733,6 +768,13 @@ class ScreenMirrorManager(
         _state.update {
             it.copy(preparing = false, connected = false, error = message, message = "连接已停止")
         }
+    }
+
+    /** 这条共享是不是还真的在用：链路在、服务进程还活着，或至少还挂着一条没关的流。 */
+    private fun isSourceAlive(session: SourceSession): Boolean {
+        if (pairing.linkModeOf(session.peerId) == null) return false
+        if (session.process?.isAlive == true) return true
+        return session.sockets.any { !it.isClosed }
     }
 
     private fun closeSource(session: SourceSession, message: String, notify: Boolean = true) {
