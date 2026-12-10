@@ -297,7 +297,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
         val current = detail
         detail = when {
             current != null && current.startsWith(SCREEN_PREFIX) -> {
-                app.screen.stopViewer()
+                // 离开控制页只移除界面，连接在应用级继续运行；结束使用页内明确按钮。
                 DEVICE_DETAIL_PREFIX + current.removePrefix(SCREEN_PREFIX)
             }
             current != null && current.startsWith(DEVICE_DETAIL_PREFIX) -> "已配对设备"

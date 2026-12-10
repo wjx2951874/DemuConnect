@@ -19,6 +19,12 @@ class VideoDecoder(
 ) {
     @Volatile private var codec: MediaCodec? = null
 
+    /** 页面/前后台切换时只替换输出 Surface，不中断视频、音频和控制 socket。 */
+    fun updateSurface(value: Surface) {
+        runCatching { codec?.setOutputSurface(value) }
+            .onFailure { if (running.get()) onError("画面输出切换失败：${it.message}") }
+    }
+
     fun stop() {
         running.set(false)
         runCatching { codec?.stop() }
