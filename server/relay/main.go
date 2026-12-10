@@ -120,19 +120,30 @@ func (r *relay) serveProbeUDP(hostport string) {
 		return
 	}
 	log.Printf("probe udp listening on %s", addr)
-	go r.serveTurnUDP(conn, r.token)
-	buf := make([]byte, 1500)
+	buf := make([]byte, 1600)
 	for {
 		n, remote, err := conn.ReadFromUDP(buf)
 		if err != nil {
 			continue
 		}
-		line := strings.TrimSpace(string(buf[:n]))
-		if !strings.HasPrefix(line, "DEMU1 probe") {
+		if n == 0 {
 			continue
 		}
-		reply := fmt.Sprintf("PROBE %s %d\n", remote.IP.String(), remote.Port)
-		_, _ = conn.WriteToUDP([]byte(reply), remote)
+		// 0x02 开头是隧道载荷：查会话，原样转给对方。
+		if buf[0] == turnMarker {
+			if peer, ok := r.turnPeer(remote); ok {
+				_, _ = conn.WriteToUDP(buf[1:n], peer)
+			}
+			continue
+		}
+		line := strings.TrimSpace(string(buf[:n]))
+		switch {
+		case strings.HasPrefix(line, "DEMU1 probe"):
+			reply := fmt.Sprintf("PROBE %s %d\n", remote.IP.String(), remote.Port)
+			_, _ = conn.WriteToUDP([]byte(reply), remote)
+		case strings.HasPrefix(line, "DEMU1 turn "):
+			r.handleTurn(conn, remote, line)
+		}
 	}
 }
 
@@ -434,44 +445,22 @@ type turnEntry struct {
 
 type turnKey struct{ a, b string }
 
-func (r *relay) serveTurnUDP(conn *net.UDPConn, token string) {
-	buf := make([]byte, 1600)
-	for {
-		n, remote, err := conn.ReadFromUDP(buf)
-		if err != nil {
-			return
-		}
-		if n == 0 {
-			continue
-		}
-		if buf[0] == turnMarker {
-			peer, ok := r.turnPeer(remote)
-			if !ok {
-				continue
-			}
-			_, _ = conn.WriteToUDP(buf[1:n], peer)
-			continue
-		}
-		line := strings.TrimSpace(string(buf[:n]))
-		if !strings.HasPrefix(line, "DEMU1 turn ") {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) < 5 {
-			continue
-		}
-		selfID, peerID, given := fields[2], fields[3], fields[4]
-		if token != "" && given != token {
-			_, _ = conn.WriteToUDP([]byte("ERR BAD_TOKEN\n"), remote)
-			continue
-		}
-		r.mu.Lock()
-		r.turn[remote.String()] = turnEntry{selfID: selfID, peerID: peerID, addr: remote, seen: time.Now()}
-		r.turnByPair[turnKey{selfID, peerID}] = remote
-		r.mu.Unlock()
-		_, _ = conn.WriteToUDP([]byte("TURN OK\n"), remote)
-		log.Printf("turn: %s <-> %s from %s", selfID, peerID, remote)
+func (r *relay) handleTurn(conn *net.UDPConn, remote *net.UDPAddr, line string) {
+	fields := strings.Fields(line)
+	if len(fields) < 5 {
+		return
 	}
+	selfID, peerID, given := fields[2], fields[3], fields[4]
+	if r.token != "" && given != r.token {
+		_, _ = conn.WriteToUDP([]byte("ERR BAD_TOKEN\n"), remote)
+		return
+	}
+	r.mu.Lock()
+	r.turn[remote.String()] = turnEntry{selfID: selfID, peerID: peerID, addr: remote, seen: time.Now()}
+	r.turnByPair[turnKey{selfID, peerID}] = remote
+	r.mu.Unlock()
+	_, _ = conn.WriteToUDP([]byte("TURN OK\n"), remote)
+	log.Printf("turn: %s <-> %s from %s", selfID, peerID, remote)
 }
 
 // turnPeer 找出这个 UDP 来源对应的“对方”地址。
