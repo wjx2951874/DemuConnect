@@ -295,26 +295,17 @@ class ScreenMirrorManager(
         } else "audio=false"
         // Demu 主动连接 scrcpy 的 LocalServerSocket，因此这里必须是 tunnel_forward=true。
         // 使用固定版本与固定码率，避免双端升级后二进制协议不一致。
-        // KernelSU 的 uid=0 可能仍处在受限的 ksu SELinux 域，InputManager 会返回 false。
-        // 只有真实测试成功才切换，不能假定 runcon 在所有 ROM 上可用。
+        // Root 设备必须保持原 SELinux 域 + uid=0：安全虚拟显示需要完整 root 身份。
+        // 切到 shell 域但保留 uid=0 会让服务端既不是完整 root、也不是真正 ADB shell。
+        // 若个别 ROM 拒绝 root 注入，服务端 Controller 会自动 setuid(2000) 重试。
+        // Shizuku 启动天然就是 shell 身份，不需要也不应该 runcon。
         val identity = privilege.exec("id", 5_000)
-        var contextRunner = ""
-        if (identity.ok && identity.output.contains("uid=0") && identity.output.contains(":ksu:")) {
-            // 与 ADB 完全一致需要 shell 域 + 服务端官方 setuid(2000)，不能只保留 uid=0。
-            val probe = privilege.exec("runcon u:r:shell:s0 id", 5_000)
-            if (probe.ok && probe.output.contains("u:r:shell:s0")) {
-                contextRunner = "runcon u:r:shell:s0 env "
-                DLog.i(context, "screen input uses ADB shell identity")
-            } else {
-                DLog.i(context, "ADB shell SELinux probe failed: ${probe.output}")
-            }
-        }
-        val serverCommand = "CLASSPATH='$path' app_process -Djava.io.tmpdir=/data/local/tmp / " +
+        DLog.i(context, "screen server identity: ${identity.output.take(120)}")
+        val command = "CLASSPATH='$path' app_process -Djava.io.tmpdir=/data/local/tmp / " +
             "com.genymobile.scrcpy.Server $SERVER_VERSION scid=$scid log_level=info " +
             "max_size=0 video_bit_rate=12000000 max_fps=60 " + audioParams +
             " control=true tunnel_forward=true cleanup=false power_on=true stay_awake=false " +
             "clipboard_autosync=false 2>&1"
-        val command = contextRunner + serverCommand
         val privilegedProcess = privilege.openProcess(command)
         session.process = privilegedProcess.process
         session.channel = privilegedProcess.channel.label
