@@ -49,6 +49,8 @@ data class MessageCenterState(
     val deviceCount: Int = 0,
     val lastSyncAt: Long = 0,
     val error: String = "",
+    /** 本机令牌被云端判废（改过密码/重置过密码），账户本身正常，重新登录即可。 */
+    val authStale: Boolean = false,
 )
 
 class MessageCenter(
@@ -185,7 +187,12 @@ class MessageCenter(
                     pull(accountId)
                     _state.value = _state.value.copy(error = "", pending = loadOutbox().size)
                 } catch (error: Exception) {
-                    _state.value = _state.value.copy(error = error.message ?: "同步失败")
+                    val message = error.message ?: "同步失败"
+                    if (message.contains("AUTH_STALE")) {
+                        _state.value = _state.value.copy(authStale = true, error = "")
+                    } else {
+                        _state.value = _state.value.copy(error = message)
+                    }
                 }
                 val requested = syncRequested.get()
                 val wait = if (requested != previousRequest) 100L else 15_000L

@@ -396,6 +396,13 @@ class DemuAccount(private val context: Context) {
     ): JSONObject = withContext(Dispatchers.IO) {
         val response = authorizedRequest(path, method, payload?.toString())
         if (response.code == 404) throw IllegalMessage("云端消息服务未部署，暂时只能本机查看")
+        if (response.code == 401) {
+            // 注意：这不是“掉线”也不是账户被封。云端只认 token_version 当前版本的令牌，
+            // 账户改密 / 重置密码后所有旧令牌都会作废（token_version +1），
+            // 本机存的还是旧版本令牌，所以每个请求都 401。这里保留会话不清空，
+            // 由消息中心提示“本机凭证作废，重新登录一次”，历史消息不受影响。
+            throw IllegalMessage("AUTH_STALE 本机登录凭证已作废，需重新登录一次")
+        }
         okJson(response, "消息同步失败")
     }
 
@@ -564,11 +571,13 @@ class DemuAccount(private val context: Context) {
             .put("email", state.email)
             .put("avatarUrl", state.avatarUrl)
             .put("createdAt", state.createdAt)
-        prefs.edit()
-            .putString("token", token)
-            .putString("cookie", cookie)
-            .putString("profile", profile.toString())
-            .apply()
+        // 只有拿到新值时才覆盖：某些路径（头像更新、资料刷新）手上没有令牌，
+        // 直接写 null 会把令牌抹掉，留下“已登录但无令牌”的坏状态。
+        prefs.edit().apply {
+            if (!token.isNullOrBlank()) putString("token", token)
+            if (!cookie.isNullOrBlank()) putString("cookie", cookie)
+            putString("profile", profile.toString())
+        }.apply()
     }
 
     private fun clearSession() {
