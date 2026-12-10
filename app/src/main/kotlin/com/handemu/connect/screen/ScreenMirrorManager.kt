@@ -80,7 +80,9 @@ class ScreenMirrorManager(
             }
             if (!grants.contains(PeerPermission.Control)) {
                 source?.takeIf { it.peerId == peerId }?.let { session ->
-                    session.streams.remove("control")?.let { runCatching { it.close() } }
+                    // 恒定拓扑：控制流不拆，服务端继续接住它但一个字都不再注入。
+                    // 拆流会让对端的流数量和 scrcpy 服务端预期不一致，先前的黑屏就是这么来的。
+                    session.pending.remove("control")
                     if (session.inputPermissionReported) {
                         pairing.sendToPeer(
                             peerId,
@@ -641,10 +643,26 @@ class ScreenMirrorManager(
         if (kind !in listOf("video", "audio", "control")) {
             remote.close(); return true
         }
-        // 兜底：就算对方无视 SCREEN_READY 里的 control=false 硬开控制通道，这里也不放行。
+        // 恒定拓扑：没授权也要接住控制流，但一个字节都不往 scrcpy 转，读到就丢。
+        // 直接 close 会让两端流数量不一致，视频帧随之断掉（用户看到的「全黑」）。
         if (kind == "control" && !pairing.isAllowed(session.peerId, PeerPermission.Control)) {
-            DLog.i(context, "control stream denied peer=${session.peerId}")
-            runCatching { remote.close() }
+            DLog.i(context, "control stream accepted but not injected peer=${session.peerId}")
+            session.streams.put(kind, remote)?.let { stale -> if (stale !== remote) runCatching { stale.close() } }
+            scope.launch {
+                try {
+                    remote.soTimeout = 0
+                    remote.getOutputStream().write("DEMU_STREAM_OK\n".toByteArray())
+                    remote.getOutputStream().flush()
+                    val sink = ByteArray(4096)
+                    val input = remote.getInputStream()
+                    while (source == session && input.read(sink) >= 0) Unit
+                } catch (_: Throwable) {
+                } finally {
+                    session.streams.remove(kind, remote)
+                    session.sockets.remove(remote)
+                    runCatching { remote.close() }
+                }
+            }
             return true
         }
         // 同一种流重连（链路从局域网升到 P2P、网络切换后重接管）是正常操作：
@@ -686,9 +704,9 @@ class ScreenMirrorManager(
             try {
                 val video = connectStream(session, "video")
                 val audio = if (session.supportsAudio) connectStream(session, "audio") else null
-                // 对方没允许远程控制时根本不建控制通道：建了也只会被对方立刻关掉，
-                // 表现为「连接被关闭」这种莫名其妙的错误。
-                val control = if (session.allowControl) connectStream(session, "control") else null
+                // 控制流恒定建立：少一条流会让被控端的 scrcpy 服务端连接拓扑对不上，
+                // 视频帧出不来，表现就是「连上了但全黑」。权限只在注入层判断。
+                val control = connectStream(session, "control")
                 return Triple(video, audio, control)
             } catch (t: Throwable) {
                 last = t
@@ -752,13 +770,24 @@ class ScreenMirrorManager(
         try {
             val (video, audio, control) = openStreams(session)
             if (viewer != session) return
-            if (control != null) {
+            if (control != null && session.allowControl) {
                 session.control = ControlSender(control.getOutputStream()) { error ->
                     if (viewer == session) failViewer(session.generation, "远程触摸通道失败：$error")
                 }
             }
             val controlSocket = control
-            if (controlSocket != null) scope.launch {
+            if (controlSocket != null && !session.allowControl) {
+                // 没有控制权限：通道留着，但只把对端发来的字节读掉，避免缓冲区堆满。
+                scope.launch {
+                    try {
+                        val sink = ByteArray(4096)
+                        val input = controlSocket.getInputStream()
+                        while (session.running.get() && input.read(sink) >= 0) Unit
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+            if (controlSocket != null && session.allowControl) scope.launch {
                 try {
                     ControlReceiver(controlSocket.getInputStream()) { accepted ->
                         if (viewer != session) return@ControlReceiver

@@ -649,6 +649,15 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
             onVolumeDown = { app.system.volumeDown() },
             onVolumeUp = { app.system.volumeUp() },
             onMute = { app.system.mute() },
+            onWifi = { app.system.setWifi(it) },
+            onMobileData = { app.system.setMobileData(it) },
+            onBluetooth = { app.system.setBluetooth(it) },
+            onAirplane = { app.system.setAirplane(it) },
+            onNavBack = { app.system.navBack() },
+            onNavHome = { app.system.navHome() },
+            onNavRecents = { app.system.navRecents() },
+            onLock = { app.system.lockScreen() },
+            onWake = { app.system.wakeScreen() },
             onRefresh = { app.system.refresh() },
         )
     }

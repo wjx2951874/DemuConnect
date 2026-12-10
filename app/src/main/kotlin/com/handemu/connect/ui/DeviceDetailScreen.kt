@@ -60,7 +60,7 @@ import java.util.Locale
 /**
  * 单台设备的完整页面。
  *
- * 排版原则：一屏只留两个主操作（按钮控制 / 屏幕控制），其余降级为胶囊；
+ * 排版原则：一屏只留两个主操作（控制面板 / 屏幕控制），其余降级为胶囊；
  * 设备名只在大标题出现一次，卡片里不再重复，避免整页都是同一串字。
  */
 @Composable
@@ -193,16 +193,16 @@ fun DeviceDetailScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        // 两个主操作：按钮控制（浅色）在左，屏幕控制（实心）在右。
+        // 两个主操作：控制面板（浅色）在左，屏幕控制（实心）在右。
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             PrimaryAction(
-                label = "按钮控制",
+                label = "控制面板",
                 icon = Icons.Filled.Tune,
                 filled = false,
                 enabled = canSystem,
                 modifier = Modifier.weight(1f),
             ) {
-                if (canSystem) onOpenSystemControl() else denied("按钮控制")
+                if (canSystem) onOpenSystemControl() else denied("控制面板")
             }
             PrimaryAction(
                 label = "屏幕控制",
