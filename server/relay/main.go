@@ -278,7 +278,28 @@ func (r *relay) handlePair(conn net.Conn, reader *bufio.Reader, selfID, peerID, 
 	}
 	// 让对方（如果在线）知道有人在等这条通道，它才知道该主动配过来。
 	r.notify(peerID, fmt.Sprintf("EVENT WAIT %s %s", selfID, tag))
+	w := r.waiting[selfKey]
 	r.mu.Unlock()
+	// 对端可能在后台被冻结、或者刚换网没读到事件，所以每隔几秒重推一次，
+	// 直到这条等待被配上或超时——避免「一边在等、一边压根不知道」。
+	go r.repushWait(selfKey, w)
+}
+
+func (r *relay) repushWait(key string, w *waiter) {
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
+	for range ticker.C {
+		r.mu.Lock()
+		cur, ok := r.waiting[key]
+		alive := ok && cur == w
+		if alive {
+			r.notify(w.peerID, fmt.Sprintf("EVENT WAIT %s %s", w.selfID, w.tag))
+		}
+		r.mu.Unlock()
+		if !alive {
+			return
+		}
+	}
 }
 
 func (r *relay) pipePair(a net.Conn, ar *bufio.Reader, b *waiter, aSelf, bSelf, tag string) {

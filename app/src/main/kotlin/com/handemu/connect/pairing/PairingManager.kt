@@ -682,8 +682,17 @@ class PairingManager(
         if (links[stored.id] != null) return
         val now = System.currentTimeMillis()
         if (now - (relayAttempts[stored.id] ?: 0L) < 6_000) return
+        // 同一台设备同时只允许一条在途配对请求，否则每 5 秒重试一次会堆出十几条
+        // 半死的等待连接（服务器上能看到单个来源 IP 挂二十多条 ESTAB）。
+        if (!relayInFlight.add(stored.id)) return
         relayAttempts[stored.id] = now
-        scope.launch { relayLink(stored) }
+        scope.launch {
+            try {
+                relayLink(stored)
+            } finally {
+                relayInFlight.remove(stored.id)
+            }
+        }
     }
 
     private suspend fun relayLink(stored: PairedPeer) {
@@ -698,7 +707,8 @@ class PairingManager(
             return
         }
         markRelay(socket)
-        _relayReachable.update { it + stored.id }
+        // 注意：这里只是“我这条配对请求被服务器收下了”，不代表对方在线。
+        // 以前在这里把对方标成在线，就出现了永远停在「在线 · 中继待连接」的假在线。
         if (links[stored.id] != null) {
             runCatching { socket.close() }
             return
@@ -844,11 +854,12 @@ class PairingManager(
                     if (presenceFailures >= 3) _relayReachable.value = emptySet()
                 }
                 if (!isActive) break
-                delay(5_000)
+                delay(2_000)
             }
         }
     }
 
+    private val relayInFlight: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private var presenceFailures = 0
     @Volatile private var presenceConn: RelayClient.Presence? = null
     // 局域网正常时预先把一条中继管道握手好、挂空在这儿，
