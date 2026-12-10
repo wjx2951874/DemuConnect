@@ -53,9 +53,12 @@ object IrohLink {
 
     /**
      * 拨一次试试，只为了知道「现在能不能直连、走的是哪条路」。
-     * 最多等 [timeoutMs]，拿到 direct/relay 就返回；连不上返回 null。
+     *
+     * 注意这里**不能一看到 relay 就返回**：iroh 刚连上的头一两秒只有中继路径，
+     * 直连要等打洞完成才会被选中。早期版本在这里 break，导致局域网也被报成 relay。
+     * 所以策略是：全程只认 direct，等满 [timeoutMs] 仍只有中继才算 relay。
      */
-    fun probe(context: Context, peerNode: String, timeoutMs: Long = 10_000): String? {
+    fun probe(context: Context, peerNode: String, timeoutMs: Long = 15_000): String? {
         if (peerNode.isBlank()) return null
         if (!isReady()) runCatching { start(context) }
         if (!isReady()) return null
@@ -63,16 +66,18 @@ object IrohLink {
         if (handle == 0L) return null
         return try {
             val deadline = System.currentTimeMillis() + timeoutMs
-            var last: String? = null
+            var sawRelay = false
+            var result: String? = null
             while (System.currentTimeMillis() < deadline) {
                 val path = runCatching { NativeLink.nativePath(handle) }.getOrNull()
-                if (path != null && (path.startsWith("direct") || path == "relay")) {
-                    last = path
+                if (path != null && path.startsWith("direct")) {
+                    result = path
                     break
                 }
+                if (path == "relay") sawRelay = true
                 Thread.sleep(300)
             }
-            last
+            result ?: if (sawRelay) "relay（${timeoutMs / 1000} 秒内没打洞成功）" else null
         } finally {
             runCatching { NativeLink.nativeClose(handle) }
         }
