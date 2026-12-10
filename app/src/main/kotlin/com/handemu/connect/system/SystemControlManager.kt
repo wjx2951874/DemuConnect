@@ -237,7 +237,7 @@ class SystemControlManager(
             "echo '#end'",
         ).joinToString("; ")
 
-        val result = privilege.exec(script, 12_000)
+        val result = privilege.exec(script, 12_000, preferRoot = true)
         if (!result.ok) return null
         val raw = result.output
 
@@ -344,6 +344,7 @@ class SystemControlManager(
                 "echo '##saved' ; " +
                 "cmd wifi list-networks 2>/dev/null | grep -m 20 'SSID:'",
             8_000,
+            preferRoot = true,
         )
         if (!result.ok) return emptyList()
         val lines = result.output.lines()
@@ -547,7 +548,7 @@ class SystemControlManager(
             "shutdown" -> note = "已发送关机指令"
         }
 
-        val result = privilege.exec(command, 12_000)
+        val result = privilege.exec(command, 12_000, preferRoot = true)
         DLog.i(context, "sys set $key=$value ok=${result.ok} out=${result.output.take(80)}")
         if (!result.ok && key == "screenshot") note = "截图失败：${result.output.take(60)}"
 

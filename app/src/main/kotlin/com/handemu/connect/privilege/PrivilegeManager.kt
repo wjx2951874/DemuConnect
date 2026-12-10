@@ -264,14 +264,27 @@ class PrivilegeManager(private val context: Context) {
     /**
      * 按顺序挑一条可用通道执行命令。主通道失败时，只有开了兜底才会换另一条。
      */
-    suspend fun exec(command: String, timeoutMs: Long = TIMEOUT_NORMAL): ExecResult =
+    suspend fun exec(
+        command: String,
+        timeoutMs: Long = TIMEOUT_NORMAL,
+        /**
+         * 系统设置类命令优先走 Root：Shizuku 只有 shell(uid 2000) 权限，
+         * 像 svc data、部分 dumpsys 在定制 ROM 上会被拦或读不全，Root 才是同一套权限的上限。
+         */
+        preferRoot: Boolean = false,
+    ): ExecResult =
         withContext(Dispatchers.IO) {
             refresh()
             val current = _state.value
             val order = buildList {
-                add(current.primary)
-                if (current.fallback) {
-                    addAll(PrivilegeChannel.entries.filter { it != current.primary })
+                if (preferRoot && current.rootAvailable) {
+                    add(PrivilegeChannel.Root)
+                    if (current.ready(PrivilegeChannel.Shizuku)) add(PrivilegeChannel.Shizuku)
+                } else {
+                    add(current.primary)
+                    if (current.fallback) {
+                        addAll(PrivilegeChannel.entries.filter { it != current.primary })
+                    }
                 }
             }
             var last = ExecResult(-1, "没有可用的提权通道", null)
