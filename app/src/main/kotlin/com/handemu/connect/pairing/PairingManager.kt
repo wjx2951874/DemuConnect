@@ -218,6 +218,8 @@ class PairingManager(
                 ?.let { runCatching { it.unregisterNetworkCallback(callback) } }
         }
         networkCallback = null
+        standby.values.forEach { runCatching { it.close() } }
+        standby.clear()
         relaySockets.forEach { runCatching { it.close() } }
         relaySockets.clear()
         _relayReachable.value = emptySet()
@@ -547,6 +549,50 @@ class PairingManager(
         relaySockets.add(socket)
     }
 
+    /** 局域网链路正常时预建一条空闲中继管道；对端断网时会在这条管上直接开始握手。 */
+    private fun keepStandby(peerId: String) {
+        if (standby.containsKey(peerId) || links[peerId] == null) return
+        if (isTunneled(links[peerId]?.socket ?: return)) return
+        scope.launch {
+            val socket = runCatching {
+                RelayClient.openPair(identity.id, peerId, "standby", 8_000)
+            }.getOrNull() ?: run {
+                delay(15_000)
+                keepStandby(peerId)
+                return@launch
+            }
+            markRelay(socket)
+            standby[peerId] = socket
+            DLog.i(context, "standby relay pipe ready peer=$peerId")
+            // 挂空等对方在断网瞬间从这条管发来 LINK_HELLO。
+            try {
+                socket.soTimeout = 0
+                val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+                val line = reader.readLine() ?: error("standby closed")
+                val request = JSONObject(line)
+                standby.remove(peerId)
+                if (request.optString("type") != "LINK_HELLO") error("standby unexpected: ${request.optString("type")}")
+                val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream()))
+                handleLinkIncoming(socket, reader, writer, request)
+                DLog.i(context, "standby promoted (acceptor) peer=$peerId")
+            } catch (t: Throwable) {
+                standby.remove(peerId)
+                runCatching { socket.close() }
+                DLog.i(context, "standby dropped peer=$peerId: ${t.message}")
+            }
+        }
+    }
+
+    /** 本机断网/链路失效时，优先用待命管道，省掉重新连接中继的时间。 */
+    private fun promoteStandby(peerId: String): Boolean {
+        val socket = standby.remove(peerId) ?: return false
+        val stored = store.load().firstOrNull { it.id == peerId } ?: return false
+        if (socket.isClosed) return false
+        DLog.i(context, "standby promoted (connector) peer=$peerId")
+        scope.launch { linkOver(socket, stored, 0, null) }
+        return true
+    }
+
     /** 这条 socket 是否来自中继（此时对端 IP 是服务器地址，不能拿来做地址校验）。 */
     fun isTunneled(socket: Socket): Boolean = relaySockets.contains(socket)
 
@@ -733,6 +779,9 @@ class PairingManager(
 
     private var presenceFailures = 0
     @Volatile private var presenceConn: RelayClient.Presence? = null
+    // 局域网正常时预先把一条中继管道握手好、挂空在这儿，
+    // 真断网时直接在上面跑链路握手，不用等重新连接服务器。
+    private val standby = ConcurrentHashMap<String, Socket>()
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private fun onRelayLine(line: String) {
@@ -916,6 +965,7 @@ class PairingManager(
             delay(150)
             requestDeviceInfo(peerId)
         }
+        if (!isTunneled(socket)) scope.launch { keepStandby(peerId) }
         scope.launch {
             try {
                 var ticks = 0
@@ -959,6 +1009,8 @@ class PairingManager(
                     }
                     // 断链常见原因是换了网络，保存的局域网地址随即失效，马上用中继补一次。
                     scope.launch {
+                        // 直连刚断，先看有没有现成的待命中继管道，能省掉一次完整握手。
+                        if (promoteStandby(peerId)) return@launch
                         delay(1_200)
                         store.load().firstOrNull { it.id == peerId }?.let { connectNow(it) }
                     }
