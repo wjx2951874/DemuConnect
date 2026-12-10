@@ -77,7 +77,13 @@ class UdpTunnel(
         startTimer()
     }
 
-    fun isAlive(): Boolean = running.get() && System.currentTimeMillis() - lastReceive < 30_000
+    /**
+     * 是否还活着。
+     * 只有正在承载链路的那条隧道才用 30 秒硬门槛；备用的隧道闲着没数据是正常的，
+     * 以前一律 30 秒判死，结果刚打好的直连通道被自己掐掉，回头又要重新打洞。
+     */
+    fun isAlive(idleLimitMs: Long = 30_000): Boolean =
+        running.get() && System.currentTimeMillis() - lastReceive < idleLimitMs
 
     /** 开一条逻辑字节流，返回伪装成 Socket 的句柄，现有代码不用改。 */
     internal fun openChannel(id: Int): TunnelSocket {

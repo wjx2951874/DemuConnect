@@ -42,24 +42,6 @@ fun DiagnosticsScreen(
 ) {
     val formatter = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
     Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                "诊断",
-                fontSize = 26.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MiuixTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                "返回",
-                fontSize = 14.sp,
-                color = MiuixTheme.colorScheme.primary,
-                modifier = Modifier.clickable { onBack() }.padding(8.dp),
-            )
-        }
         Box(
             Modifier
                 .fillMaxWidth()
