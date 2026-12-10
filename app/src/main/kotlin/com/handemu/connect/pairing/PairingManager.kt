@@ -462,6 +462,9 @@ class PairingManager(
      */
     private fun connectNow(peer: PairedPeer) {
         if (links[peer.id] != null) return
+        // 优先级：同网段 IPv4 > 公网 IPv6 > 中继。
+        // 局域网是一跳直达、不经过任何 NAT/防火墙，最稳；IPv6 跨网时没有 NAT，
+        // 但同网时可能被路由器的 IPv6 防火墙拦，所以放在局域网后面。
         if (isOnWifi() && peer.lastIp.isNotBlank()) {
             scope.launch {
                 val address = runCatching { InetAddress.getByName(peer.lastIp) }.getOrNull()
@@ -479,11 +482,29 @@ class PairingManager(
                 }
             }
         }
-        // 同一 Wi-Fi 下优先局域网：先直连，等一下不通再上中继。
-        // 以前直连和中继同时抢，经常是中继先连上，于是明明在一个路由器下却走了香港。
         scope.launch {
-            delay(if (isOnWifi()) 1_200 else 0)
-            if (links[peer.id] == null) tryRelayLink(peer)
+            if (links[peer.id] != null) return@launch
+            delay(if (isOnWifi()) 1_500 else 0)
+            if (links[peer.id] != null) return@launch
+            if (peer.lastIp6.isNotBlank() && NetAddresses.globalIPv6().isNotEmpty()) {
+                val target = runCatching { InetAddress.getByName(peer.lastIp6) }.getOrNull()
+                val port = if (peer.lastPort6 > 0) peer.lastPort6 else peer.lastPort
+                if (target != null && port > 0) {
+                    reconnect(
+                        DiscoveredPeer(
+                            id = peer.id,
+                            name = peer.name,
+                            publicKey = peer.publicKey,
+                            ip = peer.lastIp,
+                            port = peer.lastPort,
+                            port6 = port,
+                            address = target,
+                        ),
+                    )
+                }
+            }
+            if (links[peer.id] != null) return@launch
+            tryRelayLink(peer)
         }
     }
 
@@ -570,7 +591,11 @@ class PairingManager(
                 DLog.i(context, "upgrade relay -> lan peer=${stored.name}")
             }
             if (peerIp != null && peerPort > 0) {
-                store.upsert(stored.copy(lastIp = peerIp, lastPort = peerPort))
+                val isV6 = peerIp.contains(':')
+                store.upsert(
+                    if (isV6) stored.copy(lastIp6 = peerIp, lastPort6 = peerPort)
+                    else stored.copy(lastIp = peerIp, lastPort = peerPort)
+                )
                 _peers.value = store.load()
             }
             startLink(stored.id, socket, reader, writer, peerPort)
@@ -1583,6 +1608,7 @@ class PairingManager(
         .put("pub", identity.publicKey)
         .put("port", serverPort)
         .put("port6", serverPort6)
+        .put("ip6", NetAddresses.globalIPv6().firstOrNull().orEmpty())
         .toString()
         .toByteArray(Charsets.UTF_8)
 
@@ -1631,7 +1657,13 @@ class PairingManager(
         )
         discovered[peerId] = peer
         publishNearby()
-        if (store.load().any { it.id == peerId }) {
+        val stored = store.load().firstOrNull { it.id == peerId }
+        if (stored != null) {
+            val ip6 = json.optString("ip6")
+            if (ip6.isNotBlank() && ip6 != stored.lastIp6) {
+                store.upsert(stored.copy(lastIp6 = ip6))
+                _peers.value = store.load()
+            }
             tryReconnect(peer)
         }
     }

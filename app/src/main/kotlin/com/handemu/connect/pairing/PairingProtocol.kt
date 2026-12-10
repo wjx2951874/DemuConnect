@@ -37,6 +37,10 @@ data class PairedPeer(
     val publicKey: String,
     val lastIp: String,
     val lastPort: Int,
+    /** 对端公网 IPv6（有的话优先用它直连，IPv6 没有 NAT，不用打洞）。 */
+    val lastIp6: String = "",
+    /** 对端 IPv6 监听端口（与 IPv4 端口不是同一个）。 */
+    val lastPort6: Int = 0,
     val pairedAt: Long,
     val owner: String = "local",
 )
