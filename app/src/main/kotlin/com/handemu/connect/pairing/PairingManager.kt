@@ -554,8 +554,12 @@ class PairingManager(
                     }
                 }
 
-                // 第三级：中继兜底，并且把前面失败的原因带出来。
+                // 第三级：UDP 中继。仍然是服务器转发，但没有 TCP 的队头阻塞，
+                // 丢包只掉一帧，不会让整条流等重传。
                 if (lastReason.isNotBlank()) statusOf(peer.id, lastReason)
+                if (tryTurnLink(peer)) return@launch
+
+                // 第四级：TCP 中继，最后的兜底。
                 trace(peer.id, "中继", "尝试", lastReason)
                 tryRelayLink(peer)
             } finally {
@@ -701,8 +705,8 @@ class PairingManager(
                 val result = session.punch(targets, identity.id)
                 val text = when {
                     result.hit != null -> "P2P 可直连 · ${result.hit}"
-                    result.receivedAny -> "P2P 回包被拦（NAT 受限）"
-                    else -> "P2P 打洞失败，需走中继"
+                    result.receivedAny -> "对称 NAT，回包换了端口（改用 UDP 中继）"
+                    else -> "P2P 无回包，对端可能不在前台"
                 }
                 if (result.hit != null) establishTunnel(peerId, session)
                 DLog.i(
@@ -718,6 +722,47 @@ class PairingManager(
                 p2pSessions.remove(peerId)
             }
         }
+    }
+
+    /**
+     * UDP 中继：两端都主动往服务器发包，服务器按会话对转。
+     * 对称 NAT 下打洞必失败，但这条路不要求任何一端能被外部主动连上。
+     */
+    private suspend fun tryTurnLink(peer: PairedPeer): Boolean {
+        val stored = store.load().firstOrNull { it.id == peer.id } ?: return false
+        val pair = TurnSession.open(identity.id, peer.id) ?: run {
+            trace(peer.id, "UDP中继", "失败", "服务器没回 TURN OK")
+            return false
+        }
+        val (socket, server) = pair
+        val tunnel = UdpTunnel(socket, server, relayed = true)
+        tunnels.remove(peer.id)?.close()
+        tunnels[peer.id] = tunnel
+        tunnel.onNewChannel = { channelId ->
+            scope.launch {
+                runCatching { handleTunnelData(peer.id, tunnel.openChannel(channelId)) }
+            }
+        }
+        val linkSocket = tunnel.openChannel(0)
+        turnSockets.add(linkSocket)
+        trace(peer.id, "UDP中继", "尝试", "等待对端也接入")
+        // 对端可能还没上来，HELLO 会石沉大海，所以给三轮机会。
+        repeat(3) { attempt ->
+            if (attempt > 0) delay(1_200)
+            runCatching {
+                if (identity.id < peer.id) linkOver(linkSocket, stored, 0, null)
+                else acceptRelayLink(peer.id, linkSocket)
+            }
+            if (links[peer.id] != null) {
+                trace(peer.id, "UDP中继", "成功", "第 ${attempt + 1} 次握手通过")
+                refreshLinkModes()
+                return true
+            }
+            trace(peer.id, "UDP中继", "等待", "第 ${attempt + 1} 次没等到对端")
+        }
+        tunnels.remove(peer.id, tunnel)
+        tunnel.close()
+        return false
     }
 
     /**
@@ -811,6 +856,7 @@ class PairingManager(
         _linkModes.value = links.mapValues { (_, session) ->
             when {
                 p2pSockets.contains(session.socket) -> LinkMode.P2p
+                turnSockets.contains(session.socket) -> LinkMode.Relay
                 isTunneled(session.socket) -> LinkMode.Relay
                 else -> LinkMode.Lan
             }
@@ -940,6 +986,13 @@ class PairingManager(
                             ),
                         )
                     }
+                    if (links[peer.id] != null && _linkModes.value[peer.id] == LinkMode.Relay &&
+                        tunnels[peer.id] == null &&
+                        System.currentTimeMillis() - (turnAttempts[peer.id] ?: 0L) > 20_000
+                    ) {
+                        turnAttempts[peer.id] = System.currentTimeMillis()
+                        scope.launch { runCatching { tryTurnLink(peer) } }
+                    }
                     if (links[peer.id] == null) {
                         if (_relayReachable.value.none { it == peer.id } && !isOnWifi()) {
                             statusOf(peer.id, "对方未连上中继，可能在飞行模式")
@@ -1031,6 +1084,9 @@ class PairingManager(
 
     /** 打洞成功后的 UDP 隧道：真实数据通道，不再绕服务器。 */
     private val tunnels = ConcurrentHashMap<String, UdpTunnel>()
+    private val turnAttempts = ConcurrentHashMap<String, Long>()
+    private val turnSockets: MutableSet<Socket> =
+        java.util.Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
     private val p2pSockets: MutableSet<Socket> =
         java.util.Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
     private val relayInFlight: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()

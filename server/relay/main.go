@@ -63,7 +63,9 @@ type relay struct {
 	waiting   map[string]*waiter         // "self|tag" -> 等待中
 	presence  map[string]time.Time       // selfId -> 最近活跃
 	presenceC map[string]*presenceWriter // selfId -> 推送通道
-	pairedCnt int64
+	pairedCnt  int64
+	turn       map[string]turnEntry // 客户端 UDP 源地址 -> 会话
+	turnByPair map[turnKey]*net.UDPAddr
 }
 
 func main() {
@@ -75,7 +77,9 @@ func main() {
 		token:     *token,
 		waiting:   make(map[string]*waiter),
 		presence:  make(map[string]time.Time),
-		presenceC: make(map[string]*presenceWriter),
+		presenceC:  make(map[string]*presenceWriter),
+		turn:       map[string]turnEntry{},
+		turnByPair: map[turnKey]*net.UDPAddr{},
 	}
 
 	ln, err := net.Listen("tcp", *addr)
@@ -116,6 +120,7 @@ func (r *relay) serveProbeUDP(hostport string) {
 		return
 	}
 	log.Printf("probe udp listening on %s", addr)
+	go r.serveTurnUDP(conn, r.token)
 	buf := make([]byte, 1500)
 	for {
 		n, remote, err := conn.ReadFromUDP(buf)
@@ -413,4 +418,72 @@ func (r *relay) handlePresence(conn net.Conn, reader *bufio.Reader, selfID, peer
 			return
 		}
 	}
+}
+
+// —— 极简 TURN：打洞打不穿（对称 NAT）时，让两端都主动往服务器发包，
+// 服务器按会话把载荷互相转发。两端的 NAT 都只认“我发出去的那个目的地”，
+// 所以这条路不需要任何一端能被外部主动连上。
+const turnMarker = 0x02
+
+type turnEntry struct {
+	selfID string
+	peerID string
+	addr   *net.UDPAddr
+	seen   time.Time
+}
+
+type turnKey struct{ a, b string }
+
+func (r *relay) serveTurnUDP(conn *net.UDPConn, token string) {
+	buf := make([]byte, 1600)
+	for {
+		n, remote, err := conn.ReadFromUDP(buf)
+		if err != nil {
+			return
+		}
+		if n == 0 {
+			continue
+		}
+		if buf[0] == turnMarker {
+			peer, ok := r.turnPeer(remote)
+			if !ok {
+				continue
+			}
+			_, _ = conn.WriteToUDP(buf[1:n], peer)
+			continue
+		}
+		line := strings.TrimSpace(string(buf[:n]))
+		if !strings.HasPrefix(line, "DEMU1 turn ") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 5 {
+			continue
+		}
+		selfID, peerID, given := fields[2], fields[3], fields[4]
+		if token != "" && given != token {
+			_, _ = conn.WriteToUDP([]byte("ERR BAD_TOKEN\n"), remote)
+			continue
+		}
+		r.mu.Lock()
+		r.turn[remote.String()] = turnEntry{selfID: selfID, peerID: peerID, addr: remote, seen: time.Now()}
+		r.turnByPair[turnKey{selfID, peerID}] = remote
+		r.mu.Unlock()
+		_, _ = conn.WriteToUDP([]byte("TURN OK\n"), remote)
+		log.Printf("turn: %s <-> %s from %s", selfID, peerID, remote)
+	}
+}
+
+// turnPeer 找出这个 UDP 来源对应的“对方”地址。
+func (r *relay) turnPeer(from *net.UDPAddr) (*net.UDPAddr, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry, ok := r.turn[from.String()]
+	if !ok {
+		return nil, false
+	}
+	entry.seen = time.Now()
+	r.turn[from.String()] = entry
+	peer, ok := r.turnByPair[turnKey{entry.peerID, entry.selfID}]
+	return peer, ok
 }

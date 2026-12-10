@@ -73,7 +73,7 @@ class P2pProbeSession(socketCount: Int = 3) : AutoCloseable {
      * 同时向对方候选发探针，收到对方探针立刻原地回包——
      * 两边任何一次“我发出去”都能打开自己的 NAT 映射。
      */
-    fun punch(targets: List<String>, selfTag: String, rounds: Int = 30, gapMs: Long = 200): Result {
+    fun punch(targets: List<String>, selfTag: String, rounds: Int = 24, gapMs: Long = 260): Result {
         val parsed = targets.mapNotNull { target ->
             val host = target.substringBeforeLast(':', "").trim('[', ']')
             val portText = target.substringAfterLast(':', "")
@@ -98,7 +98,9 @@ class P2pProbeSession(socketCount: Int = 3) : AutoCloseable {
                 }
             }
             val deadline = System.currentTimeMillis() + gapMs
-            sockets.forEach { it.soTimeout = gapMs.toInt().coerceAtLeast(50) }
+            // 每个 socket 只等很短一下就轮询下一个：之前按整段时间阻塞在第一个 socket 上，
+            // 回包落在别的端口时会被整整一轮漏掉。
+            sockets.forEach { it.soTimeout = 30 }
             while (System.currentTimeMillis() < deadline) {
                 var gotSomething = false
                 sockets.forEach { socket ->

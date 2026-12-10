@@ -28,6 +28,8 @@ import kotlin.math.min
 class UdpTunnel(
     private val socket: DatagramSocket,
     private val remote: InetSocketAddress,
+    /** 走服务器转发时，每个包前面加一个标记字节，服务器据此区分控制行。 */
+    private val relayed: Boolean = false,
 ) {
     companion object {
         private const val CMD_PUSH = 1
@@ -181,21 +183,25 @@ class UdpTunnel(
     private fun getOrCreate(id: Int): Channel = channels.getOrPut(id) { Channel() }
 
     private fun sendAck(channelId: Int, channel: Channel) {
-        val header = ByteArray(HEADER)
-        header[0] = CMD_PUSH.toByte()
-        header[1] = channelId.toByte()
-        writeInt(header, 2, -1) // seq=-1 表示纯确认
-        writeInt(header, 6, channel.expected)
+        val offset = if (relayed) 1 else 0
+        val header = ByteArray(offset + HEADER)
+        if (relayed) header[0] = 0x02
+        header[offset] = CMD_PUSH.toByte()
+        header[offset + 1] = channelId.toByte()
+        writeInt(header, offset + 2, -1) // seq=-1 表示纯确认
+        writeInt(header, offset + 6, channel.expected)
         runCatching { socket.send(DatagramPacket(header, header.size, remote.address, remote.port)) }
     }
 
     private fun send(channelId: Int, seq: Int, ack: Int, payload: ByteArray, cmd: Int) {
-        val packet = ByteArray(HEADER + payload.size)
-        packet[0] = cmd.toByte()
-        packet[1] = channelId.toByte()
-        writeInt(packet, 2, seq)
-        writeInt(packet, 6, ack)
-        payload.copyInto(packet, HEADER)
+        val offset = if (relayed) 1 else 0
+        val packet = ByteArray(offset + HEADER + payload.size)
+        if (relayed) packet[0] = 0x02
+        packet[offset] = cmd.toByte()
+        packet[offset + 1] = channelId.toByte()
+        writeInt(packet, offset + 2, seq)
+        writeInt(packet, offset + 6, ack)
+        payload.copyInto(packet, offset + HEADER)
         runCatching { socket.send(DatagramPacket(packet, packet.size, remote.address, remote.port)) }
     }
 
