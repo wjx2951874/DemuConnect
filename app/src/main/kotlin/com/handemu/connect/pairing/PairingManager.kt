@@ -635,9 +635,10 @@ class PairingManager(
      * 成功时 linkOver → startLink 会把旧会话顶掉（旧链路最后才关闭），
      * 失败就当没发生过，现有链路一动不动。
      */
-    private fun tryUpgradeToLan(peer: PairedPeer) {
+    private fun tryUpgradeToLan(peer: PairedPeer, immediate: Boolean = false) {
         val now = System.currentTimeMillis()
-        if (now - (lanUpgradeAttempts[peer.id] ?: 0L) < 30_000) return
+        val gap = if (immediate) 3_000L else 60_000L
+        if (now - (lanUpgradeAttempts[peer.id] ?: 0L) < gap) return
         lanUpgradeAttempts[peer.id] = now
         scope.launch {
             val target = runCatching { InetAddress.getByName(peer.lastIp) }.getOrNull() ?: return@launch
@@ -654,6 +655,18 @@ class PairingManager(
                 DLog.i(context, "lan upgrade failed peer=${peer.name}: ${t.message}")
             }
         }
+    }
+
+    /**
+     * 一旦确认「对方就在我这个网段」，当场切局域网，不等轮询。
+     * 触发点：对端推来新的 Wi-Fi 地址、局域网发现收到对方广播、保活兜底。
+     */
+    private fun maybeUpgradeToLan(peerId: String, immediate: Boolean) {
+        if (_linkModes.value[peerId] != LinkMode.P2p) return
+        if (!isOnWifi()) return
+        val stored = store.load().firstOrNull { it.id == peerId } ?: return
+        if (stored.lastPort <= 0 || !NetAddresses.sameSubnet(stored.lastIp)) return
+        tryUpgradeToLan(stored, immediate)
     }
 
     private suspend fun reconnect(peer: DiscoveredPeer, mode: LinkMode = LinkMode.Lan): Boolean {
@@ -1139,13 +1152,10 @@ class PairingManager(
                             ),
                         )
                     }
-                    // 局域网比直连更好（本地路由、不走打洞隧道、没有自带的 UDP 重传）。
-                    // 之前只给「中继 → 局域网」留了升级口，晚一步连上同一个 Wi-Fi 的
-                    // 设备就永远卡在 P2P 上了；这里补上「直连 → 局域网」的降级升级。
-                    if (links[peer.id] != null && _linkModes.value[peer.id] == LinkMode.P2p &&
-                        isOnWifi() && NetAddresses.isPrivate(peer.lastIp) && peer.lastPort > 0
-                    ) {
-                        tryUpgradeToLan(peer)
+                    // 兜底：正常情况靠 INFO_RES / 局域网发现 / 网络切换当场触发，
+                    // 这里只是防止信号漏掉（比如对方 IP 换了但没推过来）。
+                    if (_linkModes.value[peer.id] == LinkMode.P2p) {
+                        maybeUpgradeToLan(peer.id, immediate = false)
                     }
                     if (links[peer.id] != null && tunnels[peer.id] == null &&
                         System.currentTimeMillis() - (p2pAttempts[peer.id] ?: 0L) > 45_000
@@ -1501,6 +1511,19 @@ class PairingManager(
                         "INFO_RES" -> {
                             applyRemoteInfo(peerId, message)
                             rememberAddress(peerId, message.optString("ip6"), message.optInt("port6"))
+                            // 顺手把对方报的局域网地址落库：它换 Wi-Fi 之后旧地址就废了，
+                            // 不更新的话“当场切局域网”会一直拨到一个打不通的地址。
+                            val peerIp = message.optString("ip")
+                            val peerPort = message.optInt("port")
+                            if (peerIp.isNotBlank() && peerPort > 0 && NetAddresses.isPrivate(peerIp)) {
+                                val stored = store.load().firstOrNull { it.id == peerId }
+                                if (stored != null && (stored.lastIp != peerIp || stored.lastPort != peerPort)) {
+                                    store.upsert(stored.copy(lastIp = peerIp, lastPort = peerPort))
+                                    reloadPeers()
+                                }
+                            }
+                            // 对方刚报了自己的局域网地址：如果它就在我这个网段，立刻切过去。
+                            maybeUpgradeToLan(peerId, immediate = true)
                         }
                         else -> linkMessageHandlers.forEach { handler ->
                             runCatching { handler(peerId, message) }
@@ -1653,6 +1676,7 @@ class PairingManager(
             .put("charging", charging)
             .put("network", network)
             .put("ip", ip)
+            .put("port", serverPort)
             .put("ip6", NetAddresses.globalIPv6().firstOrNull().orEmpty())
             .put("port6", serverPort6)
             .put("model", identity.name)
@@ -2066,6 +2090,13 @@ class PairingManager(
         if (stored != null) {
             rememberAddress(peerId, json.optString("ip6"), json.optInt("port6"))
             tryReconnect(peer)
+            // 收到对方的局域网广播，等于当场确认「就在同一个 Wi-Fi」：
+            // 直接拿这个包里带的地址去拨，不依赖设备记录里可能已经过期的 IP。
+            if (_linkModes.value[peerId] == LinkMode.P2p && port > 0 &&
+                NetAddresses.sameSubnet(ip)
+            ) {
+                tryUpgradeToLan(stored.copy(lastIp = ip, lastPort = port), immediate = true)
+            }
         }
     }
 
