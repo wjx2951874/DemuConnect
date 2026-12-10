@@ -395,6 +395,7 @@ class DemuAccount(private val context: Context) {
         payload: JSONObject? = null,
     ): JSONObject = withContext(Dispatchers.IO) {
         val response = authorizedRequest(path, method, payload?.toString())
+        if (response.code == 404) throw IllegalMessage("云端消息服务未部署，暂时只能本机查看")
         okJson(response, "消息同步失败")
     }
 
