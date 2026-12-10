@@ -31,7 +31,7 @@ import (
 
 const (
 	maxLineBytes = 512
-	presenceTTL  = 90 * time.Second
+	presenceTTL  = 45 * time.Second
 	pairTimeout  = 20 * time.Second
 )
 
@@ -109,6 +109,12 @@ func (r *relay) janitor() {
 		for id, seen := range r.presence {
 			if now.Sub(seen) > presenceTTL {
 				delete(r.presence, id)
+				if w, ok := r.presenceC[id]; ok {
+					delete(r.presenceC, id)
+					_ = w.conn.Close()
+				}
+				// 记录过期必须广播，否则对方会一直以为它还在线。
+				r.broadcastOffline(id)
 			}
 		}
 		r.mu.Unlock()
