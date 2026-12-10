@@ -168,30 +168,9 @@ public final class DisplayManager {
         return createVirtualDisplayMethod;
     }
 
-    private static final int VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR = 1 << 3;
-    private static final int VIRTUAL_DISPLAY_FLAG_SECURE = 1 << 4;
-
-    // 只尝试一次：老系统或厂商裁剪后失败就静默降级，不重复尝试、不影响正常投屏。
-    private static volatile boolean secureDisplayUnsupported;
-
     public VirtualDisplay createVirtualDisplay(String name, int width, int height, int displayIdToMirror, Surface surface) throws Exception {
-        // Demu: root 身份下创建安全虚拟显示，否则锁屏密码页等 FLAG_SECURE 窗口会被系统抹黑。
-        if (!secureDisplayUnsupported && android.system.Os.getuid() == 0 && displayIdToMirror == 0) {
-            try {
-                Context context = FakeContext.get();
-                int dpi = context.getResources().getDisplayMetrics().densityDpi;
-                int flags = VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR | VIRTUAL_DISPLAY_FLAG_SECURE;
-                VirtualDisplay secure = createNewVirtualDisplay(name, width, height, dpi, surface, flags);
-                if (secure != null) {
-                    Ln.i("Demu secure virtual display created (dpi=" + dpi + ")");
-                    return secure;
-                }
-            } catch (Throwable t) {
-                // Android 11 等老系统、或厂商裁剪了安全显示能力时走到这里，属于预期情况。
-                secureDisplayUnsupported = true;
-                Ln.i("Demu secure display unavailable on this device, using normal mirror");
-            }
-        }
+        // Demu: 不使用“安全虚拟显示”。虚拟显示即便标成 secure，MediaCodec 输入 surface
+        // 也不是安全通道，系统仍会抹掉 FLAG_SECURE 内容，结果整屏全黑。
         Method method = getCreateVirtualDisplayMethod();
         return (VirtualDisplay) method.invoke(null, name, width, height, displayIdToMirror, surface);
     }
