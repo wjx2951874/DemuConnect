@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.handemu.connect.pairing.LinkMode
 import com.handemu.connect.pairing.PairedPeer
 import com.handemu.connect.pairing.RemoteDeviceInfo
 import com.handemu.connect.transfer.FileTransferState
@@ -55,6 +56,7 @@ fun DevicesScreen(
     loggedIn: Boolean,
     infos: Map<String, RemoteDeviceInfo>,
     connected: Set<String>,
+    linkModes: Map<String, LinkMode> = emptyMap(),
     transfers: List<FileTransferState>,
     onAdd: () -> Unit,
     onOpenDetail: (PairedPeer) -> Unit,
@@ -134,6 +136,7 @@ fun DevicesScreen(
                     peer = peer,
                     info = infos[peer.id],
                     online = connected.contains(peer.id),
+                    mode = linkModes[peer.id],
                     transfer = transfers.lastOrNull { it.peerId == peer.id },
                     onOpen = { onOpenDetail(peer) },
                     onSendFile = {
@@ -147,6 +150,19 @@ fun DevicesScreen(
             }
         }
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** 链路来源小标签：连的是同一局域网还是走了公网中继。 */
+@Composable
+fun LinkModeBadge(mode: LinkMode, modifier: Modifier = Modifier) {
+    val color = if (mode == LinkMode.Relay) Color(0xFFFF9F0A) else Color(0xFF34C759)
+    Box(
+        modifier
+            .background(color.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+    ) {
+        Text(mode.label, fontSize = 10.sp, color = color)
     }
 }
 
@@ -184,6 +200,7 @@ private fun DeviceCard(
     peer: PairedPeer,
     info: RemoteDeviceInfo?,
     online: Boolean,
+    mode: LinkMode?,
     transfer: FileTransferState?,
     onOpen: () -> Unit,
     onSendFile: () -> Unit,
@@ -226,6 +243,10 @@ private fun DeviceCard(
                             overflow = TextOverflow.Ellipsis,
                             color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
                         )
+                        if (mode != null) {
+                            Spacer(Modifier.width(6.dp))
+                            LinkModeBadge(mode)
+                        }
                     }
                 }
                 if (info != null) {

@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.handemu.connect.pairing.LinkMode
 import com.handemu.connect.screen.ScreenUiState
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Icon
@@ -59,6 +60,7 @@ fun ScreenControlScreen(
     onUnlock: (String) -> Unit,
     onSwipeTest: () -> Unit,
     onBack: () -> Unit,
+    linkMode: LinkMode? = null,
 ) {
     val currentState by rememberUpdatedState(state)
     var showMenu by remember { mutableStateOf(false) }
@@ -139,6 +141,18 @@ fun ScreenControlScreen(
             },
             modifier = Modifier.align(Alignment.Center).size(fitWidth.dp, fitHeight.dp),
         )
+
+        if (state.connected && linkMode != null) {
+            val tint = if (linkMode == LinkMode.Relay) Color(0xFFFF9F0A) else Color(0xFF34C759)
+            Text(
+                linkMode.label,
+                modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 64.dp)
+                    .background(tint.copy(alpha = 0.18f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                color = tint,
+                fontSize = 10.sp,
+            )
+        }
 
         if (debugTouch) {
             Text(

@@ -201,6 +201,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     val peers by pairing.peers.collectAsState()
     val remoteInfos by pairing.remoteInfo.collectAsState()
     val connectedPeers by pairing.connected.collectAsState()
+    val linkModes by pairing.linkModes.collectAsState()
     val fileTransfers by app.transfers.transfers.collectAsState()
     val incomingFile by app.transfers.incoming.collectAsState()
     val smsMessages by app.smsSync.messages.collectAsState()
@@ -368,6 +369,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         loggedIn = accountState.loggedIn,
                         infos = remoteInfos,
                         connected = connectedPeers,
+                        linkModes = linkModes,
                         transfers = fileTransfers,
                         onAdd = { detail = "添加设备" },
                         onOpenDetail = { peer -> detail = "设备详情:${peer.id}" },
@@ -391,6 +393,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         onUnlock = { app.screen.unlockWithPin(it) },
                         onSwipeTest = { app.screen.swipeTest() },
                         onBack = { detail = DEVICE_DETAIL_PREFIX + peerId },
+                        linkMode = linkModes[screenState.peerId],
                     )
                 } else if (detail != null && detail!!.startsWith(DEVICE_DETAIL_PREFIX)) {
                     val peerId = detail!!.removePrefix(DEVICE_DETAIL_PREFIX)
@@ -402,6 +405,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                             peer = peer,
                             info = remoteInfos[peer.id],
                             connected = connectedPeers.contains(peer.id),
+                            linkMode = linkModes[peer.id],
                             transfer = fileTransfers.lastOrNull { it.peerId == peer.id },
                             onRequestInfo = { pairing.requestDeviceInfo(peer.id) },
                             onSendFile = { uri -> app.transfers.sendFile(peer.id, uri) },
@@ -447,6 +451,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         loggedIn = accountState.loggedIn,
                         infos = remoteInfos,
                         connected = connectedPeers,
+                        linkModes = linkModes,
                         transfers = fileTransfers,
                         onAdd = { detail = "添加设备" },
                         onOpenDetail = { peer -> detail = "设备详情:${peer.id}" },
@@ -793,6 +798,7 @@ private fun DevicesPage(
     loggedIn: Boolean,
     infos: Map<String, com.handemu.connect.pairing.RemoteDeviceInfo>,
     connected: Set<String>,
+    linkModes: Map<String, com.handemu.connect.pairing.LinkMode>,
     transfers: List<FileTransferState>,
     onAdd: () -> Unit,
     onOpenDetail: (com.handemu.connect.pairing.PairedPeer) -> Unit,
@@ -809,6 +815,7 @@ private fun DevicesPage(
         loggedIn = loggedIn,
         infos = infos,
         connected = connected,
+        linkModes = linkModes,
         transfers = transfers,
         onAdd = onAdd,
         onOpenDetail = onOpenDetail,
