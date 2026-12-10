@@ -386,6 +386,19 @@ class DemuAccount(private val context: Context) {
         "密码已重置"
     }
 
+    /** 消息中心复用现有账户 JWT；账户同步密钥永远不随令牌上传。 */
+    internal fun syncToken(): String? = prefs.getString("token", null)?.takeIf { it.isNotBlank() }
+
+    internal suspend fun syncRequest(
+        path: String,
+        method: String = "GET",
+        payload: JSONObject? = null,
+    ): JSONObject = withContext(Dispatchers.IO) {
+        val response = authorizedRequest(path, method, payload?.toString())
+        if (response.code == 404) throw IllegalMessage("云端消息服务未部署，暂时只能本机查看")
+        okJson(response, "消息同步失败")
+    }
+
     private fun authorizedRequest(path: String, method: String, body: String?): Response {
         val token = prefs.getString("token", "").orEmpty()
         if (token.isBlank()) error("登录已失效，请重新登录")
