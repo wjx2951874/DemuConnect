@@ -39,6 +39,13 @@ object NetAddresses {
         }
     }
 
+    /** 对方这个 IPv4 是不是和本机某个局域网地址在同一段（/24），同段才值得当场切局域网。 */
+    fun sameSubnet(ip: String): Boolean {
+        if (!isPrivate(ip)) return false
+        val prefix = ip.split('.').take(3).joinToString(".")
+        return lanIPv4().any { mine -> mine.split('.').take(3).joinToString(".") == prefix }
+    }
+
     private fun isCarrierNatOrVirtual(ip: String): Boolean {
         // 100.64/10：运营商大内网与 Tailscale 共用这一段，直连语义上不可信
         if (ip.startsWith("100.")) {
