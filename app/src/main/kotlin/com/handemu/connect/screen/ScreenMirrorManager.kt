@@ -6,6 +6,7 @@ import android.net.LocalSocketAddress
 import android.os.Build
 import android.view.Surface
 import com.handemu.connect.DLog
+import com.handemu.connect.pairing.LinkMode
 import com.handemu.connect.pairing.PairingManager
 import com.handemu.connect.privilege.PrivilegeManager
 import kotlinx.coroutines.CompletableDeferred
@@ -438,9 +439,14 @@ class ScreenMirrorManager(
                 DLog.i(context, "ADB shell SELinux probe failed: ${probe.output}")
             }
         }
+        // 中继链路要绕一圈公网，12 Mbps 根本喂不动，还会在 TCP 里堆出几秒延迟。
+        // 这种情况下压到 3 Mbps / 30fps，画面清楚度够用，反应快得多。
+        val relayed = pairing.linkModeOf(session.peerId) == LinkMode.Relay
+        val bitRate = if (relayed) 3_000_000 else 10_000_000
+        val maxFps = if (relayed) 30 else 60
         val serverCommand = "CLASSPATH='$path' app_process -Djava.io.tmpdir=/data/local/tmp / " +
             "com.genymobile.scrcpy.Server $SERVER_VERSION scid=$scid log_level=info " +
-            "max_size=0 video_bit_rate=12000000 max_fps=60 " + audioParams +
+            "max_size=0 video_bit_rate=$bitRate max_fps=$maxFps " + audioParams +
             " control=true tunnel_forward=true cleanup=false power_on=true stay_awake=false " +
             "clipboard_autosync=false 2>&1"
         val command = contextRunner + serverCommand

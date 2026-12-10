@@ -254,19 +254,21 @@ func readLine(reader *bufio.Reader) (string, error) {
 func (r *relay) handlePair(conn net.Conn, reader *bufio.Reader, selfID, peerID, tag string) {
 	// 两个方向算出来是同一个键，所以后到的一方会直接配上前一方。
 	selfKey := key(selfID, peerID, tag)
-	peerKey := selfKey
 
 	r.mu.Lock()
-	// 同一设备同一 tag 的旧连接（客户端重试）先清掉，避免配到已死的 socket。
-	if old, ok := r.waiting[selfKey]; ok {
+	// 这个键与方向无关，所以“同键的旧连接”可能是两种情况：
+	//   1) 同一台设备重试 —— 顶掉旧的；
+	//   2) 对方已经在等 —— 直接配成一条管道。
+	// 以前不分情况一律顶掉，等于每来一条新连接就把对面正在等的那条踢掉，
+	// 两端轮流互相踢，永远配不上（日志里 paired 一直是 0，连接越堆越多）。
+	if other, ok := r.waiting[selfKey]; ok && other != nil {
 		delete(r.waiting, selfKey)
-		_ = old.conn.Close()
-	}
-	if other, ok := r.waiting[peerKey]; ok && other != nil {
-		delete(r.waiting, peerKey)
-		r.mu.Unlock()
-		r.pipePair(conn, reader, other, selfID, peerID, tag)
-		return
+		if other.selfID != selfID {
+			r.mu.Unlock()
+			r.pipePair(conn, reader, other, selfID, peerID, tag)
+			return
+		}
+		_ = other.conn.Close()
 	}
 	r.waiting[selfKey] = &waiter{
 		conn:    conn,
