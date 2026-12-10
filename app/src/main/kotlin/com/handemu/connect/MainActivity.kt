@@ -204,6 +204,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     val linkModes by pairing.linkModes.collectAsState()
     val relayOnline by pairing.relayReachable.collectAsState()
     val linkStatus by pairing.linkStatus.collectAsState()
+    val selfRelay by pairing.selfRelay.collectAsState()
     val fileTransfers by app.transfers.transfers.collectAsState()
     val incomingFile by app.transfers.incoming.collectAsState()
     val smsMessages by app.smsSync.messages.collectAsState()
@@ -376,6 +377,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         linkModes = linkModes,
                         relayOnline = relayOnline,
                         statuses = linkStatus,
+                        selfRelay = selfRelay,
                         transfers = fileTransfers,
                         onAdd = { detail = "添加设备" },
                         onOpenDetail = { peer -> detailOrigin = "已配对设备"; detail = "设备详情:${peer.id}" },
@@ -461,6 +463,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         linkModes = linkModes,
                         relayOnline = relayOnline,
                         statuses = linkStatus,
+                        selfRelay = selfRelay,
                         transfers = fileTransfers,
                         onAdd = { detail = "添加设备" },
                         onOpenDetail = { peer -> detailOrigin = null; detail = "设备详情:${peer.id}" },
@@ -810,6 +813,7 @@ private fun DevicesPage(
     linkModes: Map<String, com.handemu.connect.pairing.LinkMode>,
     relayOnline: Set<String>,
     statuses: Map<String, String>,
+    selfRelay: Boolean,
     transfers: List<FileTransferState>,
     onAdd: () -> Unit,
     onOpenDetail: (com.handemu.connect.pairing.PairedPeer) -> Unit,
@@ -829,6 +833,7 @@ private fun DevicesPage(
         linkModes = linkModes,
         relayOnline = relayOnline,
         statuses = statuses,
+        selfRelay = selfRelay,
         transfers = transfers,
         onAdd = onAdd,
         onOpenDetail = onOpenDetail,
