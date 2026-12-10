@@ -276,10 +276,16 @@ public final class Server {
         }
     }
 
+    @SuppressWarnings("deprecation")
     private static void dropRootPrivileges() {
-        // Demu: official scrcpy changes root to shell here. HyperOS may then reject
-        // InputManager.injectInputEvent(). Keep root for screen capture and injection;
-        // clipboard autosync (the reason upstream drops root) is disabled by Demu.
-        // A normal Shizuku process already runs as shell and is not changed.
+        try {
+            if (Os.getuid() == 0) {
+                // Demu: match the real ADB identity. The launcher probes and applies
+                // u:r:shell:s0 before app_process; here upstream switches to shell uid.
+                Os.setuid(2000);
+            }
+        } catch (Exception e) {
+            Ln.w("Cannot set UID", e);
+        }
     }
 }

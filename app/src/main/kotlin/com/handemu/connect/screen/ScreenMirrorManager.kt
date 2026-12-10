@@ -241,7 +241,7 @@ class ScreenMirrorManager(
         val path = "$directory/scrcpy-server-v$SERVER_VERSION.jar"
         val asset = context.assets.open(ASSET_PATH).use { it.readBytes() }
         val check = privilege.exec("mkdir -p '$directory' && sha256sum '$path'", 10_000)
-        val expected = "07e84b2e35f7dde507a67957d1a07aabbc6ae29860b7cb2d4d5e50b4988bf218"
+        val expected = "05f1e16a5718bb86a744c426840fd123c8cf24286ea20a1c7a35dd3fbbe5e29e"
         if (!check.ok || !check.output.startsWith(expected)) {
             _state.update { it.copy(sharingMessage = "首次使用：正在部署屏幕服务…") }
             val deploy = privilege.openProcess("mkdir -p '$directory' && cat > '$path' && chmod 644 '$path'")
@@ -269,13 +269,13 @@ class ScreenMirrorManager(
         val identity = privilege.exec("id", 5_000)
         var contextRunner = ""
         if (identity.ok && identity.output.contains("uid=0") && identity.output.contains(":ksu:")) {
-            for (domain in listOf("u:r:shell:s0", "u:r:su:s0")) {
-                val probe = privilege.exec("runcon $domain id", 5_000)
-                if (probe.ok && probe.output.contains(domain)) {
-                    contextRunner = "runcon $domain env "
-                    DLog.i(context, "screen input SELinux domain: $domain")
-                    break
-                }
+            // 与 ADB 完全一致需要 shell 域 + 服务端官方 setuid(2000)，不能只保留 uid=0。
+            val probe = privilege.exec("runcon u:r:shell:s0 id", 5_000)
+            if (probe.ok && probe.output.contains("u:r:shell:s0")) {
+                contextRunner = "runcon u:r:shell:s0 env "
+                DLog.i(context, "screen input uses ADB shell identity")
+            } else {
+                DLog.i(context, "ADB shell SELinux probe failed: ${probe.output}")
             }
         }
         val serverCommand = "CLASSPATH='$path' app_process -Djava.io.tmpdir=/data/local/tmp / " +
@@ -295,13 +295,18 @@ class ScreenMirrorManager(
                 while (true) {
                     val line = reader.readLine() ?: break
                     if (log.length < 4000) log.append(line).append('\n')
-                    if (line.contains("inject", true) &&
+                    val inputPermissionError = line.contains("INJECT_EVENTS") || line.contains("USB debugging", true)
+                    val injectionFailure = line.contains("inject", true) &&
                         (line.contains("fail", true) || line.contains("could not", true))
-                    ) {
+                    if (inputPermissionError || injectionFailure) {
                         DLog.i(context, "scrcpy control: $line")
-                        if (source == session) {
+                        if (source == session && (inputPermissionError || !session.inputPermissionReported)) {
+                            if (inputPermissionError) session.inputPermissionReported = true
+                            val detail = if (inputPermissionError) {
+                                "$line；请开启 USB 调试（安全设置）并重启手机"
+                            } else line
                             pairing.sendToPeer(session.peerId, JSONObject().put("type", "SCREEN_NOTICE")
-                                .put("id", session.id).put("message", "控制注入失败：$line"))
+                                .put("id", session.id).put("message", "控制注入失败：$detail"))
                         }
                     }
                 }
@@ -549,6 +554,7 @@ class ScreenMirrorManager(
         @Volatile var process: Process? = null
         @Volatile var channel: String = ""
         @Volatile var serverLog: String = ""
+        @Volatile var inputPermissionReported: Boolean = false
     }
 
     companion object {
