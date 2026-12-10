@@ -3,6 +3,7 @@ package com.handemu.connect.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -11,18 +12,24 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -32,11 +39,17 @@ import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
+private enum class PanelTab(val label: String) {
+    Network("网络"),
+    Display("显示"),
+    Action("操作"),
+}
+
 /**
  * 控制面板：远程改对方设备的系统状态。
  *
- * 原则：显示的每一项都来自对方回报；读不到就显示「状态未知」而不是编一个值。
- * 危险动作（重启/关机）必须在本机二次确认，并且要求对方已授予「控制面板」权限。
+ * 原则：显示的每一项都来自对方回报；读不到就写「读不到」而不是编一个值。
+ * 面板开着时对方每 3 秒回一次状态，操作后也会立刻补读，不需要手动刷新。
  */
 @Composable
 fun SystemControlSheet(
@@ -68,57 +81,77 @@ fun SystemControlSheet(
     onKillBackground: () -> Unit,
     onReboot: () -> Unit,
     onShutdown: () -> Unit,
+    onConnectWifi: (SystemControlManager.WifiNet, String) -> Unit,
+    onForgetWifi: (SystemControlManager.WifiNet) -> Unit,
     onRefresh: () -> Unit,
 ) {
-    val maxHeight = (LocalConfiguration.current.screenHeightDp - 150).dp
+    var tab by remember { mutableStateOf(PanelTab.Network) }
+    val maxHeight = (LocalConfiguration.current.screenHeightDp - 210).dp
+    val surface = MiuixTheme.colorScheme.onSurface
+
     DemuBottomSheet(onDismiss = onClose) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(bottom = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier
+                    .size(width = 36.dp, height = 4.dp)
+                    .background(surface.copy(alpha = 0.18f), CircleShape),
+            )
+        }
+
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("控制面板", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                Text("控制面板", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    state.peerName.ifBlank { "对方的设备" },
-                    fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                    listOfNotNull(
+                        state.peerName.ifBlank { "对方的设备" },
+                        state.state?.foreground?.substringBefore("/")?.let { "前台 $it" },
+                    ).joinToString(" · "),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = surface.copy(alpha = 0.5f),
                 )
             }
             Text(
-                if (state.busy) "同步中…" else "刷新",
-                fontSize = 13.sp,
+                if (state.busy) "同步中" else "刷新",
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 color = MiuixTheme.colorScheme.primary,
                 modifier = Modifier
                     .clickable(onClick = onRefresh)
-                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                    .padding(vertical = 6.dp, horizontal = 8.dp),
             )
         }
 
         Spacer(Modifier.height(12.dp))
 
         if (!allowed) {
-            Text(
-                "对方尚未允许「控制面板」。请在对方设备的设备详情里，把「控制面板」打开再来。",
-                fontSize = 13.sp,
-                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "这个权限默认关闭：它能改网络、系统设置，甚至重启对方设备。",
-                fontSize = 11.sp,
-                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+            Hint(
+                "对方尚未允许「控制面板」。请让对方在设备详情里打开这项权限。",
+                "默认关闭：它能改网络、系统设置，甚至重启对方设备。",
             )
             return@DemuBottomSheet
         }
 
         val current = state.state
         if (current == null) {
-            Text(
-                state.message.ifBlank { "正在读取对方状态…" },
-                fontSize = 13.sp,
-                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-            )
+            Hint(state.message.ifBlank { "正在读取对方状态…" }, null)
             return@DemuBottomSheet
         }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PanelTab.values().forEach { item ->
+                TabPill(item.label, tab == item) { tab = item }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
 
         Column(
             Modifier
@@ -126,158 +159,428 @@ fun SystemControlSheet(
                 .heightIn(max = maxHeight)
                 .verticalScroll(rememberScrollState()),
         ) {
-            InfoRow("当前前台", current.foreground?.substringBefore("/") ?: "读不到")
+            when (tab) {
+                PanelTab.Network -> NetworkTab(
+                    current = current,
+                    message = state.message,
+                    onWifi = onWifi,
+                    onMobileData = onMobileData,
+                    onBluetooth = onBluetooth,
+                    onAirplane = onAirplane,
+                    onLocation = onLocation,
+                    onConnectWifi = onConnectWifi,
+                    onForgetWifi = onForgetWifi,
+                )
 
-            Spacer(Modifier.height(16.dp))
+                PanelTab.Display -> DisplayTab(
+                    current = current,
+                    onBrightness = onBrightness,
+                    onBrightnessAuto = onBrightnessAuto,
+                    onAutoRotate = onAutoRotate,
+                    onScreenTimeout = onScreenTimeout,
+                    onDarkMode = onDarkMode,
+                    onStayAwake = onStayAwake,
+                    onDnd = onDnd,
+                    onPowerSave = onPowerSave,
+                    onVolumeDown = onVolumeDown,
+                    onVolumeUp = onVolumeUp,
+                    onMute = onMute,
+                )
 
-            // ---- 网络 ----
-            SectionTitle("网络")
-            FlagRow("Wi-Fi", current.wifi, "无线局域网开关", onWifi)
-            FlagRow("移动数据", current.mobileData, "蜂窝数据开关", onMobileData)
-            FlagRow("蓝牙", current.bluetooth, "蓝牙开关", onBluetooth)
-            FlagRow("飞行模式", current.airplane, "切断全部无线连接", onAirplane)
-            FlagRow("定位", current.location, "允许应用获取位置", onLocation)
-            Spacer(Modifier.height(6.dp))
-            InfoRow("当前网络", listOfNotNull(current.ssid, current.ip).joinToString(" · ").ifBlank { "读不到" })
-
-            Spacer(Modifier.height(16.dp))
-
-            // ---- 显示 ----
-            SectionTitle("显示")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("暗" to 40, "中" to 110, "亮" to 180, "最亮" to 255).forEach { (label, value) ->
-                    val active = !current.brightnessAuto && kotlin.math.abs(current.brightness - value) <= 25
-                    Chip(label, active) { onBrightness(value) }
-                }
+                PanelTab.Action -> ActionTab(
+                    onNavBack = onNavBack,
+                    onNavHome = onNavHome,
+                    onNavRecents = onNavRecents,
+                    onLock = onLock,
+                    onWake = onWake,
+                    onScreenshot = onScreenshot,
+                    onKillBackground = onKillBackground,
+                    onReboot = onReboot,
+                    onShutdown = onShutdown,
+                )
             }
-            Spacer(Modifier.height(4.dp))
-            SwitchRow("自动亮度", "由光线传感器决定", current.brightnessAuto, onBrightnessAuto)
-            SwitchRow("深色模式", "整机主题切换", current.darkMode ?: false, onDarkMode)
-            SwitchRow("自动旋转", "关闭后锁定当前方向", current.autoRotate, onAutoRotate)
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(10.dp))
             Text(
-                "屏幕超时",
+                state.message.ifBlank { "命令在对方设备上执行，需要对方开启 Shizuku 或 Root。" },
+                fontSize = 11.sp,
+                color = surface.copy(alpha = 0.38f),
+            )
+            Spacer(Modifier.height(4.dp))
+        }
+    }
+}
+
+@Composable
+private fun NetworkTab(
+    current: SystemControlManager.SysState,
+    message: String,
+    onWifi: (Boolean) -> Unit,
+    onMobileData: (Boolean) -> Unit,
+    onBluetooth: (Boolean) -> Unit,
+    onAirplane: (Boolean) -> Unit,
+    onLocation: (Boolean) -> Unit,
+    onConnectWifi: (SystemControlManager.WifiNet, String) -> Unit,
+    onForgetWifi: (SystemControlManager.WifiNet) -> Unit,
+) {
+    GroupCard {
+        SwitchRow("Wi-Fi", current.wifi?.let { if (it) "已开启" else "已关闭" } ?: "读不到", current.wifi == true, onWifi)
+        Divider()
+        SwitchRow(
+            "移动数据",
+            when {
+                current.dataActive == true -> "已连接蜂窝网络"
+                current.mobileData == true -> "开关已开，当前未连接"
+                current.mobileData == false -> "已关闭"
+                else -> "读不到"
+            },
+            current.mobileData == true,
+            onMobileData,
+        )
+        Divider()
+        SwitchRow("蓝牙", current.bluetooth?.let { if (it) "已开启" else "已关闭" } ?: "读不到", current.bluetooth == true, onBluetooth)
+        Divider()
+        SwitchRow("飞行模式", current.airplane?.let { if (it) "已开启" else "已关闭" } ?: "读不到", current.airplane == true, onAirplane)
+        Divider()
+        SwitchRow("定位", current.location?.let { if (it) "已开启" else "已关闭" } ?: "读不到", current.location == true, onLocation)
+    }
+
+    Spacer(Modifier.height(12.dp))
+
+    GroupCard(title = "当前网络") {
+        InfoRow("Wi-Fi", current.ssid ?: "未连接")
+        Divider()
+        InfoRow("IP 地址", current.ip ?: "读不到")
+    }
+
+    Spacer(Modifier.height(12.dp))
+
+    GroupCard(title = "附近的 Wi-Fi") {
+        var passwordFor by remember { mutableStateOf<SystemControlManager.WifiNet?>(null) }
+        var password by remember { mutableStateOf("") }
+
+        if (current.wifiList.isEmpty()) {
+            Text(
+                "没扫到网络。可能是对方 Wi-Fi 关了、没给「附近的设备」权限，或系统不提供扫描接口。",
                 fontSize = 12.sp,
                 color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             )
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("15 秒" to 15_000, "30 秒" to 30_000, "1 分钟" to 60_000, "5 分钟" to 300_000)
-                    .forEach { (label, value) ->
-                        Chip(label, kotlin.math.abs(current.screenTimeout - value) < 1_000) { onScreenTimeout(value) }
+        }
+        current.wifiList.forEachIndexed { index, net ->
+            if (index > 0) Divider()
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        if (net.secured) {
+                            passwordFor = net
+                            password = ""
+                        } else {
+                            onConnectWifi(net, "")
+                        }
                     }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PanelButton("屏幕常亮 开") { onStayAwake(true) }
-                PanelButton("屏幕常亮 关") { onStayAwake(false) }
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            // ---- 声音与勿扰 ----
-            SectionTitle("声音与勿扰")
-            SwitchRow("勿扰模式", "来电与通知静音", current.dnd, onDnd)
-            SwitchRow("省电模式", "限制后台与性能", current.powerSave ?: false, onPowerSave)
-            Spacer(Modifier.height(6.dp))
-            InfoRow(
-                "媒体音量",
-                if (current.volume != null && current.volumeMax != null) {
-                    "${current.volume} / ${current.volumeMax}"
-                } else {
-                    "读不到"
-                },
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PanelButton("音量 −") { onVolumeDown() }
-                PanelButton("静音") { onMute() }
-                PanelButton("音量 +") { onVolumeUp() }
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            // ---- 导航与操作 ----
-            SectionTitle("导航与操作")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PanelButton("返回") { onNavBack() }
-                PanelButton("主页") { onNavHome() }
-                PanelButton("最近任务") { onNavRecents() }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PanelButton("锁屏") { onLock() }
-                PanelButton("唤醒") { onWake() }
-                PanelButton("截屏") { onScreenshot() }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PanelButton("清空后台") { onKillBackground() }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        net.ssid,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        when {
+                            net.saved && net.secured -> "已保存 · 需要密码"
+                            net.saved -> "已保存"
+                            net.secured -> "需要密码"
+                            else -> "开放网络"
+                        },
+                        fontSize = 11.sp,
+                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                    )
+                }
+                Text(
+                    "连接",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MiuixTheme.colorScheme.primary,
+                )
             }
 
-            Spacer(Modifier.height(18.dp))
+            if (passwordFor?.ssid == net.ssid) {
+                Divider()
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(
+                                MiuixTheme.colorScheme.onSurface.copy(alpha = 0.05f),
+                                RoundedCornerShape(10.dp),
+                            )
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BasicTextField(
+                            value = password,
+                            onValueChange = { password = it },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                fontSize = 13.sp,
+                                color = MiuixTheme.colorScheme.onSurface,
+                            ),
+                            cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
+                            visualTransformation = PasswordVisualTransformation(),
+                            decorationBox = { inner ->
+                                if (password.isEmpty()) {
+                                    Text(
+                                        "输入「${net.ssid}」的密码",
+                                        fontSize = 13.sp,
+                                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                                    )
+                                }
+                                inner()
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PanelButton("取消") { passwordFor = null }
+                        PanelButton("连接") {
+                            onConnectWifi(net, password)
+                            passwordFor = null
+                        }
+                    }
+                }
+            }
+        }
 
-            // ---- 危险区 ----
-            DangerArea(onReboot = onReboot, onShutdown = onShutdown)
-
-            Spacer(Modifier.height(12.dp))
+        if (current.wifiList.isNotEmpty()) {
+            Divider()
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Text(
+                    "长按可移除已保存的网络",
+                    fontSize = 11.sp,
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                )
+            }
+            current.wifiList.filter { it.saved }.forEach { net ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { onForgetWifi(net) }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        "移除「${net.ssid}」",
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.error.copy(alpha = 0.85f),
+                    )
+                }
+            }
+        }
+        if (message.isNotBlank()) {
+            Divider()
             Text(
-                state.message.ifBlank { "操作在对方设备上执行，需要对方已开启 Shizuku 或 Root。" },
+                message,
                 fontSize = 11.sp,
-                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
             )
         }
     }
 }
 
 @Composable
-private fun DangerArea(onReboot: () -> Unit, onShutdown: () -> Unit) {
-    var confirm by remember { mutableStateOf<String?>(null) }
-    Text(
-        "危险操作",
-        fontSize = 12.sp,
-        fontWeight = FontWeight.Medium,
-        color = MiuixTheme.colorScheme.error.copy(alpha = 0.8f),
-        modifier = Modifier.padding(bottom = 8.dp),
-    )
-    if (confirm == null) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DangerButton("重启对方") { confirm = "reboot" }
-            DangerButton("关机对方") { confirm = "shutdown" }
+private fun DisplayTab(
+    current: SystemControlManager.SysState,
+    onBrightness: (Int) -> Unit,
+    onBrightnessAuto: (Boolean) -> Unit,
+    onAutoRotate: (Boolean) -> Unit,
+    onScreenTimeout: (Int) -> Unit,
+    onDarkMode: (Boolean) -> Unit,
+    onStayAwake: (Boolean) -> Unit,
+    onDnd: (Boolean) -> Unit,
+    onPowerSave: (Boolean) -> Unit,
+    onVolumeDown: () -> Unit,
+    onVolumeUp: () -> Unit,
+    onMute: () -> Unit,
+) {
+    GroupCard(title = "亮度") {
+        Row(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("暗" to 40, "中" to 110, "亮" to 180, "最亮" to 255).forEach { (label, value) ->
+                val active = !current.brightnessAuto && kotlin.math.abs(current.brightness - value) <= 25
+                Chip(label, active) { onBrightness(value) }
+            }
         }
-        return
+        Divider()
+        SwitchRow("自动亮度", "由对方的光线传感器决定", current.brightnessAuto, onBrightnessAuto)
     }
-    val label = if (confirm == "reboot") "重启" else "关机"
-    Text(
-        "$label 会立即中断对方正在做的事，且这里无法撤销。确定要执行吗？",
-        fontSize = 12.sp,
-        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.65f),
-    )
-    Spacer(Modifier.height(8.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        PanelButton("取消") { confirm = null }
-        DangerButton("确定$label") {
-            if (confirm == "reboot") onReboot() else onShutdown()
-            confirm = null
+
+    Spacer(Modifier.height(12.dp))
+
+    GroupCard(title = "屏幕") {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("15 秒" to 15_000, "30 秒" to 30_000, "1 分钟" to 60_000, "5 分钟" to 300_000)
+                .forEach { (label, value) ->
+                    Chip(label, kotlin.math.abs(current.screenTimeout - value) < 1_000) { onScreenTimeout(value) }
+                }
+        }
+        Text(
+            "屏幕超时",
+            fontSize = 11.sp,
+            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+            modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
+        )
+        Divider()
+        SwitchRow("自动旋转", "关闭后锁定当前方向", current.autoRotate, onAutoRotate)
+        Divider()
+        SwitchRow("深色模式", "整机主题切换", current.darkMode ?: false, onDarkMode)
+        Divider()
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PanelButton("屏幕常亮 开") { onStayAwake(true) }
+            PanelButton("屏幕常亮 关") { onStayAwake(false) }
+        }
+    }
+
+    Spacer(Modifier.height(12.dp))
+
+    GroupCard(title = "声音与功耗") {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PanelButton("音量 −") { onVolumeDown() }
+            PanelButton("静音") { onMute() }
+            PanelButton("音量 +") { onVolumeUp() }
+        }
+        Divider()
+        InfoRow(
+            "媒体音量",
+            if (current.volume != null && current.volumeMax != null) {
+                "${current.volume} / ${current.volumeMax}"
+            } else {
+                "读不到"
+            },
+        )
+        Divider()
+        SwitchRow("勿扰模式", "来电与通知静音", current.dnd, onDnd)
+        Divider()
+        SwitchRow("省电模式", "限制后台与性能", current.powerSave ?: false, onPowerSave)
+    }
+}
+
+@Composable
+private fun ActionTab(
+    onNavBack: () -> Unit,
+    onNavHome: () -> Unit,
+    onNavRecents: () -> Unit,
+    onLock: () -> Unit,
+    onWake: () -> Unit,
+    onScreenshot: () -> Unit,
+    onKillBackground: () -> Unit,
+    onReboot: () -> Unit,
+    onShutdown: () -> Unit,
+) {
+    GroupCard(title = "导航键") {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PanelButton("返回") { onNavBack() }
+            PanelButton("主页") { onNavHome() }
+            PanelButton("最近任务") { onNavRecents() }
+        }
+    }
+
+    Spacer(Modifier.height(12.dp))
+
+    GroupCard(title = "快捷操作") {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PanelButton("锁屏") { onLock() }
+            PanelButton("唤醒") { onWake() }
+            PanelButton("截屏") { onScreenshot() }
+        }
+        Divider()
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PanelButton("清空后台") { onKillBackground() }
+        }
+    }
+
+    Spacer(Modifier.height(12.dp))
+
+    DangerCard(onReboot = onReboot, onShutdown = onShutdown)
+}
+
+@Composable
+private fun DangerCard(onReboot: () -> Unit, onShutdown: () -> Unit) {
+    var confirm by remember { mutableStateOf<String?>(null) }
+    GroupCard(title = "危险操作") {
+        if (confirm == null) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DangerButton("重启对方") { confirm = "reboot" }
+                DangerButton("关机对方") { confirm = "shutdown" }
+            }
+        } else {
+            val label = if (confirm == "reboot") "重启" else "关机"
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Text(
+                    "$label 会立刻中断对方正在做的事，这里无法撤销。",
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PanelButton("取消") { confirm = null }
+                    DangerButton("确定$label") {
+                        if (confirm == "reboot") onReboot() else onShutdown()
+                        confirm = null
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun SectionTitle(text: String) {
-    Text(
-        text,
-        fontSize = 12.sp,
-        fontWeight = FontWeight.Medium,
-        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
-        modifier = Modifier.padding(bottom = 8.dp),
+private fun GroupCard(title: String? = null, content: @Composable () -> Unit) {
+    Column {
+        if (title != null) {
+            Text(
+                title,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
+            )
+        }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.035f), RoundedCornerShape(16.dp)),
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun Divider() {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp)
+            .height(0.6.dp)
+            .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
     )
 }
 
 @Composable
 private fun InfoRow(title: String, value: String) {
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f))
@@ -295,20 +598,52 @@ private fun InfoRow(title: String, value: String) {
 
 @Composable
 private fun SwitchRow(title: String, hint: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(2.dp))
-            Text(hint, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+            Text(hint, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f))
         }
         Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 
-/** 网络类开关：状态读不到时提示「状态未知」，但仍允许操作，避免部分 ROM 读不到就整项变灰。 */
 @Composable
-private fun FlagRow(title: String, value: Boolean?, hint: String, onChange: (Boolean) -> Unit) {
-    SwitchRow(title, if (value == null) "$hint · 状态未知" else hint, checked = value == true, onChange = onChange)
+private fun Hint(main: String, sub: String?) {
+    Text(
+        main,
+        fontSize = 13.sp,
+        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+    )
+    if (sub != null) {
+        Spacer(Modifier.height(6.dp))
+        Text(sub, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.4f))
+    }
+}
+
+@Composable
+private fun TabPill(label: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        label,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+        textAlign = TextAlign.Center,
+        color = if (selected) MiuixTheme.colorScheme.onPrimary
+        else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+        modifier = Modifier
+            .background(
+                if (selected) MiuixTheme.colorScheme.primary
+                else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f),
+                RoundedCornerShape(12.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 8.dp),
+    )
 }
 
 @Composable

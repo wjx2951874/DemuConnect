@@ -7,9 +7,11 @@ import com.handemu.connect.pairing.PeerPermission
 import com.handemu.connect.privilege.PrivilegeManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -44,6 +46,18 @@ class SystemControlManager(
         val ssid: String? = null,
         val ip: String? = null,
         val foreground: String? = null,
+        /** Wi-Fi 开关（cmd wifi status 读，不依赖 settings）。 */
+        val wifiEnabled: Boolean? = null,
+        /** 蜂窝数据是否真的连着（telephony 状态，不是用户偏好）。 */
+        val dataActive: Boolean? = null,
+        val wifiList: List<WifiNet> = emptyList(),
+    )
+
+    /** 一条可连的 Wi-Fi。saved 表示对方已保存过（可免密直连）。 */
+    data class WifiNet(
+        val ssid: String = "",
+        val saved: Boolean = false,
+        val secured: Boolean = true,
     )
 
     data class UiState(
@@ -55,6 +69,8 @@ class SystemControlManager(
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /** 面板开着的时候持续对表，避免「点了没反应」和状态停留在旧值。 */
+    private var pollJob: Job? = null
     private val _ui = MutableStateFlow(UiState())
     val ui = _ui.asStateFlow()
 
@@ -80,6 +96,17 @@ class SystemControlManager(
 
     fun open(peerId: String, peerName: String) {
         _ui.value = UiState(peerId = peerId, peerName = peerName, busy = true, message = "正在读取对方状态…")
+        request(peerId)
+        startPolling(peerId)
+    }
+
+    fun close() {
+        pollJob?.cancel()
+        pollJob = null
+        _ui.value = UiState()
+    }
+
+    private fun request(peerId: String) {
         scope.launch {
             if (!pairing.sendToPeer(peerId, JSONObject().put("type", "SYS_REQ"))) {
                 _ui.update { it.copy(busy = false, message = "对方不在线，读不到当前状态") }
@@ -87,8 +114,17 @@ class SystemControlManager(
         }
     }
 
-    fun close() {
-        _ui.value = UiState()
+    private fun startPolling(peerId: String) {
+        pollJob?.cancel()
+        pollJob = scope.launch {
+            while (true) {
+                delay(3_000)
+                if (_ui.value.peerId != peerId) return@launch
+                // 正在执行命令时不要抢读，否则界面会闪回旧状态。
+                if (_ui.value.busy) continue
+                pairing.sendToPeer(peerId, JSONObject().put("type", "SYS_REQ"))
+            }
+        }
     }
 
     fun refresh() {
@@ -125,6 +161,17 @@ class SystemControlManager(
     fun lockScreen() = send("lock", 1)
     fun wakeScreen() = send("wake", 1)
 
+    /** 连接某个 Wi-Fi：开放网络直接连，加密网络必须带密码。 */
+    fun connectWifi(net: WifiNet, password: String = "") {
+        val arg = JSONObject()
+            .put("ssid", net.ssid)
+            .put("sec", if (net.secured) "wpa2" else "open")
+            .put("pass", password)
+        sendArg("wifi_connect", arg.toString(), note = "正在连接「${net.ssid}」…")
+    }
+
+    fun forgetWifi(net: WifiNet) = sendArg("wifi_forget", net.ssid, note = "正在移除「${net.ssid}」…")
+
     fun screenshot() = send("screenshot", 1)
     fun killBackground() = send("kill_bg", 1)
 
@@ -139,6 +186,18 @@ class SystemControlManager(
             val ok = pairing.sendToPeer(
                 peerId,
                 JSONObject().put("type", "SYS_SET").put("key", key).put("value", value),
+            )
+            if (!ok) _ui.update { it.copy(busy = false, message = "对方不在线") }
+        }
+    }
+
+    private fun sendArg(key: String, arg: String, note: String = "") {
+        val peerId = _ui.value.peerId ?: return
+        _ui.update { it.copy(busy = true, message = note) }
+        scope.launch {
+            val ok = pairing.sendToPeer(
+                peerId,
+                JSONObject().put("type", "SYS_SET").put("key", key).put("arg", arg).put("value", 1),
             )
             if (!ok) _ui.update { it.copy(busy = false, message = "对方不在线") }
         }
@@ -165,6 +224,11 @@ class SystemControlManager(
             "echo '#ssid'; cmd wifi status 2>/dev/null | grep -m1 -o 'SSID: .*' || echo -",
             "echo '#ip'; ip -4 addr show wlan0 2>/dev/null | grep -m1 'inet ' || echo -",
             "echo '#fg'; dumpsys activity activities 2>/dev/null | grep -m1 -E 'mResumedActivity|topResumedActivity' || echo -",
+            // Wi-Fi 开关与蜂窝实连状态都不在 settings 里：前者要问 wifi 服务，后者要问 telephony。
+            "echo '#wifien'; cmd wifi status 2>/dev/null | grep -m1 -o -E 'Wi-Fi is [a-z]+' || echo unknown",
+            "echo '#mdata1'; settings get global mobile_data1",
+            "echo '#mdata2'; settings get global mobile_data2",
+            "echo '#tele'; dumpsys telephony.registry 2>/dev/null | grep -m1 -o 'mDataConnectionState=[0-9-]*' || echo unknown",
             "echo '#end'",
         ).joinToString("; ")
 
@@ -201,14 +265,30 @@ class SystemControlManager(
 
         val nightLine = section("night")?.lowercase()
 
+        // 双卡机型：真正的开关在 mobile_data1 / mobile_data2，只看 mobile_data 会误报「已关闭」。
+        val dataFlags = listOf(flag("data"), flag("mdata1"), flag("mdata2"))
+        val mobileData = if (dataFlags.all { it == null }) null else dataFlags.any { it == true }
+
+        val wifiEnabled = when (val line = section("wifien")?.lowercase()) {
+            null -> null
+            else -> line.contains("enabled") && !line.contains("disabled") && !line.contains("unknown")
+        }
+
+        val dataActive = section("tele")
+            ?.substringAfter("=", "")
+            ?.trim()
+            ?.toIntOrNull()
+            ?.let { it == 2 || it == 1 }
+
         return SysState(
             dnd = flag("dnd") ?: false,
             autoRotate = flag("rotate") ?: true,
             brightness = brightness.coerceIn(0, 255),
             brightnessAuto = flag("brmode") ?: false,
             screenTimeout = section("timeout")?.toIntOrNull() ?: 30_000,
-            wifi = flag("wifi"),
-            mobileData = flag("data"),
+            // 开关值优先问 wifi 服务，settings 里的 wifi_on 在部分 ROM 上常年不动。
+            wifi = wifiEnabled ?: flag("wifi"),
+            mobileData = mobileData,
             bluetooth = flag("bt"),
             airplane = flag("air"),
             darkMode = when {
@@ -218,6 +298,9 @@ class SystemControlManager(
                 else -> null
             },
             powerSave = flag("lowpower"),
+            wifiEnabled = wifiEnabled,
+            dataActive = dataActive,
+            wifiList = readWifiList(),
             location = section("location")?.toIntOrNull()?.let { it != 0 },
             volume = volumeMatch?.groupValues?.get(1)?.toIntOrNull(),
             volumeMax = volumeMatch?.groupValues?.get(3)?.toIntOrNull(),
@@ -225,6 +308,42 @@ class SystemControlManager(
             ip = ip,
             foreground = fg,
         )
+    }
+
+    /** 扫描结果 + 已保存网络。列表只用来点选，不参与任何自动连接。 */
+    private suspend fun readWifiList(): List<WifiNet> {
+        val result = privilege.exec(
+            "cmd wifi list-scan-results 2>/dev/null | grep -m 20 'SSID:' ; " +
+                "echo '##saved' ; " +
+                "cmd wifi list-networks 2>/dev/null | grep -m 20 'SSID:'",
+            8_000,
+        )
+        if (!result.ok) return emptyList()
+        val lines = result.output.lines()
+        val split = lines.indexOfFirst { it.trim() == "##saved" }
+        val scan = if (split >= 0) lines.take(split) else lines
+        val savedLines = if (split >= 0) lines.drop(split + 1) else emptyList()
+
+        fun ssidOf(line: String): String? {
+            val start = line.indexOf("SSID:")
+            if (start < 0) return null
+            val rest = line.substring(start + 5).trim()
+            val end = listOf(rest.indexOf(", "), rest.indexOf("\""), rest.indexOf(" BSSID"))
+                .filter { it > 0 }
+                .minOrNull() ?: rest.length
+            return rest.substring(0, end).trim().trim('"').takeIf { it.isNotBlank() }
+        }
+
+        val saved = savedLines.mapNotNull { ssidOf(it) }.toSet()
+        val seen = LinkedHashSet<String>()
+        val list = ArrayList<WifiNet>()
+        scan.forEach { line ->
+            val ssid = ssidOf(line) ?: return@forEach
+            if (!seen.add(ssid)) return@forEach
+            val secured = listOf("WPA", "WEP", "SAE", "EAP", "PSK").any { line.contains(it, true) }
+            list += WifiNet(ssid = ssid, saved = ssid in saved, secured = secured)
+        }
+        return list.sortedByDescending { if (it.saved) 1 else 0 }.take(12)
     }
 
     private fun parseState(message: JSONObject): SysState {
@@ -248,9 +367,24 @@ class SystemControlManager(
             volume = if (message.has("volume") && !message.isNull("volume")) message.optInt("volume") else null,
             volumeMax = if (message.has("volumeMax") && !message.isNull("volumeMax")) message.optInt("volumeMax") else null,
             ssid = optText("ssid"),
+            wifiEnabled = optFlag("wifien"),
+            dataActive = optFlag("dataActive"),
+            wifiList = parseWifiList(message.optJSONArray("wifiList")),
             ip = optText("ip"),
             foreground = optText("fg"),
         )
+    }
+
+    private fun parseWifiList(array: org.json.JSONArray?): List<WifiNet> {
+        if (array == null) return emptyList()
+        val list = ArrayList<WifiNet>()
+        for (index in 0 until array.length()) {
+            val item = array.optJSONObject(index) ?: continue
+            val ssid = item.optString("ssid")
+            if (ssid.isBlank()) continue
+            list += WifiNet(ssid = ssid, saved = item.optBoolean("saved"), secured = item.optBoolean("secured", true))
+        }
+        return list
     }
 
     private suspend fun replyState(peerId: String, note: String = "") {
@@ -287,6 +421,18 @@ class SystemControlManager(
                 .put("ssid", state.ssid ?: JSONObject.NULL)
                 .put("ip", state.ip ?: JSONObject.NULL)
                 .put("fg", state.foreground ?: JSONObject.NULL)
+                .put("wifien", state.wifiEnabled ?: JSONObject.NULL)
+                .put("dataActive", state.dataActive ?: JSONObject.NULL)
+                .put("wifiList", org.json.JSONArray().also { array ->
+                    state.wifiList.forEach { net ->
+                        array.put(
+                            JSONObject()
+                                .put("ssid", net.ssid)
+                                .put("saved", net.saved)
+                                .put("secured", net.secured),
+                        )
+                    }
+                })
                 .put("note", note),
         )
     }
@@ -309,8 +455,11 @@ class SystemControlManager(
             "brightness_auto" -> "settings put system screen_brightness_mode $value"
             "timeout" -> "settings put system screen_off_timeout ${value.coerceAtLeast(5_000)}"
             // 网络：先 svc，老 ROM 不支持再退回 cmd / settings，避免一改就整片失效。
-            "wifi" -> "svc wifi ${if (on) "enable" else "disable"}"
-            "data" -> "svc data ${if (on) "enable" else "disable"}"
+            "wifi" -> "svc wifi ${if (on) "enable" else "disable"} || " +
+                "cmd wifi set-wifi-enabled ${if (on) "enabled" else "disabled"}"
+            // 双卡机型 svc data 只切默认卡，补一层 cmd phone 兜底，然后再按实际状态回报。
+            "data" -> "svc data ${if (on) "enable" else "disable"} || " +
+                "cmd phone data ${if (on) "enable" else "disable"}"
             "bt" -> "svc bluetooth ${if (on) "enable" else "disable"} || " +
                 "cmd bluetooth_manager ${if (on) "enable" else "disable"}"
             "airplane" -> "cmd connectivity airplane-mode ${if (on) "enable" else "disable"} || " +
@@ -336,6 +485,19 @@ class SystemControlManager(
                 "screencap -p \"\$shot\" && " +
                 "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d \"file://\$shot\""
             "kill_bg" -> "am kill-all"
+            "wifi_connect" -> {
+                val json = runCatching { JSONObject(message.optString("arg")) }.getOrNull()
+                val ssid = json?.optString("ssid").orEmpty().replace("\"", "")
+                val sec = json?.optString("sec").orEmpty().ifBlank { "open" }
+                val pass = json?.optString("pass").orEmpty().replace("\"", "")
+                when {
+                    ssid.isBlank() -> null
+                    sec == "open" -> "cmd wifi connect-network \"$ssid\" open"
+                    pass.isBlank() -> null
+                    else -> "cmd wifi connect-network \"$ssid\" $sec \"$pass\""
+                }.also { if (it != null) note = "正在连接「$ssid」…" }
+            }
+            "wifi_forget" -> "cmd wifi forget-network \"${message.optString("arg").replace("\"", "")}\""
             // 危险动作：只能由已被授权的一方触发，控制端有二次确认。
             "reboot" -> "svc power reboot || reboot"
             "shutdown" -> "svc power shutdown || reboot -p"
@@ -344,6 +506,11 @@ class SystemControlManager(
         if (command == null) return
 
         when (key) {
+            // 网络操作要给系统一点时间，等 2 秒再读，否则回报的一定是旧值。
+            "wifi", "data", "wifi_connect", "airplane", "bt" -> {
+                if (note.isBlank()) note = "正在切换…"
+                delay(2_000)
+            }
             "screenshot" -> note = "已在对方相册保存截图"
             "kill_bg" -> note = "已清理对方后台进程"
             "reboot" -> note = "已发送重启指令"
