@@ -3,9 +3,6 @@ package com.handemu.connect.messages
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
-import android.graphics.Bitmap
-import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -22,8 +19,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,7 +34,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -49,6 +45,7 @@ private enum class MessageFilter(val label: String) {
     ALL("全部"), SMS("短信"), NOTIFICATION("通知"), CLIPBOARD("剪贴板")
 }
 
+/** 群聊式消息流：一行一条，图标带设备角标，自己的内容靠右。 */
 @Composable
 fun MessageCenterScreen(
     messages: List<FlowMessage>,
@@ -58,6 +55,8 @@ fun MessageCenterScreen(
     onRefresh: () -> Unit,
 ) {
     val scrollScope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val copyText: (String) -> Unit = { text -> copyToClipboard(context, text) }
     var filter by remember { mutableStateOf(MessageFilter.ALL) }
     var draft by remember { mutableStateOf("") }
     val filtered = remember(messages, filter) {
@@ -73,236 +72,329 @@ fun MessageCenterScreen(
     val listState = rememberLazyListState()
     val nearBottom by remember {
         derivedStateOf {
-            val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            last >= listState.layoutInfo.totalItemsCount - 3
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            last >= info.totalItemsCount - 3
         }
     }
     var unseen by remember { mutableIntStateOf(0) }
-    LaunchedEffect(filtered.size, filter) {
-        if (nearBottom && filtered.isNotEmpty()) {
-            listState.animateScrollToItem(filtered.size + 3)
+    LaunchedEffect(filtered.size) {
+        if (filtered.isEmpty()) return@LaunchedEffect
+        if (nearBottom) {
+            listState.scrollToLatest(animate = true)
             unseen = 0
-        } else if (filtered.isNotEmpty()) unseen++
+        } else unseen++
     }
     LaunchedEffect(filter) {
-        if (filtered.isNotEmpty()) listState.scrollToItem(filtered.size + 3)
+        listState.scrollToLatest(animate = false)
         unseen = 0
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        Spacer(Modifier.height(4.dp))
-        Card(Modifier.fillMaxWidth().clickable { if (!state.loggedIn) onLogin() else onRefresh() }) {
-            Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(9.dp).background(
-                    if (state.loggedIn && !state.needsKey) Color(0xFF34C759) else Color(0xFFFF9F0A), CircleShape,
-                ))
-                Spacer(Modifier.width(9.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        if (state.loggedIn) "同账户消息中心 · ${state.deviceCount} 台设备" else "登录后开启设备消息群聊",
-                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        when {
-                            !state.loggedIn -> "短信、通知、剪贴板与手动文字，端到端加密流转"
-                            state.needsKey -> "等待另一台已授权设备上线，自动交换加密密钥"
-                            state.pending > 0 -> "${state.connection} · ${state.pending} 条待发送"
-                            else -> "${state.connection} · 服务器仅保存密文"
-                        },
-                        fontSize = 11.sp,
-                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                    )
-                }
-            }
+    Column(Modifier.fillMaxSize()) {
+        if (!state.loggedIn || state.needsKey || state.pending > 0 || state.error.isNotBlank()) {
+            StatusLine(state, onLogin, onRefresh)
         }
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MessageFilter.entries.forEach { item ->
-                val selected = filter == item
-                Box(
-                    Modifier.clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) MiuixTheme.colorScheme.primary.copy(alpha = 0.13f) else Color.Transparent)
-                        .clickable { filter = item }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                ) {
-                    Text(item.label, fontSize = 13.sp,
-                        color = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-                }
-            }
-        }
+        FilterRow(filter) { filter = it }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (!state.loggedIn || filtered.isEmpty()) {
-                Column(
-                    Modifier.fillMaxSize().padding(32.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Icon(Icons.Filled.Notifications, null, Modifier.size(36.dp),
-                        tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.25f))
-                    Spacer(Modifier.height(16.dp))
-                    Text(if (!state.loggedIn) "把每台设备装进同一个群聊" else "这里还没有消息",
-                        fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        if (!state.loggedIn) "登录 Demu 账户后，设备产生的短信、通知和剪贴板会在这里按时间聚合。"
-                        else "新短信和通知会自动出现，也可以在下方发送一段文字。",
-                        fontSize = 12.sp, lineHeight = 19.sp,
-                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.52f),
-                    )
-                    if (!state.loggedIn) {
-                        Spacer(Modifier.height(18.dp))
-                        Button(onClick = onLogin) { Text("登录 Demu 账户") }
-                    }
-                }
+                EmptyState(state, onLogin)
             } else {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = 6.dp, bottom = 12.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                 ) {
                     itemsIndexed(filtered, key = { _, item -> item.id }) { index, item ->
                         val previous = filtered.getOrNull(index - 1)
-                        val sameGroup = previous != null && previous.kind == item.kind &&
-                            previous.sourceDeviceId == item.sourceDeviceId && previous.appPackage == item.appPackage &&
-                            item.occurredAt - previous.occurredAt < 120_000 && !item.own
                         if (previous == null || !isSameDay(previous.occurredAt, item.occurredAt)) {
                             DateDivider(item.occurredAt)
                         }
-                        MessageBubble(item, !sameGroup)
+                        if (item.kind == FlowKind.USER_TEXT && item.own) {
+                            OwnBubble(item, copyText)
+                        } else {
+                            MessageRow(item, copyText)
+                        }
                     }
                 }
                 if (unseen > 0 && !nearBottom) {
-                    Card(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).clickable {
-                        scrollScope.launch {
-                            if (filtered.isNotEmpty()) listState.animateScrollToItem(filtered.size + 3)
-                        }
-                        unseen = 0
-                    }) {
-                        Text("$unseen 条新消息", Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                            fontSize = 12.sp, color = MiuixTheme.colorScheme.primary)
+                    Box(
+                        Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MiuixTheme.colorScheme.surfaceContainer)
+                            .clickable {
+                                scrollScope.launch { listState.scrollToLatest(animate = true) }
+                                unseen = 0
+                            }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    ) {
+                        Text("$unseen 条新消息", fontSize = 12.sp, color = MiuixTheme.colorScheme.primary)
                     }
                 }
             }
         }
-        if (state.loggedIn) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    modifier = Modifier.weight(1f),
-                    label = if (state.needsKey) "等待加密授权" else "发送到同账户设备",
-                    enabled = !state.needsKey,
-                    singleLine = false,
-                )
-                Spacer(Modifier.width(8.dp))
-                IconButton(
-                    onClick = { onSend(draft); draft = "" },
-                    enabled = draft.isNotBlank() && !state.needsKey,
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, "发送", tint = MiuixTheme.colorScheme.primary)
-                }
+        if (state.loggedIn) Composer(draft, state.needsKey, onChange = { draft = it }) {
+            if (draft.isNotBlank()) {
+                onSend(draft)
+                draft = ""
+                scrollScope.launch { listState.scrollToLatest(animate = true) }
             }
-        } else Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun StatusLine(state: MessageCenterState, onLogin: () -> Unit, onRefresh: () -> Unit) {
+    val text = when {
+        !state.loggedIn -> "登录后开启设备消息群聊"
+        state.error.isNotBlank() -> state.error
+        state.needsKey -> "等待另一台已授权设备上线交换密钥"
+        else -> "${state.connection} · ${state.pending} 条待发送"
+    }
+    Row(
+        Modifier.fillMaxWidth().clickable { if (state.loggedIn) onRefresh() else onLogin() }
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(6.dp).background(
+                when {
+                    !state.loggedIn || state.error.isNotBlank() -> Color(0xFFFF9F0A)
+                    state.needsKey -> Color(0xFFFF9F0A)
+                    else -> Color(0xFF34C759)
+                }, CircleShape,
+            ),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(text, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f))
+    }
+}
+
+@Composable
+private fun FilterRow(selected: MessageFilter, onSelect: (MessageFilter) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        MessageFilter.entries.forEach { item ->
+            val active = item == selected
+            Box(
+                Modifier.clip(RoundedCornerShape(9.dp))
+                    .background(if (active) MiuixTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
+                    .clickable { onSelect(item) }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            ) {
+                Text(
+                    item.label, fontSize = 11.5.sp,
+                    color = if (active) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyState(state: MessageCenterState, onLogin: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(36.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(Icons.Filled.Notifications, null, Modifier.size(34.dp),
+            tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.22f))
+        Spacer(Modifier.height(14.dp))
+        Text(if (!state.loggedIn) "把每台设备装进同一个群聊" else "还没有消息", fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(7.dp))
+        Text(
+            if (!state.loggedIn) "登录后，各设备的短信、通知和剪贴板会按时间汇总到这里。"
+            else "新短信和通知会自动出现，也可以在下方发送文字。",
+            fontSize = 12.sp, lineHeight = 19.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+        )
+        if (!state.loggedIn) {
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = onLogin) { Text("登录 Demu 账户") }
+        }
     }
 }
 
 @Composable
 private fun DateDivider(timestamp: Long) {
-    Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-        Text(SimpleDateFormat("M月d日 E", Locale.CHINA).format(Date(timestamp)), fontSize = 11.sp,
-            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.4f))
+    Box(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp), contentAlignment = Alignment.Center) {
+        Text(
+            SimpleDateFormat("M月d日 EEE", Locale.CHINA).format(Date(timestamp)),
+            fontSize = 10.5.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+        )
     }
 }
 
+/** 一条消息：左图标（带设备角标）+ 名称行 + 正文，像群聊里别人发的消息。 */
 @Composable
-private fun MessageBubble(item: FlowMessage, showHeader: Boolean) {
-    if (item.kind == FlowKind.USER_TEXT && item.own) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.End) {
-            Card(Modifier.widthIn(max = 300.dp)) {
-                Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    Text(item.body, fontSize = 14.sp, lineHeight = 21.sp, color = MiuixTheme.colorScheme.primary)
-                    Spacer(Modifier.height(3.dp))
-                    Text(formatTime(item.occurredAt), Modifier.align(Alignment.End), fontSize = 10.sp,
-                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f))
-                }
-            }
-        }
-        return
-    }
-    val compact = item.kind == FlowKind.CLIPBOARD
-    Row(Modifier.fillMaxWidth().padding(top = if (showHeader) 7.dp else 2.dp, bottom = 2.dp)) {
-        if (showHeader) AppIcon(item) else Spacer(Modifier.width(44.dp))
-        Spacer(Modifier.width(9.dp))
+private fun MessageRow(item: FlowMessage, onCopy: (String) -> Unit) {
+    val clipboard = item.kind == FlowKind.CLIPBOARD
+    Row(
+        Modifier.fillMaxWidth().clickable { if (item.body.isNotBlank()) onCopy(item.body) }
+            .padding(vertical = if (clipboard) 3.dp else 7.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        SourceIcon(item)
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            if (showHeader) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(item.sourceName.ifBlank { "未知设备" }, fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.68f))
-                    Spacer(Modifier.width(7.dp))
-                    Text(formatTime(item.occurredAt), fontSize = 10.sp,
-                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.36f))
-                }
-                Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    appLabel(item), fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "· ${item.sourceName.ifBlank { "未知设备" }}", fontSize = 10.5.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                )
+                Spacer(Modifier.weight(1f))
+                Text(formatTime(item.occurredAt), fontSize = 10.sp,
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.32f))
             }
-            Card(Modifier.fillMaxWidth(if (compact) 0.94f else 1f)) {
-                Column(Modifier.padding(horizontal = 13.dp, vertical = if (compact) 8.dp else 11.dp)) {
-                    Text(
-                        when (item.kind) {
-                            FlowKind.SMS -> "短信 · ${item.address.ifBlank { item.title }}"
-                            FlowKind.APP_NOTIFICATION -> item.title.ifBlank { "应用通知" }
-                            FlowKind.CLIPBOARD -> "同步了剪贴板"
-                            FlowKind.USER_TEXT -> item.sourceName
-                        },
-                        fontSize = if (compact) 11.sp else 13.sp,
-                        fontWeight = if (compact) FontWeight.Normal else FontWeight.SemiBold,
-                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = if (compact) 0.52f else 0.9f),
-                    )
-                    if (item.body.isNotBlank()) {
-                        Spacer(Modifier.height(3.dp))
-                        Text(item.body, fontSize = if (compact) 12.sp else 14.sp,
-                            lineHeight = if (compact) 18.sp else 21.sp,
-                            maxLines = if (compact) 2 else 12, overflow = TextOverflow.Ellipsis,
-                            color = MiuixTheme.colorScheme.onSurface.copy(alpha = if (compact) 0.65f else 1f))
-                    }
+            Spacer(Modifier.height(3.dp))
+            if (clipboard) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.ContentPaste, null, Modifier.size(12.dp),
+                        tint = MiuixTheme.colorScheme.primary.copy(alpha = 0.7f))
+                    Spacer(Modifier.width(4.dp))
+                    Text(item.body, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f))
                 }
+            } else {
+                Text(
+                    item.body.ifBlank { item.title }, fontSize = 14.sp, lineHeight = 20.sp,
+                    maxLines = if (item.kind == FlowKind.SMS) 6 else 4, overflow = TextOverflow.Ellipsis,
+                    color = MiuixTheme.colorScheme.onSurface,
+                )
+            }
+        }
+    }
+}
+
+/** 自己发出的文字：右侧气泡。 */
+@Composable
+private fun OwnBubble(item: FlowMessage, onCopy: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.End) {
+        Box(
+            Modifier.widthIn(max = 280.dp)
+                .clip(RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp))
+                .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.14f))
+                .clickable { onCopy(item.body) }
+                .padding(horizontal = 13.dp, vertical = 9.dp),
+        ) {
+            Column {
+                Text(item.body, fontSize = 14.sp, lineHeight = 20.sp)
+                Spacer(Modifier.height(3.dp))
+                Text(formatTime(item.occurredAt), Modifier.align(Alignment.End), fontSize = 9.5.sp,
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.4f))
             }
         }
     }
 }
 
 @Composable
-private fun AppIcon(item: FlowMessage) {
+private fun SourceIcon(item: FlowMessage) {
     val context = LocalContext.current
-    val bitmap = remember(item.appPackage) {
-        if (item.appPackage.isBlank()) null else runCatching {
-            context.packageManager.getApplicationIcon(item.appPackage).toBitmap(96, 96, Bitmap.Config.ARGB_8888).asImageBitmap()
-        }.getOrNull()
-    }
-    Box(Modifier.size(44.dp)) {
-        Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(
-            MiuixTheme.colorScheme.primary.copy(alpha = 0.09f),
-        ), contentAlignment = Alignment.Center) {
+    val bitmap = remember(item.appPackage, item.icon, item.kind) { iconBitmap(context, item) }
+    Box(Modifier.size(40.dp)) {
+        Box(
+            Modifier.size(40.dp).clip(RoundedCornerShape(11.dp))
+                .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
+            contentAlignment = Alignment.Center,
+        ) {
             if (bitmap != null) {
-                Image(bitmap, null, Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Fit)
+                Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             } else {
-                val icon: ImageVector = when (item.kind) {
+                val fallback: ImageVector = when (item.kind) {
                     FlowKind.SMS -> Icons.Filled.Sms
                     FlowKind.CLIPBOARD -> Icons.Filled.ContentPaste
                     else -> Icons.Filled.Notifications
                 }
-                Icon(icon, null, Modifier.size(22.dp), tint = MiuixTheme.colorScheme.primary)
+                Icon(fallback, null, Modifier.size(20.dp), tint = MiuixTheme.colorScheme.primary.copy(alpha = 0.85f))
             }
         }
-        Box(Modifier.align(Alignment.BottomEnd).size(16.dp).background(MiuixTheme.colorScheme.surface, CircleShape),
-            contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.Smartphone, item.sourceName, Modifier.size(11.dp), tint = MiuixTheme.colorScheme.primary)
+        // 设备角标：一眼看出这条是哪个设备来的。
+        Box(
+            Modifier.align(Alignment.BottomEnd).size(15.dp)
+                .background(MiuixTheme.colorScheme.surface, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.size(13.dp).background(deviceColor(item.sourceDeviceId), CircleShape), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Smartphone, item.sourceName, Modifier.size(8.dp), tint = Color.White)
+            }
         }
     }
 }
 
-private fun formatTime(timestamp: Long): String = SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(timestamp))
+private fun iconBitmap(context: Context, item: FlowMessage): androidx.compose.ui.graphics.ImageBitmap? {
+    // 优先用来源设备随消息发来的图标，其次是本机已安装应用的真实图标。
+    AppIcons.decode(item.icon)?.let { return it.asImageBitmap() }
+    AppIcons.bitmap(context, item.appPackage, 96)?.let { return it.asImageBitmap() }
+    return null
+}
+
+private fun appLabel(item: FlowMessage): String = when (item.kind) {
+    FlowKind.SMS -> item.address.ifBlank { "短信" }
+    FlowKind.APP_NOTIFICATION -> item.title.ifBlank { "应用通知" }
+    FlowKind.CLIPBOARD -> "剪贴板"
+    FlowKind.USER_TEXT -> item.sourceName.ifBlank { "设备" }
+}
+
+private val devicePalette = listOf(
+    Color(0xFF3B82F6), Color(0xFF22C55E), Color(0xFFF59E0B),
+    Color(0xFFEF4444), Color(0xFF8B5CF6), Color(0xFF06B6D4),
+)
+
+private fun deviceColor(deviceId: String): Color {
+    if (deviceId.isBlank()) return devicePalette.first()
+    return devicePalette[(deviceId.hashCode() and 0x7FFFFFFF) % devicePalette.size]
+}
+
+@Composable
+private fun Composer(draft: String, needsKey: Boolean, onChange: (String) -> Unit, onSend: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        TextField(
+            value = draft,
+            onValueChange = onChange,
+            modifier = Modifier.weight(1f),
+            label = if (needsKey) "等待加密授权" else "发到同账户设备",
+            enabled = !needsKey,
+            singleLine = false,
+        )
+        Spacer(Modifier.width(6.dp))
+        IconButton(onClick = onSend, enabled = draft.isNotBlank() && !needsKey) {
+            Icon(Icons.AutoMirrored.Filled.Send, "发送", tint = MiuixTheme.colorScheme.primary)
+        }
+    }
+}
+
+private fun copyToClipboard(context: Context, text: String) {
+    runCatching {
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        manager.setPrimaryClip(ClipData.newPlainText("Demu 消息", text))
+        Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+    }
+}
+
+/** 滚到最后一条；总条数未测量时退化为 0，避免越界。 */
+private suspend fun androidx.compose.foundation.lazy.LazyListState.scrollToLatest(animate: Boolean) {
+    val last = (layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+    if (animate) animateScrollToItem(last) else scrollToItem(last)
+}
+
+private fun formatTime(timestamp: Long): String =
+    SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(timestamp))
 
 private fun isSameDay(left: Long, right: Long): Boolean =
-    SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(Date(left)) == SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(Date(right))
+    SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(Date(left)) ==
+        SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(Date(right))

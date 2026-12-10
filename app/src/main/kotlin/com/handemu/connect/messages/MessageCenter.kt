@@ -36,6 +36,8 @@ data class FlowMessage(
     val body: String = "",
     val address: String = "",
     val appPackage: String = "",
+    /** 来源设备随消息一起加密传输的 48px 图标（base64 PNG），接收端没装该应用也能显示。 */
+    val icon: String = "",
     val own: Boolean = false,
 )
 
@@ -120,6 +122,7 @@ class MessageCenter(
         title: String,
         text: String,
         occurredAt: Long,
+        icon: String = "",
     ) {
         if (packageName == context.packageName || (title.isBlank() && text.isBlank())) return
         val fingerprint = "$title\n$text"
@@ -136,7 +139,8 @@ class MessageCenter(
                 .put("packageName", packageName.take(180))
                 .put("appName", appName.take(100))
                 .put("title", title.take(1_000))
-                .put("body", text.take(16_000)),
+                .put("body", text.take(16_000))
+                .also { if (icon.isNotBlank()) it.put("icon", icon.take(24_000)) },
         )
         requestSync()
     }
@@ -364,6 +368,7 @@ class MessageCenter(
             body = body,
             address = payload.optString("address"),
             appPackage = payload.optString("packageName"),
+            icon = payload.optString("icon"),
             own = own,
         )
         val updated = (_messages.value.filterNot { it.id == id } + item)
@@ -458,7 +463,8 @@ class MessageCenter(
                 sourceDeviceId = json.getString("sourceDeviceId"), sourceName = json.optString("sourceName"),
                 occurredAt = json.getLong("occurredAt"), title = json.optString("title"),
                 body = json.optString("body"), address = json.optString("address"),
-                appPackage = json.optString("appPackage"), own = json.optBoolean("own"),
+                appPackage = json.optString("appPackage"), icon = json.optString("icon"),
+                own = json.optBoolean("own"),
             )
         }.getOrNull()
     }
@@ -470,7 +476,8 @@ class MessageCenter(
                 .put("sourceDeviceId", item.sourceDeviceId).put("sourceName", item.sourceName)
                 .put("occurredAt", item.occurredAt).put("title", item.title)
                 .put("body", item.body).put("address", item.address)
-                .put("appPackage", item.appPackage).put("own", item.own))
+                .put("appPackage", item.appPackage).put("own", item.own)
+                .put("icon", item.icon))
         }
         prefs.edit().putString("messages", array.toString()).apply()
     }
