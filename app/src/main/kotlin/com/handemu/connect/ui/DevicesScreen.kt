@@ -68,6 +68,7 @@ fun DevicesScreen(
     onSendFile: (PairedPeer, Uri) -> Unit,
     onOpenScreen: (PairedPeer) -> Unit,
     onPlanned: (String) -> Unit,
+    sharing: Boolean = false,
     sharingMessage: String = "",
     onStopSharing: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
@@ -134,7 +135,9 @@ fun DevicesScreen(
             }
         }
         Spacer(Modifier.height(8.dp))
-        if (sharingMessage.isNotBlank()) {
+        // 只要还在共享就必须显示这张卡：以前按「提示文案非空」判断，
+        // 提示被清空后卡片消失，用户就再也找不到停止按钮了。
+        if (sharing) {
             Card(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
                 Column(Modifier.padding(16.dp)) {
                     Text(
@@ -144,7 +147,11 @@ fun DevicesScreen(
                         color = Color(0xFF34C759),
                     )
                     Spacer(Modifier.height(5.dp))
-                    Text(sharingMessage, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f))
+                    Text(
+                        sharingMessage.ifBlank { "对端正在观看，可随时停止" },
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                    )
                     TextButton(text = "停止共享", onClick = onStopSharing, modifier = Modifier.fillMaxWidth())
                 }
             }
