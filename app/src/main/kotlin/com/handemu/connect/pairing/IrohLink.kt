@@ -81,6 +81,8 @@ object IrohLink {
         nodeId = id
         started = true
         DLog.i(context, "iroh endpoint up node=${id.take(12)}…")
+        // 起来之后立刻开收连接循环，否则对方拨进来没人接。
+        startAcceptLoop()
     }
 
     /**
@@ -118,6 +120,110 @@ object IrohLink {
     /** 把 32 字节种子转成 hex，给 Rust 侧恢复密钥用（内部用，保留给以后换存法）。 */
     fun seedHint(context: Context): String? =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SEED, null)
+
+    // ------------------------------------------------------------------
+    // 阶段 2 的起点：把控制通道（通道 0）的收发循环跑起来。
+    // 这一层只做 echo（收到 PING 回 PONG），用来验证「收连接 + 开通道 + 双向读写」
+    // 这条链路是通的，顺便量 RTT。屏幕/文件/短信的搬迁都建立在这之上。
+    // ------------------------------------------------------------------
+
+    private val accepted = java.util.concurrent.atomic.AtomicInteger(0)
+    private val acceptLoopStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** 收连接循环：懒启动一次，之后一直在后台等着对方连进来。 */
+    fun startAcceptLoop() {
+        if (!acceptLoopStarted.compareAndSet(false, true)) return
+        Thread({
+            while (true) {
+                val handle = runCatching { NativeLink.nativeTakeIncoming() }.getOrDefault(0L)
+                if (handle == 0L) {
+                    Thread.sleep(500)
+                    continue
+                }
+                val ok = runCatching { NativeLink.nativePrepareIncoming(handle) }.getOrDefault(false)
+                if (!ok) {
+                    runCatching { NativeLink.nativeClose(handle) }
+                    continue
+                }
+                accepted.incrementAndGet()
+                Thread({ serveControl(handle) }, "iroh-ctrl-$handle").start()
+            }
+        }, "iroh-accept").start()
+    }
+
+    /** 被动方：在通道 0 上应答控制帧。 */
+    private fun serveControl(handle: Long) {
+        val chan = runCatching { NativeLink.nativeChan(handle, 0) }.getOrDefault(0L)
+        if (chan == 0L) return
+        val channel = IrohChannel(chan)
+        try {
+            while (true) {
+                val line = channel.readLine() ?: break
+                when {
+                    line.startsWith("PING ") -> channel.writeLine("PONG " + line.removePrefix("PING "))
+                    line == "BYE" -> break
+                }
+            }
+        } catch (_: Throwable) {
+            // 对端直接断了就算了，交给上层重连。
+        } finally {
+            channel.close()
+            runCatching { NativeLink.nativeClose(handle) }
+        }
+    }
+
+    /**
+     * 拨过去，在通道 0 上发 [count] 个 PING，返回「路径 + 每个 RTT（毫秒）」。
+     * 拨不通时 path 为 null，rtts 为空。
+     */
+    fun ping(context: Context, peerNode: String, count: Int = 5): Pair<String?, List<Long>> {
+        if (peerNode.isBlank()) return null to emptyList()
+        if (!isReady()) runCatching { start(context) }
+        if (!isReady()) return null to emptyList()
+        startAcceptLoop()
+        val handle = runCatching { NativeLink.nativeDial(peerNode) }.getOrDefault(0L)
+        if (handle == 0L) return null to emptyList()
+        val rtts = ArrayList<Long>(count)
+        var path: String? = null
+        try {
+            val chan = runCatching { NativeLink.nativeChan(handle, 0) }.getOrDefault(0L)
+            if (chan == 0L) return null to emptyList()
+            val channel = IrohChannel(chan)
+            // 先路径判定：给打洞留时间，只认 direct。
+            val deadline = System.currentTimeMillis() + 10_000
+            var sawRelay = false
+            while (System.currentTimeMillis() < deadline) {
+                val now = runCatching { NativeLink.nativePath(handle) }.getOrNull()
+                if (now != null && now.startsWith("direct")) {
+                    path = now
+                    break
+                }
+                if (now == "relay") sawRelay = true
+                Thread.sleep(200)
+            }
+            if (path == null && sawRelay) path = "relay（10 秒内没打洞成功）"
+
+            for (i in 1..count) {
+                val sentAt = System.nanoTime()
+                if (!channel.writeLine("PING $i")) break
+                var got = false
+                val waitUntil = System.currentTimeMillis() + 3_000
+                while (System.currentTimeMillis() < waitUntil) {
+                    val line = channel.readLine() ?: break
+                    if (line == "PONG $i") {
+                        got = true
+                        break
+                    }
+                }
+                if (!got) break
+                rtts.add((System.nanoTime() - sentAt) / 1_000_000)
+            }
+            runCatching { channel.writeLine("BYE") }
+        } finally {
+            runCatching { NativeLink.nativeClose(handle) }
+        }
+        return path to rtts
+    }
 
     /** 诊断展示用：内核版本和 node id 摘要。 */
     fun summary(): String = runCatching { NativeLink.nativeSelfTest() }.getOrDefault("不可用")

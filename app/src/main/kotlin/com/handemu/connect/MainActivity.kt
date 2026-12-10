@@ -465,13 +465,15 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                                 } else {
                                     Toast.makeText(context, "正在测 iroh 直连…", Toast.LENGTH_SHORT).show()
                                     Thread {
-                                        val path = com.handemu.connect.pairing.IrohLink.probe(app, node)
+                                        val result = com.handemu.connect.pairing.IrohLink.ping(app, node)
                                         val err = com.handemu.connect.pairing.IrohLink.lastError()
                                         val kernel = com.handemu.connect.NativeLink.available
                                         val diag = com.handemu.connect.pairing.IrohLink.diagnose()
                                         android.os.Handler(android.os.Looper.getMainLooper()).post {
                                             val text = when {
-                                                path != null -> "iroh：$path"
+                                                result.first != null && result.second.isNotEmpty() ->
+                                                    "iroh：${result.first}｜RTT ${result.second.joinToString("/") { "$it" }}ms"
+                                                result.first != null -> "iroh：${result.first}（通道没回 PONG）"
                                                 !kernel -> "iroh：内核没加载进来（这个 ABI 的 .so 缺失）"
                                                 err.isNotBlank() -> "iroh 失败：$err\n$diag\n对方=$node"
                                                 else -> "iroh：连不上\n$diag\n对方=$node"
@@ -634,12 +636,14 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                 } else {
                     Toast.makeText(context, "正在测 iroh 直连…", Toast.LENGTH_SHORT).show()
                     Thread {
-                        val path = com.handemu.connect.pairing.IrohLink.probe(context, node)
+                        val result = com.handemu.connect.pairing.IrohLink.ping(context, node)
                         val err = com.handemu.connect.pairing.IrohLink.lastError()
                         val diag = com.handemu.connect.pairing.IrohLink.diagnose()
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
                             val text = when {
-                                path != null -> "iroh：$path"
+                                result.first != null && result.second.isNotEmpty() ->
+                                    "iroh：${result.first}｜RTT ${result.second.joinToString("/") { "$it" }}ms"
+                                result.first != null -> "iroh：${result.first}（通道没回 PONG）"
                                 err.isNotBlank() -> "iroh 失败：$err\n$diag\n对方=$node"
                                 else -> "iroh：连不上\n$diag\n对方=$node"
                             }
