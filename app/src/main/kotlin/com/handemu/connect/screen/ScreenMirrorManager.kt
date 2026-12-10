@@ -98,6 +98,12 @@ class ScreenMirrorManager(
         }
     }
 
+    fun reconnectViewer(peerId: String, name: String) {
+        // 普通 openViewer 会复用当前会话；显式重连必须先废止旧 generation 和全部 socket。
+        stopViewer(notify = true, keepState = false)
+        openViewer(peerId, name)
+    }
+
     fun attachSurface(value: Surface?) {
         val previous = surface.getAndSet(value)
         if (value != null) viewer?.video?.updateSurface(value)

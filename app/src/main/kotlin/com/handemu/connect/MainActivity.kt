@@ -312,7 +312,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
         topBar = {
             // 账户页使用共享 DemuAccountPage / DemuAccountScreen 自带的 TopAppBar，
             // 外层不再叠一层，避免双标题栏。
-            if (detail != "账户登录") {
+            if (detail != "账户登录" && detail?.startsWith(SCREEN_PREFIX) != true) {
                 // 一级 tab 和二级页都用大标题顶栏：默认只显示大标题，
                 // 内容往上滚动后收缩成顶部小标题（Miuix 标准行为）。
                 TopAppBar(
@@ -386,8 +386,9 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         onTouch = { action, x, y, id -> app.screen.sendTouch(action, x, y, id) },
                         onKey = { app.screen.sendKey(it) },
                         onMute = { app.screen.setMuted(it) },
-                        onRetry = { app.screen.openViewer(peerId, peerName) },
+                        onRetry = { app.screen.reconnectViewer(peerId, peerName) },
                         onStop = { app.screen.stopViewer(); detail = DEVICE_DETAIL_PREFIX + peerId },
+                        onBack = { detail = DEVICE_DETAIL_PREFIX + peerId },
                     )
                 } else if (detail != null && detail!!.startsWith(DEVICE_DETAIL_PREFIX)) {
                     val peerId = detail!!.removePrefix(DEVICE_DETAIL_PREFIX)
