@@ -23,6 +23,22 @@ object NetAddresses {
         return VPN_PREFIX.none { name.startsWith(it) }
     }
 
+    /** 是不是同一局域网里能直接拨的私有地址（用来判断值不值得从 P2P 降回局域网）。 */
+    fun isPrivate(ip: String): Boolean {
+        if (ip.isBlank()) return false
+        val parts = ip.split('.').mapNotNull { it.toIntOrNull() }
+        if (parts.size != 4) return false
+        val a = parts[0]
+        val b = parts[1]
+        return when {
+            a == 192 && b == 168 -> true
+            a == 10 -> true
+            a == 172 && b in 16..31 -> true
+            a == 100 && b in 64..127 -> false // 运营商大内网 / Tailscale，不算同一局域网
+            else -> false
+        }
+    }
+
     private fun isCarrierNatOrVirtual(ip: String): Boolean {
         // 100.64/10：运营商大内网与 Tailscale 共用这一段，直连语义上不可信
         if (ip.startsWith("100.")) {
