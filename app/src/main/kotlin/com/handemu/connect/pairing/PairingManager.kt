@@ -79,6 +79,9 @@ class PairingManager(
     // 中继：跨公网时由服务器把两条 TCP 拼成一条，tag 区分链路与各类数据流。
     private val relaySockets = Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
     private val relayAttempts = ConcurrentHashMap<String, Long>()
+    private val _selfRelay = MutableStateFlow(false)
+    /** 本机是否成功连上中继（对方要看到你在线，你这一端必须先连得上）。 */
+    val selfRelay = _selfRelay.asStateFlow()
     private val _relayReachable = MutableStateFlow<Set<String>>(emptySet())
     /** 通过公网中继能看到的在线设备（不在同一局域网时也能显示在线）。 */
     val relayReachable = _relayReachable.asStateFlow()
@@ -697,6 +700,7 @@ class PairingManager(
                 try {
                     presence = RelayClient.openPresence(identity.id)
                     presenceConn = presence
+                    _selfRelay.value = true
                     presenceFailures = 0
                     DLog.i(context, "relay presence ${presence.firstLine}")
                     val active = presence
@@ -715,6 +719,7 @@ class PairingManager(
                 } finally {
                     pingJob?.cancel()
                     presence?.close()
+                    _selfRelay.value = false
                     // 只是这条连接断了，不代表对端下线：先留给保活循环去重连，
                     // 连续失败才清空，避免界面无谓地闪一下离线。
                     presenceFailures++
