@@ -126,12 +126,12 @@ class PairingManager(
     }
 
     /** 诊断页顶部的本机网络快照。 */
-    fun localHint(): String {
+    fun localHint(): String = runCatching {
         val wifi = if (isOnWifi()) "Wi-Fi" else "移动网络"
         val lan = NetAddresses.lanIPv4().joinToString(", ").ifBlank { "无" }
         val v6 = NetAddresses.globalIPv6().joinToString(", ").ifBlank { "无" }
-        return "$wifi ｜ 局域网 IPv4: $lan ｜ 公网 IPv6: $v6 ｜ 端口 $serverPort/$serverPort6"
-    }
+        "$wifi ｜ 局域网 IPv4: $lan ｜ 公网 IPv6: $v6 ｜ 端口 $serverPort/$serverPort6"
+    }.getOrDefault("网络信息读取失败")
 
     private val _p2pInfo = MutableStateFlow<Map<String, String>>(emptyMap())
     /** P2P 打洞探测结论：能直连 / 打不通（对称 NAT）。 */
@@ -558,20 +558,25 @@ class PairingManager(
                 }
 
                 // 第二级：公网 IPv6，跨网时没有 NAT，等于免打洞直连。
+                // 这里必须重新读一次设备表：上面几级耗时几百毫秒到几秒，
+                // 期间对方可能刚好把 IPv6 推过来，用旧快照就会误报「还没拿到对方的 IPv6」。
+                val fresh = runCatching {
+                    store.load().firstOrNull { it.id == peer.id }
+                }.getOrNull() ?: peer
                 when {
                     NetAddresses.globalIPv6().isEmpty() -> {
                         trace(peer.id, "IPv6", "跳过", "本机没有公网 IPv6")
                     }
-                    peer.lastIp6.isBlank() -> {
+                    fresh.lastIp6.isBlank() -> {
                         trace(peer.id, "IPv6", "跳过", "还没拿到对方的 IPv6")
                         lastReason = "对方 IPv6 未知"
                     }
-                    peer.lastPort6 <= 0 -> {
+                    fresh.lastPort6 <= 0 -> {
                         trace(peer.id, "IPv6", "跳过", "还没拿到对方的 IPv6 端口")
                         lastReason = "对方 IPv6 端口未知"
                     }
                     else -> {
-                        val target = runCatching { InetAddress.getByName(peer.lastIp6) }.getOrNull()
+                        val target = runCatching { InetAddress.getByName(fresh.lastIp6) }.getOrNull()
                         if (target == null) {
                             trace(peer.id, "IPv6", "跳过", "地址解析失败")
                         } else {
@@ -582,9 +587,9 @@ class PairingManager(
                                         id = peer.id,
                                         name = peer.name,
                                         publicKey = peer.publicKey,
-                                        ip = peer.lastIp,
-                                        port = peer.lastPort,
-                                        port6 = peer.lastPort6,
+                                        ip = fresh.lastIp,
+                                        port = fresh.lastPort,
+                                        port6 = fresh.lastPort6,
                                         address = target,
                                     ),
                                     LinkMode.P2p,
@@ -782,8 +787,11 @@ class PairingManager(
         }
         val (socket, server) = pair
         val tunnel = UdpTunnel(socket, server, relayed = true)
-        tunnels.remove(peer.id)?.close()
+        val previous = tunnels.remove(peer.id)
         tunnels[peer.id] = tunnel
+        if (previous != null && links[peer.id]?.socket?.let { it is UdpTunnel.TunnelSocket } != true) {
+            previous.close()
+        }
         tunnel.onNewChannel = { channelId ->
             scope.launch {
                 runCatching { handleTunnelData(peer.id, tunnel.openChannel(channelId)) }
@@ -823,8 +831,12 @@ class PairingManager(
         val (socket, remote) = pair
         runCatching { socket.soTimeout = 0 }
         val tunnel = UdpTunnel(socket, remote)
-        tunnels.remove(peerId)?.close()
+        // 旧隧道如果正扛着当前链路，先留着，等新通道真的接上再关，否则屏幕流会被打断。
+        val previous = tunnels.remove(peerId)
         tunnels[peerId] = tunnel
+        if (previous != null && links[peerId]?.socket?.let { it is UdpTunnel.TunnelSocket } != true) {
+            previous.close()
+        }
         tunnel.onNewChannel = { channelId ->
             scope.launch {
                 runCatching { handleTunnelData(peerId, tunnel.openChannel(channelId)) }
@@ -1045,7 +1057,9 @@ class PairingManager(
                 val now = android.os.SystemClock.elapsedRealtime()
                 links.forEach { (peerId, session) ->
                     val seen = lastSeen[peerId] ?: now
-                    if (now - seen > 7_000) {
+                    // 心跳 3 秒一次，允许连丢 4 个再判假死；以前 7 秒就断，
+                    // 一次抖动就把好好的直连掐了，接着又重连，看起来就是画面一顿。
+                    if (now - seen > 15_000) {
                         DLog.i(context, "link stale, dropping peer=$peerId")
                         links.remove(peerId, session)
                         _connected.update { it - peerId }
@@ -1055,10 +1069,13 @@ class PairingManager(
                     }
                 }
                 tunnels.forEach { (peerId, tunnel) ->
-                    if (!tunnel.isAlive()) {
+                    val carrying = links[peerId]?.socket?.let { it is UdpTunnel.TunnelSocket } == true &&
+                        tunnels[peerId] === tunnel
+                    val alive = if (carrying) tunnel.isAlive(30_000) else tunnel.isAlive(300_000)
+                    if (!alive) {
                         tunnels.remove(peerId, tunnel)
                         tunnel.close()
-                        trace(peerId, "P2P", "隧道失效", "30 秒没收到数据")
+                        trace(peerId, "P2P", "隧道失效", if (carrying) "30 秒没收到数据" else "备用通道 5 分钟无响应")
                     }
                 }
                 store.load().forEach { peer ->
