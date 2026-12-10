@@ -595,6 +595,44 @@ class PairingManager(
         }
     }
 
+    /**
+     * 进入设备页或控制页时链路可能还没建立（刚从后台回来、刚开机、刚切网络）。
+     * 这时直接发消息会被判成“对方不在线”，实际上对方一直在线。
+     * 这里先等一会儿，同时按保存的地址主动补一次连接。
+     */
+    suspend fun awaitLink(peerId: String, timeoutMs: Long = 8_000): Boolean {
+        if (links[peerId] != null) return true
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var attempted = false
+        while (System.currentTimeMillis() < deadline) {
+            if (links[peerId] != null) return true
+            if (!attempted) {
+                attempted = true
+                runCatching {
+                    store.load().firstOrNull { it.id == peerId }?.let { peer ->
+                        val address = runCatching { InetAddress.getByName(peer.lastIp) }.getOrNull()
+                        if (address != null) {
+                            // 绕过 5 秒节流：用户刚刚点了进入，应该立刻补连一次
+                            reconnectAttempts.remove(peerId)
+                            tryReconnect(
+                                DiscoveredPeer(
+                                    id = peer.id,
+                                    name = peer.name,
+                                    publicKey = peer.publicKey,
+                                    ip = peer.lastIp,
+                                    port = peer.lastPort,
+                                    address = address,
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            delay(150)
+        }
+        return links[peerId] != null
+    }
+
     fun requestDeviceInfo(peerId: String) {
         val session = links[peerId] ?: return
         // 在线时点击详情会直接走到这里；socket 可能刚好半关闭，
