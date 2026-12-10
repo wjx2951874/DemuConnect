@@ -58,6 +58,9 @@ fun DevicesScreen(
     connected: Set<String>,
     linkModes: Map<String, LinkMode> = emptyMap(),
     relayOnline: Set<String> = emptySet(),
+    statuses: Map<String, String> = emptyMap(),
+    selfRelay: Boolean = false,
+    p2p: Map<String, String> = emptyMap(),
     transfers: List<FileTransferState>,
     onAdd: () -> Unit,
     onOpenDetail: (PairedPeer) -> Unit,
@@ -138,6 +141,8 @@ fun DevicesScreen(
                     info = infos[peer.id],
                     online = connected.contains(peer.id) || relayOnline.contains(peer.id),
                     mode = linkModes[peer.id] ?: if (relayOnline.contains(peer.id)) LinkMode.Relay else null,
+                    statusText = statuses[peer.id].orEmpty(),
+                    p2pText = p2p[peer.id].orEmpty(),
                     transfer = transfers.lastOrNull { it.peerId == peer.id },
                     onOpen = { onOpenDetail(peer) },
                     onSendFile = {
@@ -150,6 +155,14 @@ fun DevicesScreen(
                 Spacer(Modifier.height(10.dp))
             }
         }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            if (selfRelay) "本机中继已连接 · 跨网络在线依赖两台设备都连上中继"
+            else "本机中继未连接 · 检查本机网络是否能访问 47.86.39.70:8443",
+            fontSize = 11.sp,
+            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+            modifier = Modifier.padding(horizontal = 6.dp),
+        )
         Spacer(Modifier.height(8.dp))
     }
 }
@@ -202,6 +215,8 @@ private fun DeviceCard(
     info: RemoteDeviceInfo?,
     online: Boolean,
     mode: LinkMode?,
+    statusText: String = "",
+    p2pText: String = "",
     transfer: FileTransferState?,
     onOpen: () -> Unit,
     onSendFile: () -> Unit,
@@ -232,9 +247,9 @@ private fun DeviceCard(
                             else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.50f),
                         )
                         val subtitle = when {
-                            !online -> " · 打开对端应用可自动重连"
+                            !online -> " · " + statusText.ifBlank { "正在重连" }
                             info == null -> " · 正在同步"
-                            info.network.isNotBlank() -> " · ${info.network}"
+                            info.network.isNotBlank() -> " · ${info.network}" + if (p2pText.isBlank()) "" else " · $p2pText"
                             else -> ""
                         }
                         Text(

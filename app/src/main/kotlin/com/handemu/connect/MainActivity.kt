@@ -203,6 +203,9 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     val connectedPeers by pairing.connected.collectAsState()
     val linkModes by pairing.linkModes.collectAsState()
     val relayOnline by pairing.relayReachable.collectAsState()
+    val linkStatus by pairing.linkStatus.collectAsState()
+    val selfRelay by pairing.selfRelay.collectAsState()
+    val p2pInfo by pairing.p2pInfo.collectAsState()
     val fileTransfers by app.transfers.transfers.collectAsState()
     val incomingFile by app.transfers.incoming.collectAsState()
     val smsMessages by app.smsSync.messages.collectAsState()
@@ -300,6 +303,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
         }
         else -> detail!!
     }
+    var detailOrigin by remember { mutableStateOf<String?>(null) }
     val goBack: () -> Unit = {
         val current = detail
         detail = when {
@@ -307,7 +311,8 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                 // 离开控制页只移除界面，连接在应用级继续运行；结束使用页内明确按钮。
                 DEVICE_DETAIL_PREFIX + current.removePrefix(SCREEN_PREFIX)
             }
-            current != null && current.startsWith(DEVICE_DETAIL_PREFIX) -> "已配对设备"
+            // 从哪个页面进来的就回哪个页面，不能一律跳到「已配对设备」。
+            current != null && current.startsWith(DEVICE_DETAIL_PREFIX) -> detailOrigin
             else -> null
         }
     }
@@ -377,9 +382,12 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         connected = connectedPeers,
                         linkModes = linkModes,
                         relayOnline = relayOnline,
+                        statuses = linkStatus,
+                        selfRelay = selfRelay,
+                        p2p = p2pInfo,
                         transfers = fileTransfers,
                         onAdd = { detail = "添加设备" },
-                        onOpenDetail = { peer -> detail = "设备详情:${peer.id}" },
+                        onOpenDetail = { peer -> detailOrigin = "已配对设备"; detail = "设备详情:${peer.id}" },
                         onOpenSms = { detail = "短信同步" },
                         onSendFile = { peer, uri -> app.transfers.sendFile(peer.id, uri) },
                         onOpenScreen = { peer -> detail = SCREEN_PREFIX + peer.id },
@@ -462,9 +470,12 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         connected = connectedPeers,
                         linkModes = linkModes,
                         relayOnline = relayOnline,
+                        statuses = linkStatus,
+                        selfRelay = selfRelay,
+                        p2p = p2pInfo,
                         transfers = fileTransfers,
                         onAdd = { detail = "添加设备" },
-                        onOpenDetail = { peer -> detail = "设备详情:${peer.id}" },
+                        onOpenDetail = { peer -> detailOrigin = null; detail = "设备详情:${peer.id}" },
                         onOpenSms = { detail = "短信同步" },
                         onSendFile = { peer, uri -> app.transfers.sendFile(peer.id, uri) },
                         onOpenReceived = { path -> app.transfers.openSaved(path) },
@@ -810,6 +821,9 @@ private fun DevicesPage(
     connected: Set<String>,
     linkModes: Map<String, com.handemu.connect.pairing.LinkMode>,
     relayOnline: Set<String>,
+    statuses: Map<String, String>,
+    selfRelay: Boolean,
+    p2p: Map<String, String>,
     transfers: List<FileTransferState>,
     onAdd: () -> Unit,
     onOpenDetail: (com.handemu.connect.pairing.PairedPeer) -> Unit,
@@ -828,6 +842,9 @@ private fun DevicesPage(
         connected = connected,
         linkModes = linkModes,
         relayOnline = relayOnline,
+        statuses = statuses,
+        selfRelay = selfRelay,
+        p2p = p2p,
         transfers = transfers,
         onAdd = onAdd,
         onOpenDetail = onOpenDetail,

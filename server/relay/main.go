@@ -31,7 +31,7 @@ import (
 
 const (
 	maxLineBytes = 512
-	presenceTTL  = 90 * time.Second
+	presenceTTL  = 20 * time.Second
 	pairTimeout  = 20 * time.Second
 )
 
@@ -46,8 +46,9 @@ type waiter struct {
 
 // presenceWriter 保证同一条 presence 连接上不会有两条消息交织写入。
 type presenceWriter struct {
-	mu   sync.Mutex
-	conn net.Conn
+	mu         sync.Mutex
+	conn       net.Conn
+	superseded bool
 }
 
 func (w *presenceWriter) send(line string) {
@@ -84,6 +85,7 @@ func main() {
 	log.Printf("demu relay listening on %s (token check: %v)", *addr, r.token != "")
 
 	go r.janitor()
+	go r.serveProbeUDP(*addr)
 
 	for {
 		conn, err := ln.Accept()
@@ -92,6 +94,40 @@ func main() {
 			continue
 		}
 		go r.handle(conn)
+	}
+}
+
+// serveProbeUDP 充当极简 STUN：客户端发一行 "DEMU1 probe"，
+// 服务器把它自己看到的外网 IP:端口回过去。P2P 打洞靠这个地址。
+func (r *relay) serveProbeUDP(hostport string) {
+	_, portStr, err := net.SplitHostPort(hostport)
+	if err != nil || portStr == "" {
+		log.Printf("probe: bad addr %s", hostport)
+		return
+	}
+	addr, err := net.ResolveUDPAddr("udp", ":"+portStr)
+	if err != nil {
+		log.Printf("probe: resolve: %v", err)
+		return
+	}
+	conn, err := net.ListenUDP("udp", addr)
+	if err != nil {
+		log.Printf("probe: listen udp %s: %v", addr, err)
+		return
+	}
+	log.Printf("probe udp listening on %s", addr)
+	buf := make([]byte, 1500)
+	for {
+		n, remote, err := conn.ReadFromUDP(buf)
+		if err != nil {
+			continue
+		}
+		line := strings.TrimSpace(string(buf[:n]))
+		if !strings.HasPrefix(line, "DEMU1 probe") {
+			continue
+		}
+		reply := fmt.Sprintf("PROBE %s %d\n", remote.IP.String(), remote.Port)
+		_, _ = conn.WriteToUDP([]byte(reply), remote)
 	}
 }
 
@@ -109,6 +145,12 @@ func (r *relay) janitor() {
 		for id, seen := range r.presence {
 			if now.Sub(seen) > presenceTTL {
 				delete(r.presence, id)
+				if w, ok := r.presenceC[id]; ok {
+					delete(r.presenceC, id)
+					_ = w.conn.Close()
+				}
+				// 记录过期必须广播，否则对方会一直以为它还在线。
+				r.broadcastOffline(id)
 			}
 		}
 		r.mu.Unlock()
@@ -267,6 +309,12 @@ func (r *relay) handlePresence(conn net.Conn, reader *bufio.Reader, selfID, peer
 	now := time.Now()
 
 	r.mu.Lock()
+	if old, ok := r.presenceC[selfID]; ok && old != nil {
+		// 同 id 换网络重连（Wi-Fi→4G）：旧连接还挂着但已经死了，
+		// 直接顶掉，并且不让它退出时广播“下线”，否则界面会闪一下离线。
+		old.superseded = true
+		_ = old.conn.Close()
+	}
 	r.presence[selfID] = now
 	r.presenceC[selfID] = writer
 	online := false
@@ -316,7 +364,9 @@ func (r *relay) handlePresence(conn net.Conn, reader *bufio.Reader, selfID, peer
 			r.mu.Lock()
 			delete(r.presence, selfID)
 			r.dropPresence(selfID, writer)
-			r.broadcastOffline(selfID)
+			if !writer.superseded {
+				r.broadcastOffline(selfID)
+			}
 			r.mu.Unlock()
 			_ = conn.Close()
 			return
@@ -332,7 +382,9 @@ func (r *relay) handlePresence(conn net.Conn, reader *bufio.Reader, selfID, peer
 			r.mu.Lock()
 			delete(r.presence, selfID)
 			r.dropPresence(selfID, writer)
-			r.broadcastOffline(selfID)
+			if !writer.superseded {
+				r.broadcastOffline(selfID)
+			}
 			r.mu.Unlock()
 			_ = conn.Close()
 			return
