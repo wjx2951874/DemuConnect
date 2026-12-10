@@ -530,8 +530,28 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
 
         Pair<Point, Integer> pair = getEventPointAndDisplayId(position);
         if (pair == null) {
-            Ln.e("Demu inject failed: position mapping returned null, position=" + position);
-            return false;
+            // 官方行为是直接丢弃尺寸不匹配的事件；但客户端尺寸可能来自上一台设备
+            // 或编码器裁剪后的宽高，直接丢弃会让整个触摸功能不可用。
+            // 这里按比例把客户端坐标换算到当前视频尺寸，并记录两边尺寸便于排查。
+            DisplayData data = displayData.get();
+            Size clientSize = position.getScreenSize();
+            Size currentSize = data != null ? data.positionMapper.getVideoSize() : null;
+            if (data != null && clientSize != null && currentSize != null
+                    && clientSize.getWidth() > 0 && clientSize.getHeight() > 0
+                    && currentSize.getWidth() > 0 && currentSize.getHeight() > 0) {
+                Point raw = position.getPoint();
+                int scaledX = (int) ((long) raw.getX() * currentSize.getWidth() / clientSize.getWidth());
+                int scaledY = (int) ((long) raw.getY() * currentSize.getHeight() / clientSize.getHeight());
+                scaledX = Math.max(0, Math.min(currentSize.getWidth() - 1, scaledX));
+                scaledY = Math.max(0, Math.min(currentSize.getHeight() - 1, scaledY));
+                Ln.w("Demu rescaled touch from " + clientSize + " to " + currentSize
+                        + " point=" + raw + " -> " + scaledX + "," + scaledY);
+                pair = Pair.create(new Point(scaledX, scaledY), data.virtualDisplayId);
+            } else {
+                Ln.e("Demu inject failed: position mapping returned null, position=" + position
+                        + ", videoSize=" + currentSize);
+                return false;
+            }
         }
 
         Point point = pair.first;
