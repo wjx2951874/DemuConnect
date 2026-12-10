@@ -11,6 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
@@ -139,6 +140,32 @@ class PrivilegeManager(private val context: Context) {
         }
         true
     }.getOrDefault(false)
+
+    /**
+     * 后台恢复后 Binder 可能稍晚于 Application/网络请求到达。
+     * 屏幕共享不能只看一次缓存状态：刷新、短暂等待，再真实执行 id。
+     */
+    suspend fun awaitReady(timeoutMs: Long = 4_000): ExecResult {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var last = ExecResult(-1, "没有可用的提权通道", null)
+        do {
+            refresh()
+            if (_state.value.anyReady) {
+                last = exec("id", TIMEOUT_SHORT)
+                if (last.ok) return last
+            }
+            delay(200)
+        } while (System.currentTimeMillis() < deadline)
+        refresh()
+        val current = _state.value
+        val detail = when {
+            current.shizukuInstalled && !current.shizukuAvailable -> "Shizuku 服务未连接，请打开 Shizuku 后重连"
+            current.shizukuAvailable && !current.shizukuAuthorized -> "Shizuku 已连接，但 Demu 未获授权"
+            current.rootChecked && !current.rootAvailable -> "Root 未授权，Shizuku 也未连接"
+            else -> last.output.ifBlank { "未检测到可用的 Shizuku 或 Root" }
+        }
+        return ExecResult(-1, detail, last.channel)
+    }
 
     /** 已安装但未运行时直接打开 Shizuku，避免把服务未启动误报为未安装。 */
     fun openShizuku(): Boolean {

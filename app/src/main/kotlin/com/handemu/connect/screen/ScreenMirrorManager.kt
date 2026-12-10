@@ -208,9 +208,10 @@ class ScreenMirrorManager(
                 .put("message", "请把两台设备都更新到最新版本"))
             return
         }
-        if (!privilege.state.value.anyReady) {
+        val readiness = privilege.awaitReady()
+        if (!readiness.ok) {
             pairing.sendToPeer(peerId, JSONObject().put("type", "SCREEN_ERROR").put("id", message.optString("id"))
-                .put("message", "共享端未开启 Shizuku 或 Root"))
+                .put("message", readiness.output))
             return
         }
         if (source != null) {
