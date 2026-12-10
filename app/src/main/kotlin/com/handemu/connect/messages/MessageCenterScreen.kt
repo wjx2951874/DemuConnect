@@ -186,20 +186,20 @@ private fun StatusLine(state: MessageCenterState, onLogin: () -> Unit, onRefresh
 private fun FilterRow(selected: MessageFilter, onSelect: (MessageFilter) -> Unit) {
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         MessageFilter.entries.forEach { item ->
             val active = item == selected
             Box(
-                Modifier.clip(RoundedCornerShape(9.dp))
+                Modifier.clip(RoundedCornerShape(10.dp))
                     .background(if (active) MiuixTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
                     .clickable { onSelect(item) }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
             ) {
                 Text(
-                    item.label, fontSize = 11.5.sp,
-                    color = if (active) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                    item.label, fontSize = 12.sp,
+                    color = if (active) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                 )
             }
@@ -234,108 +234,100 @@ private fun EmptyState(state: MessageCenterState, onLogin: () -> Unit) {
 
 @Composable
 private fun DateDivider(timestamp: Long) {
-    Box(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp), contentAlignment = Alignment.Center) {
         Text(
             SimpleDateFormat("M月d日 EEE", Locale.CHINA).format(Date(timestamp)),
-            fontSize = 10.5.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+            fontSize = 10.5.sp,
+            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.34f),
+            modifier = Modifier
+                .clip(RoundedCornerShape(7.dp))
+                .background(MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f))
+                .padding(horizontal = 9.dp, vertical = 3.dp),
         )
     }
 }
 
-/** 剪贴板：一行细字条，不占聊天消息的高度。 */
+/** 剪贴板：缩进一行细字，像群聊里的系统提示，不占消息高度。 */
 @Composable
 private fun ClipboardLine(item: FlowMessage, onCopy: (String) -> Unit) {
     Row(
         Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(9.dp))
-            .background(MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.5f))
             .clickable { if (item.body.isNotBlank()) onCopy(item.body) }
-            .padding(horizontal = 8.dp, vertical = 5.dp),
+            .padding(start = 54.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             Icons.Filled.ContentPaste, null, Modifier.size(11.dp),
-            tint = MiuixTheme.colorScheme.primary.copy(alpha = 0.75f),
+            tint = MiuixTheme.colorScheme.primary.copy(alpha = 0.6f),
         )
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(5.dp))
         Text(
             item.body, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f), color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+            modifier = Modifier.weight(1f), color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.52f),
         )
         Spacer(Modifier.width(8.dp))
         Text(
-            "${item.sourceName.ifBlank { "未知设备" }} · ${formatTime(item.occurredAt)}",
-            fontSize = 9.5.sp, maxLines = 1,
-            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.3f),
+            formatTime(item.occurredAt), fontSize = 9.5.sp, maxLines = 1,
+            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.26f),
         )
     }
 }
 
-/** 一条消息：左图标（带设备角标）+ 名称行 + 正文，像群聊里别人发的消息。 */
+/** 一条消息：应用图标 + 应用名 + 正文，右侧是“设备 时间”。 */
 @Composable
 private fun MessageRow(item: FlowMessage, onCopy: (String) -> Unit) {
-    val clipboard = item.kind == FlowKind.CLIPBOARD
     Row(
         Modifier.fillMaxWidth().clickable { if (item.body.isNotBlank()) onCopy(item.body) }
-            .padding(vertical = if (clipboard) 3.dp else 7.dp),
+            .padding(vertical = 6.dp),
         verticalAlignment = Alignment.Top,
     ) {
         SourceIcon(item)
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    appLabel(item), fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                    appLabel(item), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
-                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    "· ${item.sourceName.ifBlank { "未知设备" }}", fontSize = 10.5.sp, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
-                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.88f),
                 )
                 Spacer(Modifier.weight(1f))
-                Text(formatTime(item.occurredAt), fontSize = 10.sp,
-                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.32f))
-            }
-            Spacer(Modifier.height(3.dp))
-            if (clipboard) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.ContentPaste, null, Modifier.size(12.dp),
-                        tint = MiuixTheme.colorScheme.primary.copy(alpha = 0.7f))
-                    Spacer(Modifier.width(4.dp))
-                    Text(item.body, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f))
-                }
-            } else {
                 Text(
-                    item.body.ifBlank { item.title }, fontSize = 14.sp, lineHeight = 20.sp,
-                    maxLines = if (item.kind == FlowKind.SMS) 6 else 4, overflow = TextOverflow.Ellipsis,
-                    color = MiuixTheme.colorScheme.onSurface,
+                    metaText(item), fontSize = 10.sp, maxLines = 1,
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.3f),
+                    modifier = Modifier.padding(start = 8.dp),
                 )
             }
+            Spacer(Modifier.height(3.dp))
+            Text(
+                item.body.ifBlank { item.title }, fontSize = 14.5.sp, lineHeight = 21.sp,
+                maxLines = if (item.kind == FlowKind.SMS) 6 else 4, overflow = TextOverflow.Ellipsis,
+                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.92f),
+            )
         }
     }
 }
 
-/** 自己发出的文字：右侧气泡。 */
+/** 自己发出的文字：右侧气泡，时间压在气泡右下角。 */
 @Composable
 private fun OwnBubble(item: FlowMessage, onCopy: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.End) {
-        Box(
-            Modifier.widthIn(max = 280.dp)
-                .clip(RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp))
-                .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.14f))
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.End) {
+        Column(
+            Modifier.widthIn(max = 292.dp)
+                .clip(RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp))
+                .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.13f))
                 .clickable { onCopy(item.body) }
-                .padding(horizontal = 13.dp, vertical = 9.dp),
+                .padding(horizontal = 13.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.End,
         ) {
-            Column {
-                Text(item.body, fontSize = 14.sp, lineHeight = 20.sp)
-                Spacer(Modifier.height(3.dp))
-                Text(formatTime(item.occurredAt), Modifier.align(Alignment.End), fontSize = 9.5.sp,
-                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.4f))
-            }
+            Text(
+                item.body, fontSize = 14.5.sp, lineHeight = 21.sp,
+                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.95f),
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                formatTime(item.occurredAt), fontSize = 9.5.sp,
+                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.34f),
+            )
         }
     }
 }
@@ -344,10 +336,10 @@ private fun OwnBubble(item: FlowMessage, onCopy: (String) -> Unit) {
 private fun SourceIcon(item: FlowMessage) {
     val context = LocalContext.current
     val bitmap = remember(item.appPackage, item.icon, item.kind) { iconBitmap(context, item) }
-    Box(Modifier.size(40.dp)) {
+    Box(Modifier.size(42.dp)) {
         Box(
-            Modifier.size(40.dp).clip(RoundedCornerShape(11.dp))
-                .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
+            Modifier.size(42.dp).clip(RoundedCornerShape(12.dp))
+                .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.05f)),
             contentAlignment = Alignment.Center,
         ) {
             if (bitmap != null) {
@@ -358,18 +350,16 @@ private fun SourceIcon(item: FlowMessage) {
                     FlowKind.CLIPBOARD -> Icons.Filled.ContentPaste
                     else -> Icons.Filled.Notifications
                 }
-                Icon(fallback, null, Modifier.size(20.dp), tint = MiuixTheme.colorScheme.primary.copy(alpha = 0.85f))
+                Icon(fallback, null, Modifier.size(21.dp), tint = MiuixTheme.colorScheme.primary.copy(alpha = 0.8f))
             }
         }
-        // 设备角标：一眼看出这条是哪个设备来的。
+        // 设备标识：右下一个小圆点，比压一块手机图标干净。
         Box(
-            Modifier.align(Alignment.BottomEnd).size(15.dp)
+            Modifier.align(Alignment.BottomEnd).size(11.dp)
                 .background(MiuixTheme.colorScheme.surface, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.size(13.dp).background(deviceColor(item.sourceDeviceId), CircleShape), contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.Smartphone, item.sourceName, Modifier.size(8.dp), tint = Color.White)
-            }
+            Box(Modifier.size(8.dp).background(deviceColor(item.sourceDeviceId), CircleShape))
         }
     }
 }
@@ -386,6 +376,13 @@ private fun appLabel(item: FlowMessage): String = when (item.kind) {
     FlowKind.APP_NOTIFICATION -> item.title.ifBlank { "应用通知" }
     FlowKind.CLIPBOARD -> "剪贴板"
     FlowKind.USER_TEXT -> item.sourceName.ifBlank { "设备" }
+}
+
+/** 右上角元信息：设备名在前、时间在后，整体只有 10sp，不再挤标题。 */
+private fun metaText(item: FlowMessage): String {
+    val device = item.sourceName.ifBlank { "未知设备" }
+    val short = if (device.length > 12) device.take(11) + "…" else device
+    return "$short  ${formatTime(item.occurredAt)}"
 }
 
 private val devicePalette = listOf(
