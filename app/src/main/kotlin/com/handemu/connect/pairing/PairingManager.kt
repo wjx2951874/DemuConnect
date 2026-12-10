@@ -582,12 +582,25 @@ class PairingManager(
             runCatching { socket.close() }
             return
         }
-        // 角色按 id 固定：小的一端发 LINK_HELLO，大的一端应合，
-        // 这样即使两端同时连上来也能走同一套握手。
-        if (identity.id < stored.id) {
+        relayHandshake(socket, stored.id)
+    }
+
+    /**
+     * 中继链路的角色只按 id 决定，与「谁发起配对」无关：
+     * id 小的一端发 LINK_HELLO，大的一端读。
+     * 之前发起方和被 EVENT WAIT 叫起来的一方各自按自己的角色走，
+     * 结果两端都在等对方说话，链路永远建不起来（界面就是「在线·待连接」）。
+     */
+    private suspend fun relayHandshake(socket: Socket, peerId: String) {
+        val stored = store.load().firstOrNull { it.id == peerId }
+        if (stored == null) {
+            runCatching { socket.close() }
+            return
+        }
+        if (identity.id < peerId) {
             linkOver(socket, stored, 0, null)
         } else {
-            acceptRelayLink(stored.id, socket)
+            acceptRelayLink(peerId, socket)
         }
     }
 
@@ -751,7 +764,8 @@ class PairingManager(
         markRelay(socket)
         if (tag == RelayClient.LINK_TAG) {
             _relayReachable.update { it + peerId }
-            acceptRelayLink(peerId, socket)
+            statusOf(peerId, "中继已上线，正在建立链路")
+            relayHandshake(socket, peerId)
         } else {
             handleTunnelData(peerId, socket)
         }
