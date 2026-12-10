@@ -105,6 +105,7 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 import com.handemu.connect.ui.DemuBottomSheet
 import com.handemu.connect.ui.DevicesScreen
+import com.handemu.connect.ui.DiagnosticsScreen
 import com.handemu.connect.ui.ScreenControlScreen
 import com.handemu.connect.ui.DeviceDetailScreen
 import com.handemu.connect.ui.PairingScreen
@@ -206,6 +207,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     val linkStatus by pairing.linkStatus.collectAsState()
     val selfRelay by pairing.selfRelay.collectAsState()
     val p2pInfo by pairing.p2pInfo.collectAsState()
+    val diagnostics by pairing.diagnostics.collectAsState()
     val fileTransfers by app.transfers.transfers.collectAsState()
     val incomingFile by app.transfers.incoming.collectAsState()
     val smsMessages by app.smsSync.messages.collectAsState()
@@ -370,7 +372,13 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                     // 页面里的 verticalScroll 会把滚动量派发到这里。
                     .nestedScroll(topBarScroll.nestedScrollConnection)
             ) {
-                if (detail == "账户登录") {
+                if (detail == "诊断") {
+                    DiagnosticsScreen(
+                        events = diagnostics,
+                        localHint = pairing.localHint(),
+                        onBack = { detail = "已配对设备" },
+                    )
+                } else if (detail == "账户登录") {
                     AccountScreen(account = account, onBack = { detail = null })
                 } else if (detail == "添加设备") {
                     PairingScreen(manager = pairing, onBack = { detail = null })
@@ -392,6 +400,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         onSendFile = { peer, uri -> app.transfers.sendFile(peer.id, uri) },
                         onOpenScreen = { peer -> detail = SCREEN_PREFIX + peer.id },
                         onPlanned = { name -> Toast.makeText(context, "「$name」正在开发中", Toast.LENGTH_SHORT).show() },
+                        onOpenDiagnostics = { detail = "诊断" },
                     )
                 } else if (detail != null && detail!!.startsWith(SCREEN_PREFIX)) {
                     val peerId = detail!!.removePrefix(SCREEN_PREFIX)

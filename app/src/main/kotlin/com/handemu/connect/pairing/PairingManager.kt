@@ -98,7 +98,24 @@ class PairingManager(
     /** 连接尝试留痕：每一步都必须留下结果，不允许静默跳过。 */
     private val _trace = MutableStateFlow<List<String>>(emptyList())
     val connectTrace = _trace.asStateFlow()
+    /** 诊断页用的结构化记录：时间、阶段、结果、原因，按设备分组显示。 */
+    data class DiagEvent(
+        val at: Long,
+        val peerId: String,
+        val peerName: String,
+        val step: String,
+        val result: String,
+        val reason: String,
+    )
+
+    private val _diag = MutableStateFlow<List<DiagEvent>>(emptyList())
+    val diagnostics = _diag.asStateFlow()
+
     private fun trace(peerId: String, step: String, result: String, reason: String = "") {
+        val name = _peers.value.firstOrNull { it.id == peerId }?.name ?: peerId.take(6)
+        _diag.update {
+            (it + DiagEvent(System.currentTimeMillis(), peerId, name, step, result, reason)).takeLast(400)
+        }
         val line = buildString {
             append(android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis()))
             append(" [").append(step).append("] ").append(result)
@@ -106,6 +123,14 @@ class PairingManager(
         }
         DLog.i(context, "connect[$peerId] $step $result ${reason}")
         _trace.update { (it + line).takeLast(80) }
+    }
+
+    /** 诊断页顶部的本机网络快照。 */
+    fun localHint(): String {
+        val wifi = if (isOnWifi()) "Wi-Fi" else "移动网络"
+        val lan = NetAddresses.lanIPv4().joinToString(", ").ifBlank { "无" }
+        val v6 = NetAddresses.globalIPv6().joinToString(", ").ifBlank { "无" }
+        return "$wifi ｜ 局域网 IPv4: $lan ｜ 公网 IPv6: $v6 ｜ 端口 $serverPort/$serverPort6"
     }
 
     private val _p2pInfo = MutableStateFlow<Map<String, String>>(emptyMap())
