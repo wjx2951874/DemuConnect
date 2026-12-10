@@ -112,6 +112,7 @@ fun DeviceDetailScreen(
                             !connected && relayOnline -> "在线 · 中继待连接"
                             !connected -> "离线"
                             linkMode == LinkMode.Relay -> "在线 · 中继"
+                            linkMode == LinkMode.Turn -> "在线 · UDP 中继"
                             linkMode == LinkMode.Lan -> "在线 · 局域网"
                             else -> "在线"
                         },

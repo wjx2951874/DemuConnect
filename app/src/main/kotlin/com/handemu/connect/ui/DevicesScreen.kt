@@ -170,7 +170,10 @@ fun DevicesScreen(
 /** 链路来源小标签：连的是同一局域网还是走了公网中继。 */
 @Composable
 fun LinkModeBadge(mode: LinkMode, modifier: Modifier = Modifier) {
-    val color = if (mode == LinkMode.Relay) Color(0xFFFF9F0A) else Color(0xFF34C759)
+    val color = when (mode) {
+        LinkMode.Relay, LinkMode.Turn -> Color(0xFFFF9F0A)
+        else -> Color(0xFF34C759)
+    }
     Box(
         modifier
             .background(color.copy(alpha = 0.14f), RoundedCornerShape(6.dp))

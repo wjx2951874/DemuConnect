@@ -143,7 +143,7 @@ fun ScreenControlScreen(
         )
 
         if (state.connected && linkMode != null) {
-            val tint = if (linkMode == LinkMode.Relay) Color(0xFFFF9F0A) else Color(0xFF34C759)
+            val tint = if (linkMode == LinkMode.Relay || linkMode == LinkMode.Turn) Color(0xFFFF9F0A) else Color(0xFF34C759)
             Text(
                 linkMode.label,
                 modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 64.dp)

@@ -441,7 +441,9 @@ class ScreenMirrorManager(
         }
         // 中继链路要绕一圈公网，12 Mbps 根本喂不动，还会在 TCP 里堆出几秒延迟。
         // 这种情况下压到 3 Mbps / 30fps，画面清楚度够用，反应快得多。
-        val relayed = pairing.linkModeOf(session.peerId) == LinkMode.Relay
+        val mode = pairing.linkModeOf(session.peerId)
+        // UDP 中继没有 TCP 的队头阻塞，可以比 TCP 中继多给一点码率
+        val relayed = mode == LinkMode.Relay || mode == LinkMode.Turn
         val bitRate = if (relayed) 3_000_000 else 10_000_000
         val maxFps = if (relayed) 30 else 60
         val serverCommand = "CLASSPATH='$path' app_process -Djava.io.tmpdir=/data/local/tmp / " +

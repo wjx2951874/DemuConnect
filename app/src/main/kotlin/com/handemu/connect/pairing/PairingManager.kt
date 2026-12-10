@@ -46,6 +46,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 enum class LinkMode(val label: String) {
     Lan("局域网"),
     P2p("直连"),
+    Turn("UDP 中继"),
     Relay("中继"),
 }
 
@@ -856,7 +857,7 @@ class PairingManager(
         _linkModes.value = links.mapValues { (_, session) ->
             when {
                 p2pSockets.contains(session.socket) -> LinkMode.P2p
-                turnSockets.contains(session.socket) -> LinkMode.Relay
+                turnSockets.contains(session.socket) -> LinkMode.Turn
                 isTunneled(session.socket) -> LinkMode.Relay
                 else -> LinkMode.Lan
             }
@@ -986,7 +987,14 @@ class PairingManager(
                             ),
                         )
                     }
-                    if (links[peer.id] != null && _linkModes.value[peer.id] == LinkMode.Relay &&
+                    if (links[peer.id] != null && tunnels[peer.id] == null &&
+                        System.currentTimeMillis() - (p2pAttempts[peer.id] ?: 0L) > 45_000
+                    ) {
+                        p2pAttempts[peer.id] = System.currentTimeMillis()
+                        runP2pProbe(peer.id)
+                    }
+                    if (links[peer.id] != null &&
+                        (_linkModes.value[peer.id] == LinkMode.Relay || _linkModes.value[peer.id] == LinkMode.Turn) &&
                         tunnels[peer.id] == null &&
                         System.currentTimeMillis() - (turnAttempts[peer.id] ?: 0L) > 20_000
                     ) {
@@ -1085,6 +1093,7 @@ class PairingManager(
     /** 打洞成功后的 UDP 隧道：真实数据通道，不再绕服务器。 */
     private val tunnels = ConcurrentHashMap<String, UdpTunnel>()
     private val turnAttempts = ConcurrentHashMap<String, Long>()
+    private val p2pAttempts = ConcurrentHashMap<String, Long>()
     private val turnSockets: MutableSet<Socket> =
         java.util.Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
     private val p2pSockets: MutableSet<Socket> =

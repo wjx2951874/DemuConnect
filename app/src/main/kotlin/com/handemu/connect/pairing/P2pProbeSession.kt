@@ -33,6 +33,20 @@ class P2pProbeSession(socketCount: Int = 3) : AutoCloseable {
         runCatching { DatagramSocket() }.getOrNull()
     }.filterNotNull()
 
+    /**
+     * IPv6 必须单独开一条 socket：上面那些是 IPv4 的，发不到 v6 地址上。
+     * 之前把 v4 socket 的端口当成 v6 候选发出去，对方朝公网 IPv6 打过来必然石沉大海。
+     */
+    private val v6Sockets: List<DatagramSocket> = if (NetAddresses.globalIPv6().isEmpty()) {
+        emptyList()
+    } else {
+        runCatching {
+            listOf(DatagramSocket(0, InetAddress.getByName("::")))
+        }.getOrDefault(emptyList())
+    }
+
+    private fun allSockets(): List<DatagramSocket> = sockets + v6Sockets
+
     /** 每个 socket 在服务器眼里长什么样，返回 "ip:port"。 */
     fun publicEndpoints(timeoutMs: Int = 2_500): List<String> {
         val payload = "DEMU1 probe\n".toByteArray()
@@ -67,7 +81,7 @@ class P2pProbeSession(socketCount: Int = 3) : AutoCloseable {
 
     /** 公网 IPv6 候选：两端都有的话基本等于直连，不用打洞。 */
     fun v6Candidates(): List<String> =
-        sockets.flatMap { socket -> NetAddresses.globalIPv6().map { "[$it]:${socket.localPort}" } }.distinct()
+        v6Sockets.flatMap { socket -> NetAddresses.globalIPv6().map { "[$it]:${socket.localPort}" } }.distinct()
 
     /**
      * 同时向对方候选发探针，收到对方探针立刻原地回包——
@@ -80,7 +94,8 @@ class P2pProbeSession(socketCount: Int = 3) : AutoCloseable {
             val port = portText.toIntOrNull() ?: return@mapNotNull null
             if (host.isBlank() || port <= 0) null else host to port
         }
-        if (parsed.isEmpty() || sockets.isEmpty()) return Result(null, false, 0)
+        val pool = allSockets()
+        if (parsed.isEmpty() || pool.isEmpty()) return Result(null, false, 0)
 
         val payload = "DEMU1 punch $selfTag".toByteArray()
         val replyPayload = "DEMU1 punched $selfTag".toByteArray()
@@ -89,7 +104,7 @@ class P2pProbeSession(socketCount: Int = 3) : AutoCloseable {
 
         repeat(rounds) {
             parsed.forEach { (host, port) ->
-                sockets.forEach { socket ->
+                pool.forEach { socket ->
                     runCatching {
                         socket.send(
                             DatagramPacket(payload, payload.size, InetAddress.getByName(host), port),
@@ -100,10 +115,10 @@ class P2pProbeSession(socketCount: Int = 3) : AutoCloseable {
             val deadline = System.currentTimeMillis() + gapMs
             // 每个 socket 只等很短一下就轮询下一个：之前按整段时间阻塞在第一个 socket 上，
             // 回包落在别的端口时会被整整一轮漏掉。
-            sockets.forEach { it.soTimeout = 30 }
+            pool.forEach { it.soTimeout = 30 }
             while (System.currentTimeMillis() < deadline) {
                 var gotSomething = false
-                sockets.forEach { socket ->
+                pool.forEach { socket ->
                     val packet = DatagramPacket(buffer, buffer.size)
                     val got = runCatching { socket.receive(packet); true }.getOrDefault(false)
                     if (!got) return@forEach
@@ -132,7 +147,7 @@ class P2pProbeSession(socketCount: Int = 3) : AutoCloseable {
     }
 
     override fun close() {
-        sockets.forEach { socket ->
+        allSockets().forEach { socket ->
             // 被隧道接管的那条要继续用，不能关
             if (handedOff && socket === winner) return@forEach
             runCatching { socket.close() }
