@@ -19,6 +19,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use iroh::endpoint::{presets, Connection, RecvStream, SendStream};
 use iroh::{Endpoint, EndpointAddr, SecretKey};
+use iroh_mdns_address_lookup::MdnsAddressLookup;
 use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jboolean, jbyteArray, jint, jlong, jstring};
 use jni::JNIEnv;
@@ -155,6 +156,13 @@ fn start_endpoint(seed_hex: &str) -> Option<String> {
         Endpoint::builder(presets::N0)
             .secret_key(key)
             .alpns(vec![ALPN.to_vec()])
+            // mDNS 局域网发现必须挂在 builder 上：它的 build 内部要拿 tokio 句柄，
+            // 在运行时外面调用会直接 panic。挂这里由 iroh 在 bind 过程中完成。
+            .address_lookup(
+                MdnsAddressLookup::builder()
+                    .service_name("demuconnect")
+                    .discovery_cadence(std::time::Duration::from_secs(30)),
+            )
             .bind()
             .await
     });
