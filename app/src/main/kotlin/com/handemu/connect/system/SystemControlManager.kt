@@ -51,6 +51,8 @@ class SystemControlManager(
         /** 蜂窝数据是否真的连着（telephony 状态，不是用户偏好）。 */
         val dataActive: Boolean? = null,
         val wifiList: List<WifiNet> = emptyList(),
+        /** 移动数据的原始读数，只用来排查 ROM 差异。 */
+        val dataDebug: String = "",
     )
 
     /** 一条可连的 Wi-Fi。saved 表示对方已保存过（可免密直连）。 */
@@ -214,7 +216,8 @@ class SystemControlManager(
             "echo '#rotate'; settings get system accelerometer_rotation",
             "echo '#timeout'; settings get system screen_off_timeout",
             "echo '#wifi'; settings get global wifi_on",
-            "echo '#data'; settings get global mobile_data",
+            // 双卡/定制 ROM 的键名五花八门，索性把 mobile_data 系列全量抓回来自己判断。
+            "echo '#msettings'; settings list global 2>/dev/null | grep -i 'mobile_data' | paste -sd, - || echo -",
             "echo '#bt'; settings get global bluetooth_on",
             "echo '#air'; settings get global airplane_mode_on",
             "echo '#night'; cmd uimode night 2>/dev/null || echo unknown",
@@ -228,7 +231,9 @@ class SystemControlManager(
             "echo '#wifien'; cmd wifi status 2>/dev/null | grep -m1 -o -E 'Wi-Fi is [a-z]+' || echo unknown",
             "echo '#mdata1'; settings get global mobile_data1",
             "echo '#mdata2'; settings get global mobile_data2",
-            "echo '#tele'; dumpsys telephony.registry 2>/dev/null | grep -m1 -o 'mDataConnectionState=[0-9-]*' || echo unknown",
+            "echo '#tele'; dumpsys telephony.registry 2>/dev/null | grep -m1 -o 'mDataConnectionState=[0-9-]*' || echo -",
+            "echo '#ipdata'; ip -4 addr 2>/dev/null | grep -m1 -E 'inet [0-9.]+/[0-9]+ .*(rmnet|ccmni|pdp|wwan)' || echo -",
+            "echo '#conn'; dumpsys connectivity 2>/dev/null | grep -m1 -o 'MOBILE' || echo -",
             "echo '#end'",
         ).joinToString("; ")
 
@@ -265,20 +270,41 @@ class SystemControlManager(
 
         val nightLine = section("night")?.lowercase()
 
-        // 双卡机型：真正的开关在 mobile_data1 / mobile_data2，只看 mobile_data 会误报「已关闭」。
-        val dataFlags = listOf(flag("data"), flag("mdata1"), flag("mdata2"))
-        val mobileData = if (dataFlags.all { it == null }) null else dataFlags.any { it == true }
+        // 双卡/定制 ROM：mobile_data、mobile_data1、mobile_data2 … 谁是 1 都算开着。
+        val dataPairs = section("msettings")
+            ?.split(",")
+            ?.mapNotNull { item ->
+                val key = item.substringBefore("=").trim()
+                val value = item.substringAfter("=", "").trim().toIntOrNull()
+                if (key.isBlank() || value == null) null else key to value
+            }
+            .orEmpty()
+        val prefKnown = dataPairs.isNotEmpty()
+        val prefOn = dataPairs.any { it.second == 1 }
+
+        val teleOn = section("tele")?.substringAfter("=", "")?.trim()?.toIntOrNull()?.let { it in 1..3 }
+            ?: false
+        val ipData = section("ipdata")
+        val mobileConnected = teleOn || ipData != null || section("conn") != null
+
+        // 偏好值优先；读不到偏好时退一步按「是否真有蜂窝连接」判断，绝不再硬报关闭。
+        val mobileData = when {
+            prefKnown -> prefOn
+            mobileConnected -> true
+            else -> null
+        }
+        val dataDebug = buildString {
+            if (prefKnown) append(dataPairs.joinToString(" ") { "${it.first}=${it.second}" }) else append("settings 无记录")
+            append(" · tele=").append(section("tele") ?: "—")
+            append(" · ip=").append(if (ipData != null) "有" else "无")
+        }
 
         val wifiEnabled = when (val line = section("wifien")?.lowercase()) {
             null -> null
             else -> line.contains("enabled") && !line.contains("disabled") && !line.contains("unknown")
         }
 
-        val dataActive = section("tele")
-            ?.substringAfter("=", "")
-            ?.trim()
-            ?.toIntOrNull()
-            ?.let { it == 2 || it == 1 }
+        val dataActive = mobileConnected
 
         return SysState(
             dnd = flag("dnd") ?: false,
@@ -301,6 +327,7 @@ class SystemControlManager(
             wifiEnabled = wifiEnabled,
             dataActive = dataActive,
             wifiList = readWifiList(),
+            dataDebug = dataDebug,
             location = section("location")?.toIntOrNull()?.let { it != 0 },
             volume = volumeMatch?.groupValues?.get(1)?.toIntOrNull(),
             volumeMax = volumeMatch?.groupValues?.get(3)?.toIntOrNull(),
@@ -369,6 +396,7 @@ class SystemControlManager(
             ssid = optText("ssid"),
             wifiEnabled = optFlag("wifien"),
             dataActive = optFlag("dataActive"),
+            dataDebug = message.optString("dataDebug"),
             wifiList = parseWifiList(message.optJSONArray("wifiList")),
             ip = optText("ip"),
             foreground = optText("fg"),
@@ -423,6 +451,7 @@ class SystemControlManager(
                 .put("fg", state.foreground ?: JSONObject.NULL)
                 .put("wifien", state.wifiEnabled ?: JSONObject.NULL)
                 .put("dataActive", state.dataActive ?: JSONObject.NULL)
+                .put("dataDebug", state.dataDebug)
                 .put("wifiList", org.json.JSONArray().also { array ->
                     state.wifiList.forEach { net ->
                         array.put(
@@ -446,6 +475,7 @@ class SystemControlManager(
         val key = message.optString("key")
         val value = message.optInt("value")
         val on = value != 0
+        val before = _ui.value.state?.mobileData
 
         var note = ""
         val command = when (key) {
@@ -520,6 +550,14 @@ class SystemControlManager(
         val result = privilege.exec(command, 12_000)
         DLog.i(context, "sys set $key=$value ok=${result.ok} out=${result.output.take(80)}")
         if (!result.ok && key == "screenshot") note = "截图失败：${result.output.take(60)}"
+
+        if (key == "data") {
+            // 双卡机型 svc data 只切默认卡，切完必须核对，没变就说清楚而不是假装成功。
+            val now = readState()?.mobileData
+            if (now != null && before != null && now == before) {
+                note = "开关没有变化：这张卡可能被运营商或系统策略锁定了数据开关"
+            }
+        }
         replyState(peerId, note)
     }
 }
