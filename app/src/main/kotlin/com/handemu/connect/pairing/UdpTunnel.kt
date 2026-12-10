@@ -34,6 +34,7 @@ class UdpTunnel(
     companion object {
         private const val CMD_PUSH = 1
         private const val CMD_FIN = 2
+        private const val CMD_PING = 3
         private const val HEADER = 10
         private const val MSS = 1000
         private const val WINDOW = 256
@@ -117,9 +118,16 @@ class UdpTunnel(
 
     private fun startTimer() {
         thread(name = "udp-tunnel-timer", isDaemon = true) {
+            var lastPing = 0L
             while (running.get()) {
                 Thread.sleep(RTO_MS / 2)
                 val now = System.currentTimeMillis()
+                // 心跳：NAT 映射一般几十秒就回收，空闲一秒发一个空包把它顶住，
+                // 否则链路一闲，之后任何包都进不来，握手直接超时。
+                if (now - lastPing > 1_000) {
+                    lastPing = now
+                    sendPing()
+                }
                 for ((id, channel) in channels) {
                     if (channel.closed) continue
                     val overdue = channel.sendQueue.entries.filter {
@@ -160,6 +168,11 @@ class UdpTunnel(
             created
         }
 
+        if (cmd == CMD_PING) {
+            lastReceive = System.currentTimeMillis()
+            return
+        }
+
         if (cmd == CMD_FIN) {
             channel.closed = true
             channel.incoming.offer(ByteArray(0))
@@ -197,6 +210,15 @@ class UdpTunnel(
     }
 
     private fun getOrCreate(id: Int): Channel = channels.getOrPut(id) { Channel() }
+
+    private fun sendPing() {
+        val offset = if (relayed) 1 else 0
+        val packet = ByteArray(offset + HEADER)
+        if (relayed) packet[0] = 0x02
+        packet[offset] = CMD_PING.toByte()
+        writeInt(packet, offset + 6, 0)
+        runCatching { socket.send(DatagramPacket(packet, packet.size, remote.address, remote.port)) }
+    }
 
     private fun sendAck(channelId: Int, channel: Channel) {
         val offset = if (relayed) 1 else 0

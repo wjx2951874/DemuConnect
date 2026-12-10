@@ -619,6 +619,7 @@ class PairingManager(
         stored: PairedPeer,
         peerPort: Int,
         peerIp: String?,
+        keepOnFailure: Boolean = false,
     ) {
         try {
             socket.soTimeout = 8_000
@@ -678,7 +679,7 @@ class PairingManager(
             startLink(stored.id, socket, reader, writer, peerPort)
             DLog.i(context, "link established peer=${stored.name} port=$peerPort relay=${peerIp == null}")
         } catch (error: Exception) {
-            runCatching { socket.close() }
+            if (!keepOnFailure) runCatching { socket.close() }
             DLog.i(context, "link handshake failed peer=${stored.name}: ${error.message}")
         }
     }
@@ -804,12 +805,21 @@ class PairingManager(
         p2pSockets.add(linkSocket)
         trace(peerId, "P2P", "隧道就绪", "${remote.address?.hostAddress}:${remote.port}")
         // 角色只按 id 决定，和局域网直连那套一致：小的发 HELLO，大的读。
-        if (identity.id < peerId) {
-            linkOver(linkSocket, stored, 0, null)
-        } else {
-            acceptRelayLink(peerId, linkSocket)
+        // 隧道刚打通时对端可能还没建好，握手会落空，所以给几轮重试，失败也别关这条 socket。
+        repeat(4) { attempt ->
+            if (attempt > 0) delay(400)
+            if (identity.id < peerId) {
+                linkOver(linkSocket, stored, 0, null, keepOnFailure = true)
+            } else {
+                acceptRelayLink(peerId, linkSocket, keepOnFailure = true)
+            }
+            if (links[peerId] != null) {
+                trace(peerId, "P2P", "握手成功", "第 ${attempt + 1} 轮")
+                refreshLinkModes()
+                return
+            }
+            trace(peerId, "P2P", "握手重试", "第 ${attempt + 1} 轮无响应")
         }
-        refreshLinkModes()
     }
 
     /** 局域网链路正常时预建一条空闲中继管道；对端断网时会在这条管上直接开始握手。 */
@@ -971,7 +981,7 @@ class PairingManager(
     }
 
     /** 在中继链路上当应合方：读对方 LINK_HELLO，走与局域网完全一致的校验。 */
-    private suspend fun acceptRelayLink(peerId: String, socket: Socket) {
+    private suspend fun acceptRelayLink(peerId: String, socket: Socket, keepOnFailure: Boolean = false) {
         try {
             socket.soTimeout = 10_000
             val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
@@ -982,7 +992,7 @@ class PairingManager(
             handleLinkIncoming(socket, reader, writer, request)
         } catch (t: Throwable) {
             DLog.i(context, "relay link rejected peer=$peerId: ${t.message}")
-            runCatching { socket.close() }
+            if (!keepOnFailure) runCatching { socket.close() }
         }
     }
 

@@ -431,7 +431,8 @@ class ScreenMirrorManager(
         val scid = String.format("%08x", session.scid)
         val audio = Build.VERSION.SDK_INT >= 30
         val audioParams = if (audio) {
-            "audio=true audio_codec=raw audio_source=output audio_dup=true"
+            // Opus 只要 64 kbps；原来的 raw PCM 是 1.5 Mbps，会把视频码率挤没。
+            "audio=true audio_codec=opus audio_bit_rate=64000 audio_source=output audio_dup=true"
         } else "audio=false"
         // Demu 主动连接 scrcpy 的 LocalServerSocket，因此这里必须是 tunnel_forward=true。
         // 使用固定版本与固定码率，避免双端升级后二进制协议不一致。
