@@ -558,20 +558,25 @@ class PairingManager(
                 }
 
                 // 第二级：公网 IPv6，跨网时没有 NAT，等于免打洞直连。
+                // 这里必须重新读一次设备表：上面几级耗时几百毫秒到几秒，
+                // 期间对方可能刚好把 IPv6 推过来，用旧快照就会误报「还没拿到对方的 IPv6」。
+                val fresh = runCatching {
+                    store.load().firstOrNull { it.id == peer.id }
+                }.getOrNull() ?: peer
                 when {
                     NetAddresses.globalIPv6().isEmpty() -> {
                         trace(peer.id, "IPv6", "跳过", "本机没有公网 IPv6")
                     }
-                    peer.lastIp6.isBlank() -> {
+                    fresh.lastIp6.isBlank() -> {
                         trace(peer.id, "IPv6", "跳过", "还没拿到对方的 IPv6")
                         lastReason = "对方 IPv6 未知"
                     }
-                    peer.lastPort6 <= 0 -> {
+                    fresh.lastPort6 <= 0 -> {
                         trace(peer.id, "IPv6", "跳过", "还没拿到对方的 IPv6 端口")
                         lastReason = "对方 IPv6 端口未知"
                     }
                     else -> {
-                        val target = runCatching { InetAddress.getByName(peer.lastIp6) }.getOrNull()
+                        val target = runCatching { InetAddress.getByName(fresh.lastIp6) }.getOrNull()
                         if (target == null) {
                             trace(peer.id, "IPv6", "跳过", "地址解析失败")
                         } else {
@@ -582,9 +587,9 @@ class PairingManager(
                                         id = peer.id,
                                         name = peer.name,
                                         publicKey = peer.publicKey,
-                                        ip = peer.lastIp,
-                                        port = peer.lastPort,
-                                        port6 = peer.lastPort6,
+                                        ip = fresh.lastIp,
+                                        port = fresh.lastPort,
+                                        port6 = fresh.lastPort6,
                                         address = target,
                                     ),
                                     LinkMode.P2p,
