@@ -45,6 +45,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** 链路走的是局域网直连还是公网中继，用于界面上的小标签。 */
 enum class LinkMode(val label: String) {
     Lan("局域网"),
+    P2p("直连"),
     Relay("中继"),
 }
 
@@ -633,8 +634,10 @@ class PairingManager(
 
             val existing = links[stored.id]
             if (existing != null) {
-                // 中继链路遇到可用的局域网链路时让位：同一路由器下没必要绕香港。
-                val upgrading = !isTunneled(socket) && isTunneled(existing.socket)
+                // 直连（局域网/P2P）遇到中继链路时顶替它；P2P 也能顶替中继，
+                // 但局域网已经是一跳直达，不再被 P2P 换掉，避免来回抖动。
+                val upgrading = isP2p(socket) && isTunneled(existing.socket) ||
+                    (!isTunneled(socket) && isTunneled(existing.socket))
                 if (!upgrading) {
                     runCatching { socket.close() }
                     return
@@ -701,6 +704,7 @@ class PairingManager(
                     result.receivedAny -> "P2P 回包被拦（NAT 受限）"
                     else -> "P2P 打洞失败，需走中继"
                 }
+                if (result.hit != null) establishTunnel(peerId, session)
                 DLog.i(
                     context,
                     "p2p probe peer=$peerId publics=$publics hosts=$hosts v6=$v6 " +
@@ -714,6 +718,36 @@ class PairingManager(
                 p2pSessions.remove(peerId)
             }
         }
+    }
+
+    /**
+     * 打洞成功后，把这条 UDP 通道升格成真正的数据通道。
+     * 为什么不能直接 TCP：IPv6 没有 NAT，但路由器和运营商还有状态防火墙，
+     * 只有先发出去的那个方向被放行，所以必须沿用打洞出来的 UDP。
+     */
+    private suspend fun establishTunnel(peerId: String, session: P2pProbeSession) {
+        val pair = session.takeTunnel() ?: return
+        val stored = store.load().firstOrNull { it.id == peerId } ?: return
+        val (socket, remote) = pair
+        runCatching { socket.soTimeout = 0 }
+        val tunnel = UdpTunnel(socket, remote)
+        tunnels.remove(peerId)?.close()
+        tunnels[peerId] = tunnel
+        tunnel.onNewChannel = { channelId ->
+            scope.launch {
+                runCatching { handleTunnelData(peerId, tunnel.openChannel(channelId)) }
+            }
+        }
+        val linkSocket = tunnel.openChannel(0)
+        p2pSockets.add(linkSocket)
+        trace(peerId, "P2P", "隧道就绪", "${remote.address?.hostAddress}:${remote.port}")
+        // 角色只按 id 决定，和局域网直连那套一致：小的发 HELLO，大的读。
+        if (identity.id < peerId) {
+            linkOver(linkSocket, stored, 0, null)
+        } else {
+            acceptRelayLink(peerId, linkSocket)
+        }
+        refreshLinkModes()
     }
 
     /** 局域网链路正常时预建一条空闲中继管道；对端断网时会在这条管上直接开始握手。 */
@@ -760,6 +794,13 @@ class PairingManager(
         return true
     }
 
+    private val tunnelChannel = java.util.concurrent.atomic.AtomicInteger(2)
+
+    private fun nextTunnelChannel(): Int {
+        val value = tunnelChannel.getAndIncrement()
+        return 2 + (value % 200)
+    }
+
     /** 这条 socket 是否来自中继（此时对端 IP 是服务器地址，不能拿来做地址校验）。 */
     fun isTunneled(socket: Socket): Boolean = relaySockets.contains(socket)
 
@@ -768,9 +809,15 @@ class PairingManager(
 
     private fun refreshLinkModes() {
         _linkModes.value = links.mapValues { (_, session) ->
-            if (isTunneled(session.socket)) LinkMode.Relay else LinkMode.Lan
+            when {
+                p2pSockets.contains(session.socket) -> LinkMode.P2p
+                isTunneled(session.socket) -> LinkMode.Relay
+                else -> LinkMode.Lan
+            }
         }
     }
+
+    private fun isP2p(socket: Socket): Boolean = p2pSockets.contains(socket)
 
     /**
      * 两端都可以发起：服务器按「设备对 + tag」配对，与方向无关，
@@ -868,6 +915,13 @@ class PairingManager(
                         lastSeen.remove(peerId)
                         refreshLinkModes()
                         session.close()
+                    }
+                }
+                tunnels.forEach { (peerId, tunnel) ->
+                    if (!tunnel.isAlive()) {
+                        tunnels.remove(peerId, tunnel)
+                        tunnel.close()
+                        trace(peerId, "P2P", "隧道失效", "30 秒没收到数据")
                     }
                 }
                 store.load().forEach { peer ->
@@ -975,6 +1029,10 @@ class PairingManager(
         }
     }
 
+    /** 打洞成功后的 UDP 隧道：真实数据通道，不再绕服务器。 */
+    private val tunnels = ConcurrentHashMap<String, UdpTunnel>()
+    private val p2pSockets: MutableSet<Socket> =
+        java.util.Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
     private val relayInFlight: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val connectingNow: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private var presenceFailures = 0
@@ -1058,6 +1116,16 @@ class PairingManager(
      * 直连不通再走中继——对上层协议完全透明。
      */
     fun openDataStream(peerId: String, handshake: JSONObject): Socket {
+        // 已经打洞成功：数据也走这条 UDP 隧道，不再绕服务器。
+        val tunnel = tunnels[peerId]?.takeIf { it.isAlive() && _linkModes.value[peerId] == LinkMode.P2p }
+        if (tunnel != null) {
+            val channelId = nextTunnelChannel()
+            val socket = tunnel.openChannel(channelId)
+            socket.soTimeout = 20_000
+            socket.getOutputStream().write((handshake.toString() + "\n").toByteArray())
+            socket.getOutputStream().flush()
+            return socket
+        }
         val endpoint = dataEndpoint(peerId)
         if (endpoint != null) {
             val direct = Socket()
@@ -1227,6 +1295,11 @@ class PairingManager(
     /** 文件数据通道的落点：对端监听地址 + 端口（控制仍走 JSON 长连接）。 */
     fun dataEndpoint(peerId: String): Pair<InetAddress, Int>? {
         val session = links[peerId] ?: return null
+        // P2P 链路没有监听端口，数据走同一条隧道，这里给个占位端口即可。
+        if (_linkModes.value[peerId] == LinkMode.P2p) {
+            val tunnel = tunnels[peerId] ?: return null
+            return tunnel.remoteAddress() to 1
+        }
         if (session.peerPort <= 0) return null
         val address = runCatching { session.socket.inetAddress }.getOrNull() ?: return null
         return address to session.peerPort
