@@ -237,7 +237,7 @@ class ScreenMirrorManager(
         val path = "$directory/scrcpy-server-v$SERVER_VERSION.jar"
         val asset = context.assets.open(ASSET_PATH).use { it.readBytes() }
         val check = privilege.exec("mkdir -p '$directory' && sha256sum '$path'", 10_000)
-        val expected = "e7b407a8e6156f3dd81c59f9c11f3b14e3ca5365498f1acca20f9fce028c5885"
+        val expected = "40a63590cc825550fb2eb647286f7bf3620b1dc449ce017d45f85b66f0ecb7dc"
         if (!check.ok || !check.output.startsWith(expected)) {
             _state.update { it.copy(sharingMessage = "首次使用：正在部署屏幕服务…") }
             val deploy = privilege.openProcess("mkdir -p '$directory' && cat > '$path' && chmod 644 '$path'")
