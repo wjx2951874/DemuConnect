@@ -806,8 +806,8 @@ class PairingManager(
         trace(peerId, "P2P", "隧道就绪", "${remote.address?.hostAddress}:${remote.port}")
         // 角色只按 id 决定，和局域网直连那套一致：小的发 HELLO，大的读。
         // 隧道刚打通时对端可能还没建好，握手会落空，所以给几轮重试，失败也别关这条 socket。
-        repeat(4) { attempt ->
-            if (attempt > 0) delay(400)
+        repeat(30) { attempt ->
+            if (attempt > 0) delay(500)
             if (identity.id < peerId) {
                 linkOver(linkSocket, stored, 0, null, keepOnFailure = true)
             } else {
@@ -818,7 +818,7 @@ class PairingManager(
                 refreshLinkModes()
                 return
             }
-            trace(peerId, "P2P", "握手重试", "第 ${attempt + 1} 轮无响应")
+            if (attempt < 3) trace(peerId, "P2P", "握手重试", "第 ${attempt + 1} 轮无响应")
         }
     }
 
