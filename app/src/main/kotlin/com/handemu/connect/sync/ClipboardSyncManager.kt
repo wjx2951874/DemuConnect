@@ -34,6 +34,10 @@ class ClipboardSyncManager(
     private var lastShizukuHash = ""
     private var shizukuInitialized = false
     private val recentRemoteIds = ArrayDeque<String>()
+    // 内容级去重：同一条文本在窗口期内只广播/应用一次，防止两端互相回声刷屏。
+    private val recentHashes = LinkedHashMap<String, Long>()
+    private var lastAppliedAt = 0L
+    private val dedupeWindow = 10 * 60_000L
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     var cloudSync: ((String) -> Unit)? = null
     var cloudActive: () -> Boolean = { false }
@@ -92,11 +96,15 @@ class ClipboardSyncManager(
     }
 
     fun onLocalClipboard(text: String) {
-        if (!_enabled.value || text.isBlank()) return
+        if (!_enabled.value || isNoise(text)) return
+        // 刚把远端内容写进本机剪贴板时，读回的都是自己写的，别当成新内容再发一遍。
+        if (System.currentTimeMillis() - lastAppliedAt < 3_000L) return
         val hash = hash(text)
         if (hash == lastAppliedHash || hash == lastObservedHash) return
         lastObservedHash = hash
         prefs.edit().putString("last_clipboard_hash", hash).apply()
+        if (seenRecently(hash)) return
+        remember(hash)
         val payload = text.take(32_000)
         pairing.sendToAll(JSONObject()
             .put("type", "CLIPBOARD_SET")
@@ -107,17 +115,41 @@ class ClipboardSyncManager(
 
     /** 局域网与云端共用此入口，eventId 只用于抑制回环，不作为云端明文元数据。 */
     fun applyRemoteClipboard(text: String, eventId: String) {
-        if (!_enabled.value || text.isBlank() || eventId in recentRemoteIds) return
+        if (!_enabled.value || isNoise(text) || eventId in recentRemoteIds) return
+        val hash = hash(text)
+        // 同一段内容多设备/多通道各推一次时，只应用一次；也顺手压住回环。
+        if (seenRecently(hash)) return
+        remember(hash)
         recentRemoteIds.addLast(eventId)
         while (recentRemoteIds.size > 100) recentRemoteIds.removeFirst()
         runCatching {
-            lastAppliedHash = hash(text)
+            lastAppliedAt = System.currentTimeMillis()
+            lastAppliedHash = hash
             lastObservedHash = lastAppliedHash
             lastShizukuHash = lastAppliedHash
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             clipboard.setPrimaryClip(ClipData.newPlainText("Demu 剪贴板", text))
             DLog.i(context, "clipboard applied from account, length=${text.length}")
         }.onFailure { DLog.i(context, "clipboard apply failed: ${it.message}") }
+    }
+
+    /** 输入法、广告 SDK 会往剪贴板里塞单字符或纯空白，这类抖动不该进群聊。 */
+    private fun isNoise(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isBlank()) return true
+        if (trimmed.length < 2) return true
+        return false
+    }
+
+    private fun seenRecently(hash: String): Boolean {
+        val now = System.currentTimeMillis()
+        recentHashes.entries.removeAll { now - it.value > dedupeWindow }
+        return recentHashes.containsKey(hash)
+    }
+
+    private fun remember(hash: String) {
+        recentHashes[hash] = System.currentTimeMillis()
+        while (recentHashes.size > 200) recentHashes.remove(recentHashes.keys.first())
     }
 
     private fun hash(text: String): String = MessageDigest.getInstance("SHA-256")
