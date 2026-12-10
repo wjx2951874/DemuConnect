@@ -60,6 +60,7 @@ fun DeviceDetailScreen(
     info: RemoteDeviceInfo?,
     connected: Boolean,
     linkMode: LinkMode? = null,
+    relayOnline: Boolean = false,
     transfer: FileTransferState?,
     onRequestInfo: () -> Unit,
     onSendFile: (Uri) -> Unit,
@@ -108,6 +109,7 @@ fun DeviceDetailScreen(
                     }
                     Text(
                         when {
+                            !connected && relayOnline -> "在线 · 待连接"
                             !connected -> "离线"
                             linkMode == LinkMode.Relay -> "在线 · 中继"
                             linkMode == LinkMode.Lan -> "在线 · 局域网"

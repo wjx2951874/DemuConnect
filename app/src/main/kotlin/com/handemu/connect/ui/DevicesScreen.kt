@@ -57,6 +57,7 @@ fun DevicesScreen(
     infos: Map<String, RemoteDeviceInfo>,
     connected: Set<String>,
     linkModes: Map<String, LinkMode> = emptyMap(),
+    relayOnline: Set<String> = emptySet(),
     transfers: List<FileTransferState>,
     onAdd: () -> Unit,
     onOpenDetail: (PairedPeer) -> Unit,
@@ -135,8 +136,8 @@ fun DevicesScreen(
                 DeviceCard(
                     peer = peer,
                     info = infos[peer.id],
-                    online = connected.contains(peer.id),
-                    mode = linkModes[peer.id],
+                    online = connected.contains(peer.id) || relayOnline.contains(peer.id),
+                    mode = linkModes[peer.id] ?: if (relayOnline.contains(peer.id)) LinkMode.Relay else null,
                     transfer = transfers.lastOrNull { it.peerId == peer.id },
                     onOpen = { onOpenDetail(peer) },
                     onSendFile = {

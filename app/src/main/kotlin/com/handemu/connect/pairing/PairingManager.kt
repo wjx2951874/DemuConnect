@@ -183,22 +183,8 @@ class PairingManager(
             delay(300)
             startNsd()
             delay(700)
-            // 上次地址兜底：即使暂时没收到广播，也先试一遍已保存的地址。
-            store.load().forEach { peer ->
-                runCatching {
-                    val address = InetAddress.getByName(peer.lastIp)
-                    tryReconnect(
-                        DiscoveredPeer(
-                            id = peer.id,
-                            name = peer.name,
-                            publicKey = peer.publicKey,
-                            ip = peer.lastIp,
-                            port = peer.lastPort,
-                            address = address,
-                        )
-                    )
-                }
-            }
+            // 冷启动就直接连：直连和中继并行，不等广播、不等对方上线事件。
+            store.load().forEach { peer -> runCatching { connectNow(peer) } }
         }
     }
 
@@ -411,6 +397,41 @@ class PairingManager(
         }
     }
 
+    /** 当前是否在 Wi-Fi 上；不在 Wi-Fi 时保存的局域网地址必然失效，直接走中继。 */
+    private fun isOnWifi(): Boolean {
+        val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return true
+        val capabilities = connectivity.getNetworkCapabilities(connectivity.activeNetwork) ?: return false
+        return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
+    /**
+     * 直连和中继一起压：谁先通了算谁的。
+     * 之前是「先等直连 6 秒、失败再中继」，跨网时白等 6 秒，体感就是很慢。
+     */
+    private fun connectNow(peer: PairedPeer) {
+        if (links[peer.id] != null) return
+        if (isOnWifi() && peer.lastIp.isNotBlank()) {
+            scope.launch {
+                val address = runCatching { InetAddress.getByName(peer.lastIp) }.getOrNull()
+                if (address != null && links[peer.id] == null) {
+                    reconnect(
+                        DiscoveredPeer(
+                            id = peer.id,
+                            name = peer.name,
+                            publicKey = peer.publicKey,
+                            ip = peer.lastIp,
+                            port = peer.lastPort,
+                            address = address,
+                        )
+                    )
+                }
+            }
+        }
+        tryRelayLink(peer)
+    }
+
     private fun tryReconnect(peer: DiscoveredPeer) {
         if (links[peer.id] != null) return
         val now = System.currentTimeMillis()
@@ -480,6 +501,10 @@ class PairingManager(
                 error("对方身份校验失败")
             }
 
+            if (links[stored.id] != null) {
+                runCatching { socket.close() }
+                return
+            }
             if (peerIp != null && peerPort > 0) {
                 store.upsert(stored.copy(lastIp = peerIp, lastPort = peerPort))
                 _peers.value = store.load()
@@ -509,14 +534,13 @@ class PairingManager(
     }
 
     /**
-     * 中继推进的前提是两端都主动连服务器，所以只用 id 较小的一端发起，
-     * 另一端靠 presence 推送的 EVENT WAIT 应合，避免两条管道互相错过。
+     * 两端都可以发起：服务器按「设备对 + tag」配对，与方向无关，
+     * 所以同时发起也只会配成一条，不会互相错过。
      */
     private fun tryRelayLink(stored: PairedPeer) {
         if (links[stored.id] != null) return
-        if (identity.id >= stored.id) return
         val now = System.currentTimeMillis()
-        if (now - (relayAttempts[stored.id] ?: 0L) < 8_000) return
+        if (now - (relayAttempts[stored.id] ?: 0L) < 6_000) return
         relayAttempts[stored.id] = now
         scope.launch { relayLink(stored) }
     }
@@ -531,7 +555,33 @@ class PairingManager(
         }
         markRelay(socket)
         _relayReachable.update { it + stored.id }
-        linkOver(socket, stored, 0, null)
+        if (links[stored.id] != null) {
+            runCatching { socket.close() }
+            return
+        }
+        // 角色按 id 固定：小的一端发 LINK_HELLO，大的一端应合，
+        // 这样即使两端同时连上来也能走同一套握手。
+        if (identity.id < stored.id) {
+            linkOver(socket, stored, 0, null)
+        } else {
+            acceptRelayLink(stored.id, socket)
+        }
+    }
+
+    /** 在中继链路上当应合方：读对方 LINK_HELLO，走与局域网完全一致的校验。 */
+    private suspend fun acceptRelayLink(peerId: String, socket: Socket) {
+        try {
+            socket.soTimeout = 10_000
+            val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+            val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream()))
+            val line = reader.readLine() ?: error("中继链路无握手")
+            val request = JSONObject(line)
+            if (request.optString("type") != "LINK_HELLO") error("中继链路握手类型无效")
+            handleLinkIncoming(socket, reader, writer, request)
+        } catch (t: Throwable) {
+            DLog.i(context, "relay link rejected peer=$peerId: ${t.message}")
+            runCatching { socket.close() }
+        }
     }
 
     private fun startRelayPresence() {
@@ -612,19 +662,7 @@ class PairingManager(
         markRelay(socket)
         if (tag == RelayClient.LINK_TAG) {
             _relayReachable.update { it + peerId }
-            try {
-                socket.soTimeout = 10_000
-                val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
-                val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream()))
-                val line = reader.readLine() ?: error("中继链路无握手")
-                val request = JSONObject(line)
-                if (request.optString("type") != "LINK_HELLO") error("中继链路握手类型无效")
-                handleLinkIncoming(socket, reader, writer, request)
-                DLog.i(context, "relay link accepted peer=$peerId")
-            } catch (t: Throwable) {
-                DLog.i(context, "relay link rejected peer=$peerId: ${t.message}")
-                runCatching { socket.close() }
-            }
+            acceptRelayLink(peerId, socket)
         } else {
             handleTunnelData(peerId, socket)
         }
@@ -802,8 +840,15 @@ class PairingManager(
                 if (links[peerId] == null) _connected.update { it - peerId }
                 refreshLinkModes()
                 session.close()
-                if (removed) linkDisconnectedListeners.forEach { listener ->
-                    runCatching { listener(peerId) }
+                if (removed) {
+                    linkDisconnectedListeners.forEach { listener ->
+                        runCatching { listener(peerId) }
+                    }
+                    // 断链常见原因是换了网络，保存的局域网地址随即失效，马上用中继补一次。
+                    scope.launch {
+                        delay(1_200)
+                        store.load().firstOrNull { it.id == peerId }?.let { connectNow(it) }
+                    }
                 }
             }
         }
@@ -872,7 +917,7 @@ class PairingManager(
                                     address = address,
                                 )
                             )
-                            // 不在同一个网络时直连必然失败，这里同时推一次中继。
+                            // 直连和中继同时压，谁先通算谁。
                             relayAttempts.remove(peerId)
                             tryRelayLink(peer)
                         }
