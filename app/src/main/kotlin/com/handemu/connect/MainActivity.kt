@@ -388,6 +388,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         onMute = { app.screen.setMuted(it) },
                         onRetry = { app.screen.reconnectViewer(peerId, peerName) },
                         onStop = { app.screen.stopViewer(); detail = DEVICE_DETAIL_PREFIX + peerId },
+                        onUnlock = { app.screen.unlockWithPin(it) },
                         onBack = { detail = DEVICE_DETAIL_PREFIX + peerId },
                     )
                 } else if (detail != null && detail!!.startsWith(DEVICE_DETAIL_PREFIX)) {
