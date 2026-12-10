@@ -144,12 +144,20 @@ class ScreenMirrorManager(
         val control = session.control
         if (control == null) {
             // 控制通道还没接通（刚进页面、刚重连），正常的 DOWN/UP 全都会丢。
-            // 这里记下落点，抬手时用系统注入补一次，避免“点了完全没反应”。
+            // 抬手时如果通道已经通了就补一对 DOWN/UP，否则用系统注入补一次点击。
             if (action == 0) {
                 pendingTap.set(x.toFloat() to y.toFloat())
             } else if (action == 1) {
                 val pending = pendingTap.getAndSet(null)
-                if (pending != null) fallbackTap(pending.first, pending.second, width, height, "control missing")
+                if (pending != null) {
+                    val late = session.control
+                    if (late != null) {
+                        late.touch(0, pending.first, pending.second, width, height, pointerId)
+                        late.touch(1, x, y, width, height, pointerId)
+                    } else {
+                        fallbackTap(pending.first, pending.second, width, height, "control missing")
+                    }
+                }
             }
             return
         }
@@ -169,6 +177,33 @@ class ScreenMirrorManager(
             _state.update {
                 it.copy(
                     message = if (result.ok) "已用系统注入补发触摸" else "触摸补发失败：${result.output.take(48)}",
+                )
+            }
+        }
+    }
+
+    /** 方向自检：先用系统注入做一次右→左、一次左→右，用来区分“映射反了”还是“注入被系统改写”。 */
+    fun swipeTest() {
+        scope.launch {
+            _state.update { it.copy(message = "正在注入测试滑动…") }
+            val size = deviceSize()
+            if (size == null) {
+                _state.update { it.copy(message = "方向自检失败：读不到屏幕尺寸") }
+                return@launch
+            }
+            val y = size.second / 2
+            val left = 120
+            val right = size.first - 120
+            val command = "input swipe $right $y $left $y 320; sleep 0.8; input swipe $left $y $right $y 320"
+            val result = privilege.exec(command, 15_000)
+            DLog.i(context, "swipe test ok=${result.ok} out=${result.output.take(80)}")
+            _state.update {
+                it.copy(
+                    message = if (result.ok) {
+                        "测试滑动已注入：先右→左，停顿后再左→右"
+                    } else {
+                        "方向自检失败：${result.output.take(60)}"
+                    },
                 )
             }
         }
