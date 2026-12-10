@@ -400,7 +400,10 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         onSendFile = { peer, uri -> app.transfers.sendFile(peer.id, uri) },
                         onOpenScreen = { peer -> detail = SCREEN_PREFIX + peer.id },
                         onPlanned = { name -> Toast.makeText(context, "「$name」正在开发中", Toast.LENGTH_SHORT).show() },
-                        onOpenDiagnostics = { detail = "诊断" },
+                        onOpenDiagnostics = {
+                            Toast.makeText(context, "打开连接诊断", Toast.LENGTH_SHORT).show()
+                            detail = "诊断"
+                        },
                     )
                 } else if (detail != null && detail!!.startsWith(SCREEN_PREFIX)) {
                     val peerId = detail!!.removePrefix(SCREEN_PREFIX)
@@ -445,6 +448,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                                 Toast.makeText(context, hint, Toast.LENGTH_SHORT).show()
                             },
                             onOpenReceived = { path -> app.transfers.openSaved(path) },
+                            onOpenDiagnostics = { detail = "诊断" },
                             onDelete = {
                                 pairing.removePeer(peer.id)
                                 detail = "已配对设备"
