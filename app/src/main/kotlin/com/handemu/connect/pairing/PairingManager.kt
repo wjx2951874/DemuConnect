@@ -635,7 +635,7 @@ class PairingManager(
                 val now = android.os.SystemClock.elapsedRealtime()
                 links.forEach { (peerId, session) ->
                     val seen = lastSeen[peerId] ?: now
-                    if (now - seen > 12_000) {
+                    if (now - seen > 7_000) {
                         DLog.i(context, "link stale, dropping peer=$peerId")
                         links.remove(peerId, session)
                         _connected.update { it - peerId }
@@ -706,7 +706,7 @@ class PairingManager(
                     val active = presence
                     pingJob = launch {
                         while (isActive) {
-                            delay(15_000)
+                            delay(8_000)
                             runCatching { active.ping() }
                         }
                     }
@@ -920,7 +920,7 @@ class PairingManager(
             try {
                 var ticks = 0
                 while (isActive) {
-                    delay(6_000)
+                    delay(3_000)
                     session.send(JSONObject().put("type", "PING"))
                     // 电量、网络这类信息按 30 秒拉一次就够，心跳本身要快。
                     if (++ticks % 5 == 0) session.send(JSONObject().put("type", "INFO_REQ"))

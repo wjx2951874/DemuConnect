@@ -31,7 +31,7 @@ import (
 
 const (
 	maxLineBytes = 512
-	presenceTTL  = 45 * time.Second
+	presenceTTL  = 20 * time.Second
 	pairTimeout  = 20 * time.Second
 )
 
@@ -46,8 +46,9 @@ type waiter struct {
 
 // presenceWriter 保证同一条 presence 连接上不会有两条消息交织写入。
 type presenceWriter struct {
-	mu   sync.Mutex
-	conn net.Conn
+	mu         sync.Mutex
+	conn       net.Conn
+	superseded bool
 }
 
 func (w *presenceWriter) send(line string) {
@@ -273,6 +274,12 @@ func (r *relay) handlePresence(conn net.Conn, reader *bufio.Reader, selfID, peer
 	now := time.Now()
 
 	r.mu.Lock()
+	if old, ok := r.presenceC[selfID]; ok && old != nil {
+		// 同 id 换网络重连（Wi-Fi→4G）：旧连接还挂着但已经死了，
+		// 直接顶掉，并且不让它退出时广播“下线”，否则界面会闪一下离线。
+		old.superseded = true
+		_ = old.conn.Close()
+	}
 	r.presence[selfID] = now
 	r.presenceC[selfID] = writer
 	online := false
@@ -322,7 +329,9 @@ func (r *relay) handlePresence(conn net.Conn, reader *bufio.Reader, selfID, peer
 			r.mu.Lock()
 			delete(r.presence, selfID)
 			r.dropPresence(selfID, writer)
-			r.broadcastOffline(selfID)
+			if !writer.superseded {
+				r.broadcastOffline(selfID)
+			}
 			r.mu.Unlock()
 			_ = conn.Close()
 			return
@@ -338,7 +347,9 @@ func (r *relay) handlePresence(conn net.Conn, reader *bufio.Reader, selfID, peer
 			r.mu.Lock()
 			delete(r.presence, selfID)
 			r.dropPresence(selfID, writer)
-			r.broadcastOffline(selfID)
+			if !writer.superseded {
+				r.broadcastOffline(selfID)
+			}
 			r.mu.Unlock()
 			_ = conn.Close()
 			return
