@@ -115,7 +115,14 @@ func (r *relay) janitor() {
 	}
 }
 
-func key(id, tag string) string { return id + "|" + tag }
+// 通道键与方向无关：只要两端是同一对设备、同一个 tag，就配成一条管道。
+// 这样两端可以同时发起，不会出现各自在等对方、谁也不配上的死锁。
+func key(a, b, tag string) string {
+	if a > b {
+		a, b = b, a
+	}
+	return a + "|" + b + "|" + tag
+}
 
 // notify 必须在持有 r.mu 时调用。
 func (r *relay) notify(to, line string) {
@@ -203,8 +210,9 @@ func readLine(reader *bufio.Reader) (string, error) {
 }
 
 func (r *relay) handlePair(conn net.Conn, reader *bufio.Reader, selfID, peerID, tag string) {
-	selfKey := key(selfID, tag)
-	peerKey := key(peerID, tag)
+	// 两个方向算出来是同一个键，所以后到的一方会直接配上前一方。
+	selfKey := key(selfID, peerID, tag)
+	peerKey := selfKey
 
 	r.mu.Lock()
 	// 同一设备同一 tag 的旧连接（客户端重试）先清掉，避免配到已死的 socket。
@@ -266,7 +274,7 @@ func (r *relay) handlePresence(conn net.Conn, reader *bufio.Reader, selfID, peer
 		if seen, ok := r.presence[peerID]; ok && now.Sub(seen) < presenceTTL {
 			online = true
 		}
-		if _, ok := r.waiting[key(peerID, "link")]; ok {
+		if _, ok := r.waiting[key(selfID, peerID, "link")]; ok {
 			online = true
 		}
 	}
@@ -276,6 +284,13 @@ func (r *relay) handlePresence(conn net.Conn, reader *bufio.Reader, selfID, peer
 			go c.send("EVENT ONLINE " + selfID)
 		}
 	}
+	// 本机是刚连上的，把当前在线的其它设备补报给它，否则要等对方重新登记才知道。
+	onlineIDs := make([]string, 0, len(r.presenceC))
+	for id := range r.presenceC {
+		if id != selfID {
+			onlineIDs = append(onlineIDs, id)
+		}
+	}
 	// 已经有通道在等我，登录时补一条，避免错过登录前的 EVENT WAIT。
 	for _, w := range r.waiting {
 		if w != nil && w.peerID == selfID {
@@ -283,6 +298,10 @@ func (r *relay) handlePresence(conn net.Conn, reader *bufio.Reader, selfID, peer
 		}
 	}
 	r.mu.Unlock()
+
+	for _, id := range onlineIDs {
+		go writer.send("EVENT ONLINE " + id)
+	}
 
 	if online {
 		writeLine(conn, "PEER 1")
