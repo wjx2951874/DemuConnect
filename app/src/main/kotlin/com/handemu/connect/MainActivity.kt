@@ -163,6 +163,9 @@ private val bottomTabs = listOf(
 private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Unit) {
     var tab by remember { mutableIntStateOf(0) }
     var detail by remember { mutableStateOf<String?>(null) }
+    // 「更多」面板针对哪台设备。必须声明在这个 Composable 里：
+    // 设备详情页和底部面板都在这个作用域内用它。
+    var moreFor by remember { mutableStateOf<PairedPeer?>(null) }
     // Android 13 以下没有“柔光玻璃”选项，默认走“默认”导航。
     var barMode by remember { mutableIntStateOf(if (Build.VERSION.SDK_INT >= 33) BAR_GLASS else BAR_DEFAULT) }
     val context = LocalContext.current.applicationContext
@@ -408,6 +411,14 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         onOpenSms = { detail = "短信同步" },
                         onSendFile = { peer, uri -> app.transfers.sendFile(peer.id, uri) },
                         onOpenScreen = { peer -> detail = SCREEN_PREFIX + peer.id },
+                        onPlanned = { name ->
+                            val hint = if (privilegeState.anyReady) {
+                                "「$name」正在开发中"
+                            } else {
+                                "「$name」需要先开启 Shizuku 或 Root（设置 · 高级权限）"
+                            }
+                            Toast.makeText(context, hint, Toast.LENGTH_SHORT).show()
+                        },
                     )
                 } else if (detail != null && detail!!.startsWith(SCREEN_PREFIX)) {
                     val peerId = detail!!.removePrefix(SCREEN_PREFIX)
@@ -1073,7 +1084,6 @@ private fun SettingsPage(
     var updateInfo by remember { mutableStateOf<com.handemu.connect.updater.UpdateInfo?>(null) }
     var checkingUpdate by remember { mutableStateOf(false) }
     var showUpdateSheet by remember { mutableStateOf(false) }
-    var moreFor by remember { mutableStateOf<PairedPeer?>(null) }
     var downloading by remember { mutableStateOf(false) }
     var downloadPct by remember { mutableIntStateOf(0) }
     var updateReadyFile by remember { mutableStateOf<java.io.File?>(null) }
