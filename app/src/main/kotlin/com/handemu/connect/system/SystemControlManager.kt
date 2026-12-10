@@ -53,6 +53,10 @@ class SystemControlManager(
         val wifiList: List<WifiNet> = emptyList(),
         /** 移动数据的原始读数，只用来排查 ROM 差异。 */
         val dataDebug: String = "",
+        /** 对方设备当前真正用的提权通道（Root / Shizuku），决定哪些项能用。 */
+        val channel: String = "",
+        /** 对方是否有 Root：只有 Root 才能做移动数据、飞行模式这类被 shell 拦住的操作。 */
+        val rootReady: Boolean = false,
     )
 
     /** 一条可连的 Wi-Fi。saved 表示对方已保存过（可免密直连）。 */
@@ -398,6 +402,8 @@ class SystemControlManager(
             wifiEnabled = optFlag("wifien"),
             dataActive = optFlag("dataActive"),
             dataDebug = message.optString("dataDebug"),
+            channel = message.optString("channel"),
+            rootReady = message.optBoolean("root"),
             wifiList = parseWifiList(message.optJSONArray("wifiList")),
             ip = optText("ip"),
             foreground = optText("fg"),
@@ -453,6 +459,8 @@ class SystemControlManager(
                 .put("wifien", state.wifiEnabled ?: JSONObject.NULL)
                 .put("dataActive", state.dataActive ?: JSONObject.NULL)
                 .put("dataDebug", state.dataDebug)
+                .put("channel", privilege.state.value.active?.label ?: "未提权")
+                .put("root", privilege.state.value.rootAvailable)
                 .put("wifiList", org.json.JSONArray().also { array ->
                     state.wifiList.forEach { net ->
                         array.put(
