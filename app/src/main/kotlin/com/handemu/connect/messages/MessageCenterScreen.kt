@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Sms
@@ -48,11 +49,20 @@ private enum class MessageFilter(val label: String) {
     ALL("全部"), SMS("短信"), NOTIFICATION("通知"), CLIPBOARD("剪贴板")
 }
 
-/** 群聊式消息流：一行一条，图标带设备角标，自己的内容靠右。 */
+/** 顶部设备条的一项：谁在线、走哪条链路。 */
+data class DeviceBadge(
+    val id: String,
+    val name: String,
+    val online: Boolean,
+    val link: String,
+)
+
+/** 群聊式消息流：一行一条，图标带设备色点，自己的内容靠右。 */
 @Composable
 fun MessageCenterScreen(
     messages: List<FlowMessage>,
     state: MessageCenterState,
+    devices: List<DeviceBadge> = emptyList(),
     onLogin: () -> Unit,
     onSend: (String) -> Unit,
     onRefresh: () -> Unit,
@@ -61,9 +71,14 @@ fun MessageCenterScreen(
     val context = LocalContext.current
     val copyText: (String) -> Unit = { text -> copyToClipboard(context, text) }
     var filter by remember { mutableStateOf(MessageFilter.ALL) }
+    var deviceFilter by remember { mutableStateOf<String?>(null) }
+    // 验证码短信默认藏原文，点一下才展开；按消息 id 记，滚动回来还保持。
+    val revealed = remember { mutableStateMapOf<String, Boolean>() }
     var draft by remember { mutableStateOf("") }
-    val filtered = remember(messages, filter) {
+    val filtered = remember(messages, filter, deviceFilter) {
         val base = messages.filter {
+            deviceFilter == null || it.sourceDeviceId == deviceFilter
+        }.filter {
             when (filter) {
                 MessageFilter.ALL -> true
                 MessageFilter.SMS -> it.kind == FlowKind.SMS
@@ -105,6 +120,9 @@ fun MessageCenterScreen(
             StatusLine(state, onLogin, onRefresh)
         }
         FilterRow(filter) { filter = it }
+        if (devices.size > 1) {
+            DeviceStrip(devices, deviceFilter) { id -> deviceFilter = if (deviceFilter == id) null else id }
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (!state.loggedIn || filtered.isEmpty()) {
                 EmptyState(state, onLogin)
@@ -122,7 +140,12 @@ fun MessageCenterScreen(
                         when {
                             item.kind == FlowKind.CLIPBOARD -> ClipboardLine(item, copyText)
                             item.kind == FlowKind.USER_TEXT && item.own -> OwnBubble(item, copyText)
-                            else -> MessageRow(item, copyText)
+                            else -> MessageRow(
+                                item = item,
+                                revealed = revealed[item.id] == true,
+                                onToggleReveal = { revealed[item.id] = revealed[item.id] != true },
+                                onCopy = copyText,
+                            )
                         }
                     }
                 }
@@ -247,6 +270,50 @@ private fun DateDivider(timestamp: Long) {
     }
 }
 
+/** 顶部设备条：在线状态 + 当前链路，点一下只看这台设备。 */
+@Composable
+private fun DeviceStrip(devices: List<DeviceBadge>, selected: String?, onSelect: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        devices.forEach { device ->
+            val active = selected == device.id
+            Row(
+                Modifier.clip(RoundedCornerShape(11.dp))
+                    .background(
+                        if (active) MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)
+                        else MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f)
+                    )
+                    .clickable { onSelect(device.id) }
+                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(6.dp).background(
+                        if (device.online) Color(0xFF34C759) else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.22f),
+                        CircleShape,
+                    ),
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    device.name, fontSize = 11.5.sp, maxLines = 1,
+                    color = if (active) MiuixTheme.colorScheme.primary
+                    else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                )
+                if (device.online && device.link.isNotBlank()) {
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        device.link, fontSize = 9.5.sp, maxLines = 1,
+                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                    )
+                }
+            }
+        }
+    }
+}
+
 /** 剪贴板：缩进一行细字，像群聊里的系统提示，不占消息高度。 */
 @Composable
 private fun ClipboardLine(item: FlowMessage, onCopy: (String) -> Unit) {
@@ -273,9 +340,50 @@ private fun ClipboardLine(item: FlowMessage, onCopy: (String) -> Unit) {
     }
 }
 
+/** 验证码卡片：等宽带大字 + 右侧复制键，一眼看清、一下复制。 */
+@Composable
+private fun CodeCard(code: String, onCopy: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f))
+            .padding(start = 13.dp, end = 8.dp, top = 9.dp, bottom = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                "验证码", fontSize = 10.sp, letterSpacing = 0.6.sp,
+                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.42f),
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                code, fontSize = 21.sp, fontWeight = FontWeight.SemiBold,
+                letterSpacing = 3.5.sp,
+                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.95f),
+            )
+        }
+        Box(
+            Modifier.size(36.dp).clip(CircleShape)
+                .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f))
+                .clickable { onCopy(code) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Filled.ContentCopy, "复制验证码", Modifier.size(17.dp),
+                tint = MiuixTheme.colorScheme.primary,
+            )
+        }
+    }
+}
+
 /** 一条消息：应用图标 + 应用名 + 正文，右侧是“设备 时间”。 */
 @Composable
-private fun MessageRow(item: FlowMessage, onCopy: (String) -> Unit) {
+private fun MessageRow(
+    item: FlowMessage,
+    revealed: Boolean,
+    onToggleReveal: () -> Unit,
+    onCopy: (String) -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().clickable { if (item.body.isNotBlank()) onCopy(item.body) }
             .padding(vertical = 6.dp),
@@ -285,6 +393,17 @@ private fun MessageRow(item: FlowMessage, onCopy: (String) -> Unit) {
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (item.kind == FlowKind.SMS) {
+                    Text(
+                        "短信", fontSize = 9.sp,
+                        color = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.10f))
+                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                }
                 Text(
                     appLabel(item), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
@@ -298,11 +417,44 @@ private fun MessageRow(item: FlowMessage, onCopy: (String) -> Unit) {
                 )
             }
             Spacer(Modifier.height(3.dp))
-            Text(
-                item.body.ifBlank { item.title }, fontSize = 14.5.sp, lineHeight = 21.sp,
-                maxLines = if (item.kind == FlowKind.SMS) 6 else 4, overflow = TextOverflow.Ellipsis,
-                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.92f),
-            )
+            val code = codeOf(item)
+            if (code != null && !revealed) {
+                Row(
+                    Modifier.clip(RoundedCornerShape(8.dp))
+                        .clickable { onToggleReveal() }
+                        .padding(vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "原文已隐藏", fontSize = 12.5.sp,
+                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.42f),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "点此显示", fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.primary.copy(alpha = 0.9f),
+                    )
+                }
+            } else {
+                Text(
+                    displayBody(item), fontSize = 14.5.sp, lineHeight = 21.sp,
+                    maxLines = if (item.kind == FlowKind.SMS) 6 else 4, overflow = TextOverflow.Ellipsis,
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.92f),
+                )
+                if (code != null) {
+                    Text(
+                        "收起原文", fontSize = 11.sp,
+                        color = MiuixTheme.colorScheme.primary.copy(alpha = 0.75f),
+                        modifier = Modifier
+                            .clickable { onToggleReveal() }
+                            .padding(top = 4.dp, bottom = 2.dp),
+                    )
+                }
+            }
+            code?.let {
+                Spacer(Modifier.height(9.dp))
+                CodeCard(it, onCopy)
+            }
         }
     }
 }
@@ -372,13 +524,34 @@ private fun iconBitmap(context: Context, item: FlowMessage): androidx.compose.ui
 }
 
 private fun appLabel(item: FlowMessage): String = when (item.kind) {
-    FlowKind.SMS -> item.address.ifBlank { "短信" }
+    FlowKind.SMS -> smsBrand(item.body) ?: item.address.ifBlank { "短信" }
     FlowKind.APP_NOTIFICATION -> item.title.ifBlank { "应用通知" }
     FlowKind.CLIPBOARD -> "剪贴板"
     FlowKind.USER_TEXT -> item.sourceName.ifBlank { "设备" }
 }
 
 /** 右上角元信息：设备名在前、时间在后，整体只有 10sp，不再挤标题。 */
+/** 展开原文时去掉开头重复的【品牌】，品牌已经显示在标题上了。 */
+private fun displayBody(item: FlowMessage): String {
+    val body = item.body.ifBlank { item.title }
+    if (item.kind != FlowKind.SMS) return body
+    return body.replaceFirst(Regex("^\\s*【[^】]{1,12}】\\s*"), "")
+}
+
+/** 短信头部的【品牌】标记，京东、顺丰这类一眼认出来。 */
+private fun smsBrand(body: String): String? =
+    Regex("^\\s*【([^】]{1,12})】").find(body)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
+
+/** 短信里的验证码：4–8 位数字，且上下文提到验证码/校验码这类词。 */
+private fun codeOf(item: FlowMessage): String? {
+    if (item.kind != FlowKind.SMS) return null
+    val body = item.body
+    if (!body.contains("验证码") && !body.contains("校验码") &&
+        !body.contains("动态码") && !body.contains("code", ignoreCase = true)
+    ) return null
+    return Regex("(?<!\\d)(\\d{4,8})(?!\\d)").find(body)?.groupValues?.get(1)
+}
+
 private fun metaText(item: FlowMessage): String {
     val device = item.sourceName.ifBlank { "未知设备" }
     val short = if (device.length > 12) device.take(11) + "…" else device
