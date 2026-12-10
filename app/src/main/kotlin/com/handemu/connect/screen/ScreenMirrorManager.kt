@@ -491,7 +491,36 @@ class ScreenMirrorManager(
             }
             if (source == session) {
                 DLog.i(context, "screen server ended: ${session.serverLog.take(500)}")
-                closeSource(session, "屏幕服务退出：" + session.serverLog.lines().filter { it.isNotBlank() }.takeLast(8).joinToString(" · ").take(1000))
+                // 链路掉了导致 scrcpy 退出时别把共享整个关掉：等链路回来原地重开服务，
+                // 用户看到的是“正在恢复”，而不是必须退出重进。
+                if (pairing.linkModeOf(session.peerId) == null) {
+                    session.sockets.forEach { runCatching { it.close() } }
+                    session.locals.forEach { runCatching { it.close() } }
+                    session.sockets.clear()
+                    session.locals.clear()
+                    session.pending.clear()
+                    _state.update { it.copy(sharingMessage = "网络切换中，等待对方重新接管画面…") }
+                    scope.launch {
+                        repeat(30) {
+                            if (source != session) return@launch
+                            if (pairing.awaitLink(session.peerId, 1_000)) {
+                                DLog.i(context, "screen source restarting after link back")
+                                runCatching { startSource(session) }
+                                return@launch
+                            }
+                        }
+                        closeSource(session, "网络长时间未恢复，共享已停止")
+                    }
+                } else {
+                    closeSource(
+                        session,
+                        "屏幕服务退出：" + session.serverLog.lines()
+                            .filter { it.isNotBlank() }
+                            .takeLast(8)
+                            .joinToString(" · ")
+                            .take(1000),
+                    )
+                }
             }
         }.apply { isDaemon = true; name = "demu-scrcpy-log"; start() }
         DLog.i(context, "screen source started id=${session.id} channel=${session.channel}")
