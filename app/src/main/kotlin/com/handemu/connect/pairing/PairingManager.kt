@@ -1076,6 +1076,21 @@ class PairingManager(
                         tunnels.remove(peerId, tunnel)
                         tunnel.close()
                         trace(peerId, "P2P", "隧道失效", if (carrying) "30 秒没收到数据" else "备用通道 5 分钟无响应")
+                        if (carrying) {
+                            // 隧道死了就是真断了：立刻拆链路、清链路类型，并马上挑别的路重连。
+                            // 以前只丢掉隧道，链路要再挂 15 秒才被判死，期间界面一直显示“直连在线”。
+                            val session = links[peerId]
+                            if (session != null && session.socket is UdpTunnel.TunnelSocket) {
+                                links.remove(peerId, session)
+                                lastSeen.remove(peerId)
+                                _connected.update { it - peerId }
+                                refreshLinkModes()
+                                runCatching { session.close() }
+                                store.load().firstOrNull { it.id == peerId }?.let { peer ->
+                                    scope.launch { runCatching { connectNow(peer) } }
+                                }
+                            }
+                        }
                     }
                 }
                 store.load().forEach { peer ->
@@ -1146,6 +1161,13 @@ class PairingManager(
         links.values.forEach { session -> runCatching { session.close() } }
         links.clear()
         lastSeen.clear()
+        // UDP 隧道和待命中继管道都绑在旧网络上（Wi-Fi → 蜂窝、或换了一张 Wi-Fi），
+        // 留着只会打不通却仍被当成“直连/中继已就绪”，所以一起扔掉重建。
+        tunnels.values.forEach { tunnel -> runCatching { tunnel.close() } }
+        tunnels.clear()
+        standby.values.forEach { socket -> runCatching { socket.close() } }
+        standby.clear()
+        socketModes.clear()
         _connected.value = emptySet()
         refreshLinkModes()
         // presence 也断掉重建，否则中继那边还以为连得上。
@@ -1506,6 +1528,9 @@ class PairingManager(
             DLog.i(context, "send to peer failed peer=$peerId: ${error.message}")
             links.remove(peerId, session)
             if (links[peerId] == null) _connected.update { it - peerId }
+            // 链路已经废了，链路类型必须同步清掉：以前只清 connected，
+            // 界面上就会出现“未连接 + 还写着直连”这种自相矛盾的状态。
+            refreshLinkModes()
             session.close()
             false
         }

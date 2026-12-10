@@ -222,8 +222,12 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     val privilegeState by app.privilege.state.collectAsState()
     val screenState by app.screen.state.collectAsState()
     LaunchedEffect(screenState.sharingMessage) {
-        if (screenState.sharingMessage.isNotBlank()) {
-            Toast.makeText(context, screenState.sharingMessage, Toast.LENGTH_SHORT).show()
+        val text = screenState.sharingMessage
+        if (text.isNotBlank()) {
+            Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+            // 弹完就清空。以前消息一直留在状态里，重进页面 / 任意重组都会再弹一次，
+            // 看起来就像“什么都没做却一直提示连接被关闭”。
+            app.screen.clearSharingMessage()
         }
     }
     LaunchedEffect(Unit) {

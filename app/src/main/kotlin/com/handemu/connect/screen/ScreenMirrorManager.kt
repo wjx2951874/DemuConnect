@@ -320,6 +320,26 @@ class ScreenMirrorManager(
         closeSource(old, "已停止共享")
     }
 
+    /** 提示显示一次就清掉；不然同一条消息会在每次重进页面时再弹一遍。 */
+    fun clearSharingMessage() {
+        _state.update { if (it.sharingMessage.isBlank()) it else it.copy(sharingMessage = "") }
+    }
+
+    /**
+     * 共享结束时的提示要能给人看。
+     * 对端把底层的 EOF（"连接被关闭"）原样带过来时，别直接糊到 Toast 上：
+     * 用户既看不懂，也会以为是自己在操作。
+     */
+    private fun friendlySharingMessage(raw: String): String {
+        val text = raw.trim()
+        if (text.isEmpty()) return "对方已结束观看"
+        val technical = listOf(
+            "连接被关闭", "通道已关闭", "EOF", "Socket", "socket", "Exception",
+            "Broken pipe", "closed", "null", "timeout", "超时",
+        )
+        return if (technical.any { text.contains(it) }) "对方已结束观看" else text.take(60)
+    }
+
     private fun onMessage(peerId: String, message: JSONObject) {
         when (message.optString("type")) {
             "SCREEN_OFFER" -> scope.launch { acceptOffer(peerId, message) }
@@ -723,7 +743,7 @@ class ScreenMirrorManager(
         if (notify) {
             pairing.sendToPeer(session.peerId, JSONObject().put("type", "SCREEN_STOP").put("id", session.id).put("message", message))
         }
-        _state.update { it.copy(sharingPeerId = "", sharingMessage = message) }
+        _state.update { it.copy(sharingPeerId = "", sharingMessage = friendlySharingMessage(message)) }
     }
 
     @Synchronized private fun sourceRefCompareAndClear(session: SourceSession): Boolean {
