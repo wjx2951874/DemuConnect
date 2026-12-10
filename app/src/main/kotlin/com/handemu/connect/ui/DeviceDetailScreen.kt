@@ -92,7 +92,6 @@ fun DeviceDetailScreen(
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onSendFile(uri)
     }
-    val name = peer.name.ifBlank { "Android 设备" }
     val canMirror = connected && peerGrants.contains(PeerPermission.Mirror)
     val canSystem = connected && peerGrants.contains(PeerPermission.SystemControl)
     val canFiles = connected && peerGrants.contains(PeerPermission.Files)
@@ -110,15 +109,8 @@ fun DeviceDetailScreen(
     ) {
         Spacer(Modifier.height(6.dp))
 
-        // 大标题：设备名只在这里出现一次，滚动时自然收起。
-        Text(
-            name,
-            fontSize = 30.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 2.dp),
-        )
+        // 设备名由外层 TopAppBar 的大标题负责（那份会随滚动收起），
+        // 这里不再重复画一遍，否则会出现两行一模一样的设备名。
         Spacer(Modifier.height(3.dp))
         Text(
             listOfNotNull(
