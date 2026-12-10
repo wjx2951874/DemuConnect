@@ -202,6 +202,9 @@ class PairingManager(
         val owner = ownerProvider()
         var changed = false
         devices.forEach { device ->
+            // 云端设备表里可能包含“本机”，把它当配对设备会造成自己连自己：
+            // 局域网连到自己的 IP、中继配对自己被服务器拒（ERR bad-pair）。
+            if (device.id == identity.id) return@forEach
             val existing = store.load().firstOrNull { it.id == device.id }
             if (existing == null) {
                 store.upsert(
@@ -476,6 +479,12 @@ class PairingManager(
      * 之前是「先等直连 6 秒、失败再中继」，跨网时白等 6 秒，体感就是很慢。
      */
     private fun connectNow(peer: PairedPeer) {
+        // 自己是自己的“配对设备”纯属脏数据，连它只会绕圈。
+        if (peer.id == identity.id) {
+            store.remove(peer.id)
+            _peers.value = store.load()
+            return
+        }
         if (links[peer.id] != null) return
         // 同一对端只允许一条在途连接：之前四条路并发抢，链路互相顶掉，
         // 屏幕流跟着一起被打断，看起来就是“卡一下又好了”。

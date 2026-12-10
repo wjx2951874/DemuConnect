@@ -268,6 +268,8 @@ class PeerStore(context: Context) {
                             publicKey = item.getString("public_key"),
                             lastIp = item.optString("last_ip"),
                             lastPort = item.optInt("last_port"),
+                            lastIp6 = item.optString("last_ip6"),
+                            lastPort6 = item.optInt("last_port6"),
                             pairedAt = item.optLong("paired_at"),
                             owner = item.optString("owner", "local"),
                         )
@@ -292,6 +294,8 @@ class PeerStore(context: Context) {
                     .put("public_key", item.publicKey)
                     .put("last_ip", item.lastIp)
                     .put("last_port", item.lastPort)
+                    .put("last_ip6", item.lastIp6)
+                    .put("last_port6", item.lastPort6)
                     .put("paired_at", item.pairedAt)
                     .put("owner", item.owner)
             )
