@@ -214,19 +214,43 @@ class PairingManager(
     fun connectedPeers(): List<String> = links.keys.toList()
 
     /** 对方能不能对我做这件事。只有这个判断有权威性，功能入口和协议拦截都走它。 */
-    fun isAllowed(peerId: String, permission: PeerPermission): Boolean =
-        _grants.value[peerId]?.contains(permission) ?: permission.defaultGranted
+    fun isAllowed(peerId: String, permission: PeerPermission): Boolean {
+        val granted = _grants.value[peerId] ?: PeerPermission.defaults()
+        if (permission !in granted) return false
+        // 前置权限没开时，后置权限一律视为没开：允许「控制」但关了「查看」是自相矛盾的状态。
+        val required = permission.dependsOn ?: return true
+        if (required in granted) return true
+        return required.defaultGranted && _grants.value[peerId] == null
+    }
 
     /** 我能不能对对方做这件事（读对端上报的授权，仅用于界面提示）。 */
-    fun canUse(peerId: String, permission: PeerPermission): Boolean =
-        _peerGrants.value[peerId]?.contains(permission) ?: permission.defaultGranted
+    fun canUse(peerId: String, permission: PeerPermission): Boolean {
+        val granted = _peerGrants.value[peerId] ?: PeerPermission.defaults()
+        if (permission !in granted) return false
+        val required = permission.dependsOn ?: return true
+        if (required in granted) return true
+        // 对端还没上报过授权时按默认值处理，避免刚连接就整片变灰。
+        return _peerGrants.value[peerId] == null && required.defaultGranted
+    }
+
+    /** 关掉某个权限时要连带回收的下游权限。 */
+    private fun dependents(permission: PeerPermission): Set<PeerPermission> =
+        PeerPermission.values().filter { it.dependsOn == permission }.toSet()
 
     fun grantOf(peerId: String): Set<PeerPermission> =
         _grants.value[peerId] ?: PeerPermission.defaults()
 
     fun setAllowed(peerId: String, permission: PeerPermission, allowed: Boolean) {
         val current = grantOf(peerId).toMutableSet()
-        if (allowed) current += permission else current -= permission
+        if (allowed) {
+            // 打开后置权限必须有前置：例如开「远程控制」顺手把「屏幕共享」带上，否则打开了也不生效。
+            permission.dependsOn?.let { current += it }
+            current += permission
+        } else {
+            current -= permission
+            // 关掉前置要连带关掉下游，不允许「不能看但能控制」这种残留状态。
+            dependents(permission).forEach { current -= it }
+        }
         permissions.save(peerId, current)
         _grants.update { it + (peerId to current.toSet()) }
         // 立刻把新授权推给对方：对方界面上的入口要紧跟着变灰/变亮，不能等下次握手。

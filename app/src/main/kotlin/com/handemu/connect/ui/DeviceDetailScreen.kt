@@ -281,6 +281,9 @@ fun DeviceDetailScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                 )
                 PeerPermission.values().forEach { permission ->
+                    // 前置权限没开时，后置项（远程控制）直接置灰：不允许「不能看却能控制」。
+                    val blockedBy = permission.dependsOn?.takeIf { it !in grants }
+                    val enabled = blockedBy == null
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -288,17 +291,23 @@ fun DeviceDetailScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text(permission.title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text(
+                                permission.title,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.4f),
+                            )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                permission.hint,
+                                if (blockedBy != null) "需先开启「${blockedBy.title}」" else permission.hint,
                                 fontSize = 11.sp,
-                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.5f else 0.3f),
                             )
                         }
                         Switch(
                             checked = grants.contains(permission),
                             onCheckedChange = { onGrantChange(permission, it) },
+                            enabled = enabled,
                         )
                     }
                 }

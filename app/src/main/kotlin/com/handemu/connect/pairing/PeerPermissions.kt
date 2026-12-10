@@ -14,12 +14,15 @@ enum class PeerPermission(
     val title: String,
     val hint: String,
     val defaultGranted: Boolean,
+    /** 前置权限：前置没开时这一项既不能生效，也不能单独打开。 */
+    val dependsOn: PeerPermission? = null,
 ) {
     Clipboard("clipboard", "剪贴板同步", "对方复制的内容会写入本机剪贴板", true),
     Messages("messages", "短信同步", "对方可以读取本机的短信与验证码", true),
     Files("files", "文件接收", "对方可以把文件传到本机", true),
     Mirror("mirror", "屏幕共享", "对方可以查看本机屏幕画面", true),
-    Control("control", "远程控制", "对方可以在本机屏幕上点击、滑动、输入文字", false),
+    // 不让他看，却允许他控制是没有意义的：控制必须先能看。
+    Control("control", "远程控制", "对方可以在本机屏幕上点击、滑动、输入文字", false, dependsOn = Mirror),
     SystemControl("system", "控制面板", "对方可以改本机网络开关、勿扰、亮度、音量、旋转，并按导航键", false),
     ;
 
