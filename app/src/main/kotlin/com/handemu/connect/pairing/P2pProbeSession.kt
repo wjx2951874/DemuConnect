@@ -45,19 +45,16 @@ class P2pProbeSession(socketCount: Int = 3) : AutoCloseable {
      * 本机各网卡的 IPv4 地址，必须带上 socket 的真实本地端口，否则对端打不进来。
      */
     fun hostCandidates(): List<String> {
-        val addresses = runCatching {
-            java.net.NetworkInterface.getNetworkInterfaces().toList()
-                .filter { it.isUp && !it.isLoopback }
-                .flatMap { it.inetAddresses.toList() }
-                .filterIsInstance<Inet4Address>()
-                .mapNotNull { it.hostAddress }
-                .filter { !it.startsWith("169.254.") }
-                .distinct()
-        }.getOrDefault(emptyList())
+        // 只用真实局域网地址：Tailscale 的 100.64/10 与 fe80 链路本地地址对别的机器毫无意义。
+        val addresses = NetAddresses.lanIPv4()
         return sockets.flatMap { socket ->
             addresses.map { "$it:${socket.localPort}" }
         }.distinct()
     }
+
+    /** 公网 IPv6 候选：两端都有的话基本等于直连，不用打洞。 */
+    fun v6Candidates(): List<String> =
+        sockets.flatMap { socket -> NetAddresses.globalIPv6().map { "[$it]:${socket.localPort}" } }.distinct()
 
     /**
      * 同时向对方候选发探针，收到对方探针立刻原地回包——
@@ -65,7 +62,7 @@ class P2pProbeSession(socketCount: Int = 3) : AutoCloseable {
      */
     fun punch(targets: List<String>, selfTag: String, rounds: Int = 30, gapMs: Long = 200): Result {
         val parsed = targets.mapNotNull { target ->
-            val host = target.substringBeforeLast(':', "")
+            val host = target.substringBeforeLast(':', "").trim('[', ']')
             val portText = target.substringAfterLast(':', "")
             val port = portText.toIntOrNull() ?: return@mapNotNull null
             if (host.isBlank() || port <= 0) null else host to port
