@@ -246,12 +246,13 @@ pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeRead<'local>(
         let mut recv = entry.recv.lock().await;
         recv.read(&mut buf).await
     });
+    // iroh 的 RecvStream::read 返回 Result<Option<usize>>：None 或 0 都算对端收工。
     match read {
-        Ok(0) | Err(_) => std::ptr::null_mut(),
-        Ok(n) => env
+        Ok(Some(n)) if n > 0 => env
             .byte_array_from_slice(&buf[..n])
             .map(|arr| arr.into_raw())
             .unwrap_or(std::ptr::null_mut()),
+        _ => std::ptr::null_mut(),
     }
 }
 
