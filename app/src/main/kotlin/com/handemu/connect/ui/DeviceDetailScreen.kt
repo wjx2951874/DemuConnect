@@ -69,6 +69,7 @@ fun DeviceDetailScreen(
     onPlanned: (String) -> Unit,
     onOpenReceived: (String) -> Unit,
     onDelete: () -> Unit,
+    onOpenDiagnostics: () -> Unit = {},
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -130,7 +131,19 @@ fun DeviceDetailScreen(
                     )
                 }
 
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(10.dp))
+                // 设备详情里也留一个入口：连接不对劲时第一反应是点进设备看详情。
+                Text(
+                    "连接诊断 ›",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MiuixTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clickable(onClick = onOpenDiagnostics)
+                        .padding(vertical = 6.dp)
+                        .width(92.dp),
+                )
+                Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Tile("发送文件", Icons.Filled.Send, enabled = connected, Modifier.weight(1f)) {
                         picker.launch(arrayOf("*/*"))
