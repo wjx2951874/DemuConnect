@@ -41,6 +41,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** 悬浮胶囊（约 56dp）+ 离底 28dp + 呼吸间隙：内容层必须让出的底部高度。 */
+private val NavBarReserved = 92.dp
+
 private enum class MessageFilter(val label: String) {
     ALL("全部"), SMS("短信"), NOTIFICATION("通知"), CLIPBOARD("剪贴板")
 }
@@ -90,8 +93,10 @@ fun MessageCenterScreen(
         unseen = 0
     }
 
-    Column(Modifier.fillMaxSize()) {
-        if (!state.loggedIn || state.needsKey || state.pending > 0 || state.error.isNotBlank()) {
+    // 底部胶囊是覆盖在内容之上的兄弟节点（AppShell），页面必须自己让出高度，
+    // 否则输入框会被“消息/设备/设置”胶囊压住。
+    Column(Modifier.fillMaxSize().padding(bottom = NavBarReserved)) {
+        if (!state.loggedIn || state.authStale || state.needsKey || state.pending > 0 || state.error.isNotBlank()) {
             StatusLine(state, onLogin, onRefresh)
         }
         FilterRow(filter) { filter = it }
@@ -132,7 +137,7 @@ fun MessageCenterScreen(
                 }
             }
         }
-        if (state.loggedIn) Composer(draft, state.needsKey, onChange = { draft = it }) {
+        if (state.loggedIn && !state.authStale) Composer(draft, state.needsKey, onChange = { draft = it }) {
             if (draft.isNotBlank()) {
                 onSend(draft)
                 draft = ""
@@ -144,21 +149,23 @@ fun MessageCenterScreen(
 
 @Composable
 private fun StatusLine(state: MessageCenterState, onLogin: () -> Unit, onRefresh: () -> Unit) {
+    val stale = state.authStale
     val text = when {
-        !state.loggedIn -> "登录后开启设备消息群聊"
+        stale -> "本机凭证已被云端作废（账户正常）· 点此重新登录"
         state.error.isNotBlank() -> state.error
+        !state.loggedIn -> "登录后开启设备消息群聊"
         state.needsKey -> "等待另一台已授权设备上线交换密钥"
         else -> "${state.connection} · ${state.pending} 条待发送"
     }
     Row(
-        Modifier.fillMaxWidth().clickable { if (state.loggedIn) onRefresh() else onLogin() }
+        Modifier.fillMaxWidth().clickable { if (state.loggedIn && !stale) onRefresh() else onLogin() }
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             Modifier.size(6.dp).background(
                 when {
-                    !state.loggedIn || state.error.isNotBlank() -> Color(0xFFFF9F0A)
+                    !state.loggedIn || state.authStale || state.error.isNotBlank() -> Color(0xFFFF9F0A)
                     state.needsKey -> Color(0xFFFF9F0A)
                     else -> Color(0xFF34C759)
                 }, CircleShape,
