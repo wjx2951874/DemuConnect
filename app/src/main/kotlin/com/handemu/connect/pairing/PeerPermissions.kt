@@ -23,7 +23,7 @@ enum class PeerPermission(
     Mirror("mirror", "屏幕共享", "对方可以查看本机屏幕画面", true),
     // 不让他看，却允许他控制是没有意义的：控制必须先能看。
     Control("control", "远程控制", "对方可以在本机屏幕上点击、滑动、输入文字", false, dependsOn = Mirror),
-    SystemControl("system", "控制面板", "对方可以改本机网络开关、勿扰、亮度、音量、旋转，并按导航键", false),
+    SystemControl("system", "控制面板", "对方可以改本机网络与定位开关、显示与声音、导航键，甚至重启本机", false),
     ;
 
     companion object {
