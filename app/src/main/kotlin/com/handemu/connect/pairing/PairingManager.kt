@@ -587,6 +587,7 @@ class PairingManager(
                                         port6 = peer.lastPort6,
                                         address = target,
                                     ),
+                                    LinkMode.P2p,
                                 )
                             }.getOrDefault(false)
                             val cost = System.currentTimeMillis() - began
@@ -620,7 +621,7 @@ class PairingManager(
         scope.launch { reconnect(peer) }
     }
 
-    private suspend fun reconnect(peer: DiscoveredPeer): Boolean {
+    private suspend fun reconnect(peer: DiscoveredPeer, mode: LinkMode = LinkMode.Lan): Boolean {
         val stored = store.load().firstOrNull { it.id == peer.id } ?: return false
         val target = peer.address ?: runCatching { InetAddress.getByName(peer.ip) }.getOrNull()
         val targetPort = if (target is Inet6Address && peer.port6 > 0) peer.port6 else peer.port
@@ -628,6 +629,7 @@ class PairingManager(
             val socket = Socket()
             try {
                 socket.connect(InetSocketAddress(target, targetPort), 4_000)
+                rememberSocketMode(socket, mode)
                 linkOver(socket, stored, targetPort, peer.ip)
                 return links[peer.id] != null
             } catch (error: Exception) {
@@ -714,6 +716,7 @@ class PairingManager(
     private fun markRelay(socket: Socket) {
         runCatching { relaySockets.removeIf { it.isClosed } }
         relaySockets.add(socket)
+        rememberSocketMode(socket, LinkMode.Relay)
     }
 
     /**
@@ -788,6 +791,7 @@ class PairingManager(
         }
         val linkSocket = tunnel.openChannel(0)
         turnSockets.add(linkSocket)
+        rememberSocketMode(linkSocket, LinkMode.Turn)
         trace(peer.id, "UDP中继", "尝试", "等待对端也接入")
         // 对端可能还没上来，HELLO 会石沉大海，所以给三轮机会。
         repeat(3) { attempt ->
@@ -828,6 +832,7 @@ class PairingManager(
         }
         val linkSocket = tunnel.openChannel(0)
         p2pSockets.add(linkSocket)
+        rememberSocketMode(linkSocket, LinkMode.P2p)
         trace(peerId, "P2P", "隧道就绪", "${remote.address?.hostAddress}:${remote.port}")
         // 角色只按 id 决定，和局域网直连那套一致：小的发 HELLO，大的读。
         // 隧道刚打通时对端可能还没建好，握手会落空，所以给几轮重试，失败也别关这条 socket。
@@ -906,14 +911,8 @@ class PairingManager(
 
     private fun refreshLinkModes() {
         val previous = _linkModes.value
-        val updated = links.mapValues { (_, session) ->
-            when {
-                p2pSockets.contains(session.socket) -> LinkMode.P2p
-                turnSockets.contains(session.socket) -> LinkMode.Turn
-                isTunneled(session.socket) -> LinkMode.Relay
-                else -> LinkMode.Lan
-            }
-        }
+        runCatching { socketModes.keys.removeIf { it.isClosed } }
+        val updated = links.mapValues { (_, session) -> socketKind(session.socket) }
         _linkModes.value = updated
         updated.forEach { (peerId, mode) ->
             if (previous[peerId] != mode) {
@@ -925,11 +924,24 @@ class PairingManager(
 
     private fun isP2p(socket: Socket): Boolean = p2pSockets.contains(socket)
 
-    private fun socketKind(socket: Socket): LinkMode = when {
-        p2pSockets.contains(socket) -> LinkMode.P2p
-        turnSockets.contains(socket) -> LinkMode.Turn
-        isTunneled(socket) -> LinkMode.Relay
-        else -> LinkMode.Lan
+    private fun socketKind(socket: Socket): LinkMode =
+        socketModes[socket] ?: when {
+            p2pSockets.contains(socket) -> LinkMode.P2p
+            turnSockets.contains(socket) -> LinkMode.Turn
+            isTunneled(socket) -> LinkMode.Relay
+            // 没登记过的裸 TCP：对端在同一私网才算局域网，公网地址那就是直连，
+            // 绝不能默认成局域网。
+            isPrivateRemote(socket) -> LinkMode.Lan
+            else -> LinkMode.P2p
+        }
+
+    private fun isPrivateRemote(socket: Socket): Boolean = runCatching {
+        val address = socket.inetAddress ?: return false
+        address is Inet4Address && (address.isSiteLocalAddress || address.isLinkLocalAddress)
+    }.getOrDefault(false)
+
+    private fun rememberSocketMode(socket: Socket, mode: LinkMode) {
+        socketModes[socket] = mode
     }
 
     /** 数值越大越好：局域网一跳直达，P2P 打洞，其次是 UDP 中继，最后才是 TCP 中继。 */
@@ -1177,6 +1189,12 @@ class PairingManager(
         java.util.Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
     private val p2pSockets: MutableSet<Socket> =
         java.util.Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
+    /**
+     * 链路的“出身”在建立那一刻就写死。
+     * 以前 refreshLinkModes 里 `else -> 局域网`，只要 socket 没被某个集合认领就一律显示局域网，
+     * 跨网打洞成功的直连也会被写成“局域网”，界面跟着骗人。
+     */
+    private val socketModes = ConcurrentHashMap<Socket, LinkMode>()
     private val relayInFlight: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val connectingNow: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private var presenceFailures = 0
@@ -1366,6 +1384,8 @@ class PairingManager(
         }
         val session = LinkSession(socket, reader, writer, peerPort)
         links.put(peerId, session)?.close()
+        val endpoint = runCatching { "${socket.inetAddress?.hostAddress}:${socket.port}" }.getOrDefault("?")
+        trace(peerId, "链路", "建立", "${socketKind(socket)} ← $endpoint")
         lastSeen[peerId] = android.os.SystemClock.elapsedRealtime()
         statusOf(peerId, "")
         refreshLinkModes()
