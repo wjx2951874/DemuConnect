@@ -522,6 +522,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         },
                         onCheckRoot = { app.privilege.checkRoot(); Toast.makeText(context, "正在检测 Root 权限…", Toast.LENGTH_SHORT).show() },
                         onSelfTest = { app.privilege.selfTest() },
+                        messageState = messageState,
                         onOpen = { detail = it },
                     )
                 }
@@ -857,6 +858,17 @@ private fun DevicesPage(
     )
 }
 
+private fun agoLabel(at: Long): String {
+    if (at <= 0L) return "还没有"
+    val diff = System.currentTimeMillis() - at
+    return when {
+        diff < 60_000 -> "刚刚"
+        diff < 3_600_000 -> "${diff / 60_000} 分钟前"
+        diff < 86_400_000 -> "${diff / 3_600_000} 小时前"
+        else -> "${diff / 86_400_000} 天前"
+    }
+}
+
 @Composable
 private fun SettingsPage(
     barMode: Int,
@@ -883,6 +895,7 @@ private fun SettingsPage(
     onRequestShizuku: () -> Unit,
     onCheckRoot: () -> Unit,
     onSelfTest: () -> Unit,
+    messageState: com.handemu.connect.messages.MessageCenterState,
     onOpen: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -1034,6 +1047,39 @@ private fun SettingsPage(
                     title = "已同步短信",
                     summary = if (smsCount > 0) "$smsCount 条" else "暂无记录",
                     onClick = { onOpen("短信同步") },
+                )
+            }
+        }
+
+        GroupTitle("同步自检")
+        Card(Modifier.fillMaxWidth()) {
+            Column {
+                ArrowPreference(
+                    title = "消息通道",
+                    summary = when {
+                        messageState.authStale -> "本机凭证已作废，重新登录一次"
+                        !messageState.loggedIn -> "未登录账户"
+                        messageState.needsKey -> "等待另一台设备授权加密密钥"
+                        else -> "${messageState.connection} · ${messageState.deviceCount} 台设备"
+                    },
+                    onClick = { onOpen("账户登录") },
+                )
+                ArrowPreference(
+                    title = "待发送队列",
+                    summary = if (messageState.pending > 0) {
+                        "${messageState.pending} 条还没上传，检查网络或密钥"
+                    } else "没有积压",
+                    onClick = { },
+                )
+                ArrowPreference(
+                    title = "最近采集",
+                    summary = "短信 ${agoLabel(messageState.lastSmsAt)} · 通知 ${agoLabel(messageState.lastNotificationAt)}",
+                    onClick = { },
+                )
+                ArrowPreference(
+                    title = "最近上传成功",
+                    summary = agoLabel(messageState.lastUploadAt) + if (messageState.error.isNotBlank()) " · 错误：${messageState.error}" else "",
+                    onClick = { },
                 )
             }
         }

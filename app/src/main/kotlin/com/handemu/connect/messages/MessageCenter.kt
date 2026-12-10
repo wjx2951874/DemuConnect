@@ -29,6 +29,9 @@ enum class FlowKind { USER_TEXT, SMS, APP_NOTIFICATION, CLIPBOARD }
 /** 剪贴板去重窗口：同一段内容 10 分钟内只算一条。 */
 private const val ClipboardWindow = 10 * 60_000L
 
+private fun normalizeForCompare(text: String): String =
+    text.replace("\u200b", "").replace("\ufeff", "").trim().replace(Regex("\\s+"), " ")
+
 private fun clipboardHash(text: String): String =
     java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
         .take(8).joinToString("") { "%02x".format(it) }
@@ -58,6 +61,10 @@ data class MessageCenterState(
     val error: String = "",
     /** 本机令牌被云端判废（改过密码/重置过密码），账户本身正常，重新登录即可。 */
     val authStale: Boolean = false,
+    /** 自检用：最后一次采集到短信/通知的时间，以及最后一次成功上传的时间。 */
+    val lastSmsAt: Long = 0,
+    val lastNotificationAt: Long = 0,
+    val lastUploadAt: Long = 0,
 )
 
 class MessageCenter(
@@ -105,7 +112,7 @@ class MessageCenter(
     }
 
     fun sendText(text: String) {
-        val clean = text.trim().take(8_000)
+        val clean = normalizeForCompare(text).take(8_000)
         if (clean.isEmpty()) return
         val id = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
@@ -116,8 +123,15 @@ class MessageCenter(
         requestSync()
     }
 
+    /** 短信广播直接进来的入口：自己算稳定 id，和短信库对账那条走同一份去重。 */
+    fun publishSmsDirect(address: String, body: String, occurredAt: Long) {
+        val stable = Integer.toHexString("$address|$body|${occurredAt / 60_000}".hashCode())
+        publishSms(stable, address, body, occurredAt)
+    }
+
     fun publishSms(stableId: String, address: String, body: String, occurredAt: Long) {
         if (body.isBlank()) return
+        _state.value = _state.value.copy(lastSmsAt = System.currentTimeMillis())
         enqueue(
             stableEventId("sms:$stableId"), occurredAt,
             JSONObject().put("type", FlowKind.SMS.name)
@@ -137,6 +151,7 @@ class MessageCenter(
         icon: String = "",
     ) {
         if (packageName == context.packageName || (title.isBlank() && text.isBlank())) return
+        _state.value = _state.value.copy(lastNotificationAt = System.currentTimeMillis())
         val fingerprint = "$title\n$text"
         synchronized(lastNotification) {
             if (lastNotification[notificationKey] == fingerprint) return
@@ -306,7 +321,11 @@ class MessageCenter(
             account.syncRequest("/api/sync/events", "POST", event.toJson())
             removeOutbox(event.eventId)
         }
-        _state.value = _state.value.copy(pending = loadOutbox().size)
+        val left = loadOutbox().size
+        _state.value = _state.value.copy(
+            pending = left,
+            lastUploadAt = if (left == 0 && pending.isNotEmpty()) System.currentTimeMillis() else _state.value.lastUploadAt,
+        )
     }
 
     private suspend fun pull(accountId: String) {
@@ -392,6 +411,11 @@ class MessageCenter(
     ) {
         val kind = runCatching { FlowKind.valueOf(payload.getString("type")) }.getOrNull() ?: return
         val body = payload.optString(if (kind == FlowKind.USER_TEXT || kind == FlowKind.CLIPBOARD) "text" else "body")
+        // 别人复制的东西只用来更新本机剪贴板，不再记一行：一次复制只该有一条记录（发起设备那条）。
+        if (kind == FlowKind.CLIPBOARD && !own) {
+            onClipboard?.invoke(body, id)
+            return
+        }
         val item = FlowMessage(
             id = id,
             kind = kind,
@@ -406,17 +430,24 @@ class MessageCenter(
             own = own,
         )
         var updated = _messages.value.filterNot { it.id == id } + item
-        if (kind == FlowKind.CLIPBOARD) {
-            // 剪贴板是“当前状态”而不是聊天记录：同一内容只保留最新一条。
-            val cutoff = occurredAt - ClipboardWindow
-            updated = updated.filterNot {
-                it.id != id && it.kind == FlowKind.CLIPBOARD && it.body == body && it.occurredAt >= cutoff
+        val window = when (kind) {
+            FlowKind.CLIPBOARD -> ClipboardWindow
+            FlowKind.APP_NOTIFICATION -> 120_000L
+            FlowKind.SMS -> 60_000L
+            else -> 0L
+        }
+        if (window > 0) {
+            // 同一条内容只留最新一条：剪贴板是“当前状态”，短信/通知是“同一件事被两台设备各抓了一次”。
+            val cutoff = occurredAt - window
+            updated = updated.filterNot { old ->
+                old.id != id && old.kind == kind && old.occurredAt >= cutoff &&
+                    normalizeForCompare(old.body) == normalizeForCompare(body) &&
+                    (kind != FlowKind.APP_NOTIFICATION || old.appPackage == item.appPackage)
             }
         }
         updated = updated.sortedBy { it.occurredAt }.takeLast(500)
         _messages.value = updated
         saveMessages(updated)
-        if (kind == FlowKind.CLIPBOARD && !own) onClipboard?.invoke(item.body, id)
     }
 
     private fun enqueue(id: String, occurredAt: Long, payload: JSONObject) {
@@ -517,7 +548,7 @@ class MessageCenter(
         for (index in items.indices.reversed()) {
             val item = items[index]
             if (item.kind != FlowKind.CLIPBOARD) continue
-            val key = item.body.trim()
+            val key = normalizeForCompare(item.body)
             if (key.length < 2 || !seen.add(key)) keep[index] = false
         }
         return items.filterIndexed { index, _ -> keep[index] }
