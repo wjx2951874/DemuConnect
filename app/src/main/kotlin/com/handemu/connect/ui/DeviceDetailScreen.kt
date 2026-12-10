@@ -1,6 +1,7 @@
 package com.handemu.connect.ui
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -22,9 +23,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,7 +36,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -44,18 +48,21 @@ import com.handemu.connect.pairing.PeerPermission
 import com.handemu.connect.pairing.RemoteDeviceInfo
 import com.handemu.connect.transfer.FileTransferState
 import com.handemu.connect.transfer.TransferStatus
-import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** 单台设备的完整页面：概览、动作入口、详情、传输状态、移除。 */
+/**
+ * 单台设备的完整页面。
+ *
+ * 排版原则：一屏只留两个主操作（按钮控制 / 屏幕控制），其余降级为胶囊；
+ * 设备名只在大标题出现一次，卡片里不再重复，避免整页都是同一串字。
+ */
 @Composable
 fun DeviceDetailScreen(
     peer: PairedPeer,
@@ -68,166 +75,162 @@ fun DeviceDetailScreen(
     onSendFile: (Uri) -> Unit,
     onOpenSms: () -> Unit,
     onOpenScreen: () -> Unit,
-    onPlanned: (String) -> Unit,
+    onOpenSystemControl: () -> Unit,
+    onOpenMore: () -> Unit,
     onOpenReceived: (String) -> Unit,
     onDelete: () -> Unit,
     onOpenDiagnostics: () -> Unit = {},
     onTestIroh: () -> Unit = {},
     /** 本机允许这台设备做什么（权威值，开关就是它）。 */
     grants: Set<PeerPermission> = PeerPermission.defaults(),
-    /** 这台设备允许本机做什么（决定上面的动作入口能不能点）。 */
+    /** 这台设备允许本机做什么（决定本机能点哪些入口）。 */
     peerGrants: Set<PeerPermission> = PeerPermission.defaults(),
     onGrantChange: (PeerPermission, Boolean) -> Unit = { _, _ -> },
 ) {
+    val context = LocalContext.current
     var confirmDelete by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onSendFile(uri)
     }
     val name = peer.name.ifBlank { "Android 设备" }
+    val canMirror = connected && peerGrants.contains(PeerPermission.Mirror)
+    val canSystem = connected && peerGrants.contains(PeerPermission.SystemControl)
+    val canFiles = connected && peerGrants.contains(PeerPermission.Files)
+    val canSms = connected && peerGrants.contains(PeerPermission.Messages)
+    fun denied(what: String) {
+        Toast.makeText(context, "对方未允许${what}", Toast.LENGTH_SHORT).show()
+    }
 
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp)
-            .padding(bottom = 28.dp),
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 30.dp),
     ) {
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
+
+        // 大标题：设备名只在这里出现一次，滚动时自然收起。
+        Text(
+            name,
+            fontSize = 30.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp),
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            listOfNotNull(
+                info?.deviceModel?.takeIf { it.isNotBlank() },
+                "已配对 ${daysSince(peer.pairedAt)} 天",
+            ).joinToString(" · "),
+            fontSize = 12.sp,
+            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp),
+        )
+
+        Spacer(Modifier.height(16.dp))
 
         Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(18.dp)) {
+            Column(Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    DeviceAvatar(connected, size = 62)
+                    DeviceAvatar(connected, size = 70)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            name,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(5.dp))
-                        Text(
-                            info?.deviceModel?.takeIf { it.isNotBlank() } ?: "型号未识别",
+                            when {
+                                !connected && relayOnline -> "中继待连接"
+                                !connected -> "离线"
+                                linkMode == LinkMode.Lan -> "在线 · 局域网"
+                                linkMode == LinkMode.P2p -> "在线 · 直连"
+                                linkMode == LinkMode.Turn -> "在线 · UDP 中继"
+                                linkMode == LinkMode.Relay -> "在线 · 中继"
+                                else -> "在线"
+                            },
                             fontSize = 12.sp,
-                            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (connected || relayOnline) Color(0xFF17924A)
+                            else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                            modifier = Modifier
+                                .background(
+                                    if (connected || relayOnline) Color(0xFF17924A).copy(alpha = 0.11f)
+                                    else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f),
+                                    RoundedCornerShape(8.dp),
+                                )
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                        Spacer(Modifier.height(7.dp))
+                        Text(
+                            if (connected) "下面两个按钮直接操作这台设备"
+                            else "打开对端 Demu 即可自动重连",
+                            fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Text(
-                        when {
-                            !connected && relayOnline -> "在线 · 中继待连接"
-                            !connected -> "离线"
-                            linkMode == LinkMode.Relay -> "在线 · 中继"
-                            linkMode == LinkMode.Turn -> "在线 · UDP 中继"
-                            linkMode == LinkMode.Lan -> "在线 · 局域网"
-                            else -> "在线"
-                        },
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (connected || relayOnline) Color(0xFF34C759)
-                        else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
-                        modifier = Modifier
-                            .background(
-                                if (connected || relayOnline) Color(0xFF34C759).copy(alpha = 0.12f)
-                                else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f),
-                                RoundedCornerShape(9.dp),
-                            )
-                            .padding(horizontal = 9.dp, vertical = 4.dp),
-                    )
                 }
 
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                // 设备详情里也留一个入口：连接不对劲时第一反应是点进设备看详情。
-                Text(
-                    "连接诊断 ›",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .clickable(onClick = onOpenDiagnostics)
-                        .padding(vertical = 6.dp)
-                        .width(92.dp),
+                Spacer(Modifier.height(14.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
                 )
-                Text(
-                    "iroh 测试 ›",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .clickable(onClick = onTestIroh)
-                        .padding(vertical = 6.dp)
-                        .width(96.dp),
-                )
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Tile(
-                        "发送文件",
-                        Icons.Filled.Send,
-                        enabled = connected && peerGrants.contains(PeerPermission.Files),
-                        Modifier.weight(1f),
-                    ) { picker.launch(arrayOf("*/*")) }
-                    Tile(
-                        "查看短信",
-                        Icons.Filled.Email,
-                        enabled = connected && peerGrants.contains(PeerPermission.Messages),
-                        Modifier.weight(1f),
-                    ) { onOpenSms() }
-                    Tile(
-                        "屏幕控制",
-                        Icons.Filled.Smartphone,
-                        enabled = connected && peerGrants.contains(PeerPermission.Mirror),
-                        Modifier.weight(1f),
-                    ) { onOpenScreen() }
-                    Tile("刷新状态", Icons.Filled.Refresh, enabled = connected, Modifier.weight(1f)) { onRequestInfo() }
+                Spacer(Modifier.height(12.dp))
+
+                Row {
+                    Metric("电量", info?.let { "${it.battery}%" } ?: "—", Modifier.weight(1f))
+                    Metric("网络", info?.network?.takeIf { it.isNotBlank() } ?: "—", Modifier.weight(1f))
+                    Metric("更新", info?.let { shortTime(it.updatedAt) } ?: "—", Modifier.weight(1f))
                 }
             }
         }
 
+        Spacer(Modifier.height(12.dp))
+
+        // 两个主操作：按钮控制（浅色）在左，屏幕控制（实心）在右。
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            PrimaryAction(
+                label = "按钮控制",
+                icon = Icons.Filled.Tune,
+                filled = false,
+                enabled = canSystem,
+                modifier = Modifier.weight(1f),
+            ) {
+                if (canSystem) onOpenSystemControl() else denied("按钮控制")
+            }
+            PrimaryAction(
+                label = "屏幕控制",
+                icon = Icons.Filled.Smartphone,
+                filled = true,
+                enabled = canMirror,
+                modifier = Modifier.weight(1f),
+            ) {
+                if (canMirror) onOpenScreen() else denied("查看屏幕")
+            }
+        }
+
         Spacer(Modifier.height(10.dp))
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(vertical = 4.dp)) {
-                Text(
-                    "这台设备可以",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                )
-                PeerPermission.values().forEach { permission ->
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text(permission.title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                permission.hint,
-                                fontSize = 11.sp,
-                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                            )
-                        }
-                        Switch(
-                            checked = grants.contains(permission),
-                            onCheckedChange = { onGrantChange(permission, it) },
-                        )
-                    }
-                }
-                Text(
-                    "关闭立即生效：对方做不到这件事，正在进行的操作也会当场中断。",
-                    fontSize = 11.sp,
-                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            GhostAction("发送文件", Icons.Filled.Send, canFiles, Modifier.weight(1f)) {
+                if (canFiles) picker.launch(arrayOf("*/*")) else denied("接收文件")
+            }
+            GhostAction("查看短信", Icons.Filled.Email, canSms, Modifier.weight(1f)) {
+                if (canSms) onOpenSms() else denied("短信同步")
+            }
+            GhostAction("更多", Icons.Filled.MoreHoriz, connected, Modifier.weight(1f)) {
+                onOpenMore()
             }
         }
 
         if (transfer != null) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
                     Text(
@@ -254,176 +257,258 @@ fun DeviceDetailScreen(
                     )
                     if (transfer.status == TransferStatus.Done && transfer.savedPath.isNotBlank()) {
                         Spacer(Modifier.height(10.dp))
-                        TextButton(
-                            text = "打开文件",
-                            onClick = { onOpenReceived(transfer.savedPath) },
-                            modifier = Modifier.fillMaxWidth(),
+                        Text(
+                            "打开文件",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clickable { onOpenReceived(transfer.savedPath) }
+                                .padding(vertical = 4.dp),
                         )
                     }
                 }
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(vertical = 6.dp)) {
+                Text(
+                    "这台设备可以",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                )
+                PeerPermission.values().forEach { permission ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(permission.title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                permission.hint,
+                                fontSize = 11.sp,
+                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                            )
+                        }
+                        Switch(
+                            checked = grants.contains(permission),
+                            onCheckedChange = { onGrantChange(permission, it) },
+                        )
+                    }
+                }
+                Text(
+                    "关闭立即生效：对方做不到这件事，正在进行的操作也会当场中断。",
+                    fontSize = 11.sp,
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.42f),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
-                if (info == null) {
-                    Text(
-                        if (connected) "正在获取设备信息…" else "设备未连接",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
+                Row {
+                    DetailItem("IP 地址", info?.ip?.takeIf { it.isNotBlank() } ?: "—", Modifier.weight(1f))
+                    DetailItem(
+                        "系统",
+                        info?.let {
+                            listOf(it.brand, "Android ${it.sdk}")
+                                .filter { value -> value.isNotBlank() }
+                                .joinToString(" ")
+                        } ?: "—",
+                        Modifier.weight(1f),
                     )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "打开对端 Demu 互联即可自动重连并同步电量、网络等信息。",
-                        fontSize = 12.sp,
-                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                    )
-                } else {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("电量", fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f))
-                        Spacer(Modifier.width(14.dp))
-                        Box(Modifier.weight(1f)) {
-                            ProgressLine(info.battery.coerceIn(0, 100) / 100f)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            "${info.battery}%",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    InfoLine("网络", info.network)
-                    Spacer(Modifier.height(11.dp))
-                    InfoLine("IP 地址", info.ip)
-                    Spacer(Modifier.height(11.dp))
-                    InfoLine("设备名称", info.model.ifBlank { name })
-                    Spacer(Modifier.height(11.dp))
-                    InfoLine("设备型号", info.deviceModel.ifBlank { "未识别" })
-                    if (info.brand.isNotBlank() || info.sdk > 0) {
-                        Spacer(Modifier.height(11.dp))
-                        InfoLine(
-                            "系统",
-                            listOf(info.brand, "Android ${info.sdk}").filter { it.isNotBlank() }.joinToString(" "),
-                        )
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        "更新于 ${formatTime(info.updatedAt)}${if (connected || relayOnline) "" else " · 离线显示上次记录"}",
-                        fontSize = 11.sp,
-                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
-                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Row {
+                    DetailItem("配对时间", formatDate(peer.pairedAt), Modifier.weight(1f))
+                    DetailItem("上次更新", info?.let { formatTime(it.updatedAt) } ?: "—", Modifier.weight(1f))
                 }
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
         Card(Modifier.fillMaxWidth()) {
-            Column {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { confirmDelete = true }
+                    .padding(vertical = 16.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Filled.Delete,
+                    contentDescription = null,
+                    tint = MiuixTheme.colorScheme.error,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(6.dp))
                 Text(
-                    "配对于 ${formatDate(peer.pairedAt)}",
-                    fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(16.dp),
+                    "移除此设备",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MiuixTheme.colorScheme.error,
                 )
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(0.6.dp)
-                        .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
-                )
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable { confirmDelete = true }
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.Filled.Delete,
-                        contentDescription = null,
-                        tint = MiuixTheme.colorScheme.error,
-                        modifier = Modifier.size(17.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("移除这台设备", fontSize = 14.sp, color = MiuixTheme.colorScheme.error)
-                }
             }
         }
     }
 
     if (confirmDelete) {
         DemuBottomSheet(onDismiss = { confirmDelete = false }) {
-            Text("移除设备", fontSize = 18.sp, fontWeight = FontWeight.Medium)
+            Text("移除这台设备？", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
             Text(
-                "确定移除「$name」吗？移除后需要重新配对才能自动连接。",
+                "会解除配对并清空对它的权限授权，重新连接需要再配对一次。",
                 fontSize = 13.sp,
-                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.6f),
             )
-            Spacer(Modifier.height(20.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TextButton(text = "取消", onClick = { confirmDelete = false }, modifier = Modifier.weight(1f))
-                Button(
-                    onClick = {
-                        confirmDelete = false
-                        onDelete()
-                    },
-                    modifier = Modifier.weight(1f),
-                ) { Text("移除") }
+            Spacer(Modifier.height(18.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "取消",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(
+                            MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f),
+                            RoundedCornerShape(14.dp),
+                        )
+                        .clickable { confirmDelete = false }
+                        .padding(vertical = 13.dp),
+                )
+                Text(
+                    "移除",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(MiuixTheme.colorScheme.error, RoundedCornerShape(14.dp))
+                        .clickable {
+                            confirmDelete = false
+                            onDelete()
+                        }
+                        .padding(vertical = 13.dp),
+                )
             }
         }
     }
 }
 
 @Composable
-private fun Tile(
+private fun Metric(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text(label, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+        Spacer(Modifier.height(3.dp))
+        Text(value, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun DetailItem(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier.padding(end = 8.dp)) {
+        Text(label, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+        Spacer(Modifier.height(3.dp))
+        Text(value, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun PrimaryAction(
+    label: String,
+    icon: ImageVector,
+    filled: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val background = when {
+        filled && enabled -> MiuixTheme.colorScheme.primary
+        filled -> MiuixTheme.colorScheme.primary.copy(alpha = 0.35f)
+        else -> MiuixTheme.colorScheme.primary.copy(alpha = if (enabled) 0.12f else 0.06f)
+    }
+    val content = when {
+        filled -> MiuixTheme.colorScheme.onPrimary
+        enabled -> MiuixTheme.colorScheme.primary
+        else -> MiuixTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+    }
+    Row(
+        modifier
+            .height(52.dp)
+            .background(background, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(19.dp))
+        Spacer(Modifier.width(7.dp))
+        Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = content)
+    }
+}
+
+@Composable
+private fun GhostAction(
     label: String,
     icon: ImageVector,
     enabled: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    val tint = if (enabled) MiuixTheme.colorScheme.primary
-    else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.32f)
     Column(
         modifier
-            .background(
-                if (enabled) MiuixTheme.colorScheme.primary.copy(alpha = 0.10f)
-                else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.05f),
-                RoundedCornerShape(14.dp),
-            )
-            .clickable(onClick = onClick)
-            .padding(vertical = 12.dp),
+            .height(66.dp)
+            .background(MiuixTheme.colorScheme.surface, RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
-        Spacer(Modifier.height(6.dp))
-        Text(label, fontSize = 11.sp, color = tint, maxLines = 1)
-    }
-}
-
-@Composable
-private fun InfoLine(label: String, value: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f))
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = if (enabled) MiuixTheme.colorScheme.primary
+            else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.28f),
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.height(5.dp))
         Text(
-            value.ifBlank { "—" },
-            fontSize = 13.sp,
+            label,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            color = if (enabled) MiuixTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+            else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.32f),
         )
     }
 }
 
-private fun formatDate(millis: Long): String {
-    if (millis <= 0) return "未知时间"
-    return SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date(millis))
+private fun daysSince(millis: Long): Int {
+    if (millis <= 0L) return 0
+    return (((System.currentTimeMillis() - millis) / 86_400_000L).toInt()).coerceAtLeast(0)
 }
 
-private fun formatTime(millis: Long): String {
-    if (millis <= 0) return "未知时间"
-    return SimpleDateFormat("HH:mm:ss", Locale.CHINA).format(Date(millis))
+private fun shortTime(millis: Long): String {
+    if (millis <= 0L) return "—"
+    val delta = System.currentTimeMillis() - millis
+    return when {
+        delta < 60_000L -> "刚刚"
+        delta < 3_600_000L -> "${delta / 60_000L} 分钟前"
+        delta < 86_400_000L -> "${delta / 3_600_000L} 小时前"
+        else -> formatDate(millis)
+    }
 }
+
+private fun formatDate(millis: Long): String =
+    if (millis <= 0L) "—" else SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(millis))
+
+private fun formatTime(millis: Long): String =
+    if (millis <= 0L) "—" else SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(millis))

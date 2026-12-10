@@ -9,6 +9,7 @@ import com.handemu.connect.screen.ScreenMirrorManager
 import com.handemu.connect.transfer.FileTransferManager
 import com.handemu.connect.sync.ClipboardSyncManager
 import com.handemu.connect.sync.SmsSyncManager
+import com.handemu.connect.system.SystemControlManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,6 +38,8 @@ class DemuApp : Application() {
         private set
     lateinit var screen: ScreenMirrorManager
         private set
+    lateinit var system: SystemControlManager
+        private set
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var connectionWatchdog: ConnectionWatchdog
 
@@ -62,6 +65,7 @@ class DemuApp : Application() {
         smsSync.start()
         privilege = PrivilegeManager(this)
         screen = ScreenMirrorManager(this, pairing, privilege)
+        system = SystemControlManager(this, pairing, privilege)
         pairing.start()
         // 每次回到前台立刻重连一次：不用退出页面、不用杀进程，状态自己会变。
         registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
