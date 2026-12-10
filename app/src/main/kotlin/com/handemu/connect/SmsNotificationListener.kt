@@ -62,6 +62,7 @@ class SmsNotificationListener : NotificationListenerService() {
             title = title.ifBlank { appName },
             text = text,
             occurredAt = current.postTime,
+            icon = com.handemu.connect.messages.AppIcons.transferable(applicationContext, current.packageName),
         )
     }
 }
