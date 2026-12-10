@@ -408,11 +408,6 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         onOpenSms = { detail = "短信同步" },
                         onSendFile = { peer, uri -> app.transfers.sendFile(peer.id, uri) },
                         onOpenScreen = { peer -> detail = SCREEN_PREFIX + peer.id },
-                        onPlanned = { name -> Toast.makeText(context, "「$name」正在开发中", Toast.LENGTH_SHORT).show() },
-                        onOpenDiagnostics = {
-                            Toast.makeText(context, "打开连接诊断", Toast.LENGTH_SHORT).show()
-                            detail = "诊断"
-                        },
                     )
                 } else if (detail != null && detail!!.startsWith(SCREEN_PREFIX)) {
                     val peerId = detail!!.removePrefix(SCREEN_PREFIX)
@@ -448,14 +443,6 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                             onSendFile = { uri -> app.transfers.sendFile(peer.id, uri) },
                             onOpenSms = { detail = "短信同步" },
                             onOpenScreen = { detail = SCREEN_PREFIX + peer.id },
-                            onPlanned = { name ->
-                                val hint = if (privilegeState.anyReady) {
-                                    "「$name」正在开发中"
-                                } else {
-                                    "「$name」需要先开启 Shizuku 或 Root（设置 · 高级权限）"
-                                }
-                                Toast.makeText(context, hint, Toast.LENGTH_SHORT).show()
-                            },
                             onOpenReceived = { path -> app.transfers.openSaved(path) },
                             onOpenDiagnostics = { detail = "诊断" },
                             onOpenSystemControl = { app.system.open(peer.id, peer.name) },
@@ -607,7 +594,66 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
             onReject = { app.transfers.reject(offer) },
         )
     }
+
+    if (moreFor != null) {
+        val target = moreFor!!
+        DemuBottomSheet(onDismiss = { moreFor = null }) {
+            Text(
+                target.name.ifBlank { "这台设备" },
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(14.dp))
+            MoreSheetRow("刷新设备信息") {
+                moreFor = null
+                pairing.requestDeviceInfo(target.id)
+            }
+            MoreSheetRow("连接诊断") {
+                moreFor = null
+                detail = "诊断"
+            }
+            MoreSheetRow("iroh 直连测试") {
+                moreFor = null
+                val node = target.node
+                if (node.isBlank()) {
+                    Toast.makeText(context, "对方还没有上报 node id：等它连上一次再来测", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(context, "正在测 iroh 直连…", Toast.LENGTH_SHORT).show()
+                    Thread {
+                        val path = com.handemu.connect.pairing.IrohLink.probe(node)
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            Toast.makeText(
+                                context,
+                                path?.let { "iroh：$it" } ?: "iroh：连不上（可能是对称 NAT 或对方未启动内核）",
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                    }.start()
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+    }
+
+    val sysPeer = sysControl.peerId
+    if (sysPeer != null) {
+        SystemControlSheet(
+            state = sysControl,
+            allowed = peerGrants[sysPeer]?.contains(PeerPermission.SystemControl) ?: false,
+            onClose = { app.system.close() },
+            onDnd = { app.system.setDnd(it) },
+            onAutoRotate = { app.system.setAutoRotate(it) },
+            onBrightness = { app.system.setBrightness(it) },
+            onVolumeDown = { app.system.volumeDown() },
+            onVolumeUp = { app.system.volumeUp() },
+            onMute = { app.system.mute() },
+            onRefresh = { app.system.refresh() },
+        )
+    }
 }
+
 
 
 @Composable
@@ -1471,63 +1517,6 @@ private fun SettingsPage(
         }
     }
 
-    if (moreFor != null) {
-        val target = moreFor!!
-        DemuBottomSheet(onDismiss = { moreFor = null }) {
-            Text(
-                target.name.ifBlank { "这台设备" },
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(14.dp))
-            MoreSheetRow("刷新设备信息") {
-                moreFor = null
-                pairing.requestDeviceInfo(target.id)
-            }
-            MoreSheetRow("连接诊断") {
-                moreFor = null
-                detail = "诊断"
-            }
-            MoreSheetRow("iroh 直连测试") {
-                moreFor = null
-                val node = target.node
-                if (node.isBlank()) {
-                    Toast.makeText(context, "对方还没有上报 node id：等它连上一次再来测", Toast.LENGTH_LONG).show()
-                } else {
-                    Toast.makeText(context, "正在测 iroh 直连…", Toast.LENGTH_SHORT).show()
-                    Thread {
-                        val path = com.handemu.connect.pairing.IrohLink.probe(node)
-                        android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            Toast.makeText(
-                                context,
-                                path?.let { "iroh：$it" } ?: "iroh：连不上（可能是对称 NAT 或对方未启动内核）",
-                                Toast.LENGTH_LONG,
-                            ).show()
-                        }
-                    }.start()
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-        }
-    }
-
-    val sysPeer = sysControl.peerId
-    if (sysPeer != null) {
-        SystemControlSheet(
-            state = sysControl,
-            allowed = peerGrants[sysPeer]?.contains(PeerPermission.SystemControl) ?: false,
-            onClose = { app.system.close() },
-            onDnd = { app.system.setDnd(it) },
-            onAutoRotate = { app.system.setAutoRotate(it) },
-            onBrightness = { app.system.setBrightness(it) },
-            onVolumeDown = { app.system.volumeDown() },
-            onVolumeUp = { app.system.volumeUp() },
-            onMute = { app.system.mute() },
-            onRefresh = { app.system.refresh() },
-        )
-    }
 }
 
 @Composable
