@@ -584,21 +584,22 @@ class ScreenMirrorManager(
 
     private fun handleStream(remote: Socket, handshake: JSONObject): Boolean {
         val session = source ?: run { remote.close(); return true }
+        // 握手里的 token 是随会话生成的 128 位随机值，只有真正拿到 SCREEN_READY 的那台设备知道。
+        // 有它就够证明来源了，不必再拿 IP 比一遍——P2P 隧道里对端地址是打洞地址，
+        // 之前的地址比对会在链路升级的瞬间把新通道直接判死（表现就是“连接被关闭”）。
         if (handshake.optString("id") != session.id || handshake.optString("token") != session.token) {
             remote.close(); return true
         }
-        // 控制信令来自已配对连接，其 peerId 与 socket 地址必须吻合。
-        // 经中继时对端地址是服务器地址，改由配对层标记的隧道身份确认来源。
-        if (!pairing.isTunneled(remote)) {
-            val endpoint = pairing.dataEndpoint(session.peerId)
-            if (endpoint == null || endpoint.first.hostAddress != remote.inetAddress.hostAddress) {
-                remote.close(); return true
-            }
-        }
         val kind = handshake.optString("kind")
-        if (kind !in listOf("video", "audio", "control") || !session.pending.add(kind)) {
+        if (kind !in listOf("video", "audio", "control")) {
             remote.close(); return true
         }
+        // 同一种流重连（链路从局域网升到 P2P、网络切换后重接管）是正常操作：
+        // 以前 pending 只加不减，第二回就被当重复通道关掉，对方只能看到“连接被关闭”。
+        session.streams.put(kind, remote)?.let { stale ->
+            if (stale !== remote) runCatching { stale.close() }
+        }
+        session.pending.add(kind)
         scope.launch {
             try {
                 val local = connectLocal(session.scid)
@@ -610,13 +611,39 @@ class ScreenMirrorManager(
                 // 明确 ACK 后才转发：调用方逐字节读握手，保证不会吞掉首个视频字节。
                 remote.getOutputStream().write("DEMU_STREAM_OK\n".toByteArray())
                 remote.getOutputStream().flush()
-                bridge(remote, local, session)
+                bridge(remote, local, session, kind)
             } catch (t: Throwable) {
                 DLog.i(context, "screen stream $kind failed: ${t.message}")
+                session.streams.remove(kind, remote)
+                session.pending.remove(kind)
                 if (source == session) closeSource(session, "视频/声音连接失败：${t.message?.take(80)}")
             }
         }
         return true
+    }
+
+    /**
+     * 三条流必须按 video → audio → control 的顺序在同一个 scrcpy 会话里排好。
+     * 链路刚从局域网升到 P2P 的那一刻，对端可能正在换通道，第一次大概率会被关掉，
+     * 所以这里自己再试一次，别把“连接被关闭”直接甩给用户。
+     */
+    private suspend fun openStreams(session: ViewerSession): Triple<Socket, Socket?, Socket> {
+        var last: Throwable? = null
+        repeat(2) { attempt ->
+            try {
+                val video = connectStream(session, "video")
+                val audio = if (session.supportsAudio) connectStream(session, "audio") else null
+                val control = connectStream(session, "control")
+                return Triple(video, audio, control)
+            } catch (t: Throwable) {
+                last = t
+                DLog.i(context, "open streams failed attempt=${attempt + 1} peer=${session.peerId}: ${t.message}")
+                session.sockets.forEach { runCatching { it.close() } }
+                session.sockets.clear()
+                if (attempt == 0) delay(800)
+            }
+        }
+        throw last ?: IllegalStateException("画面通道建立失败")
     }
 
     private fun connectLocal(scid: Int): LocalSocket {
@@ -635,13 +662,18 @@ class ScreenMirrorManager(
         throw IllegalStateException("屏幕服务未就绪：${last?.message}")
     }
 
-    private fun bridge(remote: Socket, local: LocalSocket, session: SourceSession) {
+    private fun bridge(remote: Socket, local: LocalSocket, session: SourceSession, kind: String) {
         val alive = AtomicBoolean(true)
         fun closeBoth() {
             if (alive.compareAndSet(true, false)) {
                 runCatching { remote.close() }
                 runCatching { local.close() }
             }
+            // 这条流结束后必须把坑位让出来，否则下一次重连会被当成重复通道。
+            session.streams.remove(kind, remote)
+            session.pending.remove(kind)
+            session.sockets.remove(remote)
+            session.locals.remove(local)
         }
         fun pump(input: java.io.InputStream, output: java.io.OutputStream) {
             try {
@@ -663,10 +695,7 @@ class ScreenMirrorManager(
 
     private suspend fun connectViewer(session: ViewerSession) {
         try {
-            val video = connectStream(session, "video")
-            // scrcpy 在反向隧道中严格按 video → audio → control accept，顺序不能调换。
-            val audio = if (session.supportsAudio) connectStream(session, "audio") else null
-            val control = connectStream(session, "control")
+            val (video, audio, control) = openStreams(session)
             if (viewer != session) return
             session.control = ControlSender(control.getOutputStream()) { error ->
                 if (viewer == session) failViewer(session.generation, "远程触摸通道失败：$error")
@@ -752,7 +781,7 @@ class ScreenMirrorManager(
         val output = ByteArrayOutputStream()
         repeat(256) {
             val value = input.read()
-            if (value < 0) throw EOFException("连接被关闭")
+            if (value < 0) throw EOFException("对端关闭了画面通道")
             if (value == '\n'.code) return output.toString("UTF-8").trim()
             output.write(value)
         }
@@ -819,6 +848,8 @@ class ScreenMirrorManager(
     private class SourceSession(val id: String, val peerId: String, val scid: Int) {
         val token = UUID.randomUUID().toString()
         val pending = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+        /** 每类流（video/audio/control）当前占用的远端 socket，重连时就地替换。 */
+        val streams = java.util.concurrent.ConcurrentHashMap<String, Socket>()
         val sockets = Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
         val locals = Collections.newSetFromMap(ConcurrentHashMap<LocalSocket, Boolean>())
         @Volatile var process: Process? = null
