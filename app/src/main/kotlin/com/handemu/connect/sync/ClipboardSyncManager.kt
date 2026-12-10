@@ -13,13 +13,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.security.MessageDigest
 
-/**
- * 跨设备剪贴板：只同步文本。
- *
- * Android 10 起后台应用读剪贴板会被系统拦截，所以写入端由前台 Activity 的
- * 剪贴板监听驱动；接收端在任意已连接状态下写入系统剪贴板。
- */
+/** 前台读取＋Shizuku 后台增强；远端写入标记来源，避免多设备回声。 */
 class ClipboardSyncManager(
     private val context: Context,
     private val pairing: PairingManager,
@@ -33,38 +29,46 @@ class ClipboardSyncManager(
     val shizukuAvailable = _shizukuAvailable.asStateFlow()
     private val _shizukuAuthorized = MutableStateFlow(ShizukuClipboardBridge.hasPermission())
     val shizukuAuthorized = _shizukuAuthorized.asStateFlow()
-    private var lastApplied = ""
-    private var lastSent = ""
-    private var lastSentAt = 0L
-    private var lastShizukuText = ""
+    private var lastAppliedHash = ""
+    private var lastObservedHash = prefs.getString("last_clipboard_hash", "") ?: ""
+    private var lastShizukuHash = ""
+    private var shizukuInitialized = false
+    private val recentRemoteIds = ArrayDeque<String>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    var cloudSync: ((String) -> Unit)? = null
+    var cloudActive: () -> Boolean = { false }
 
     init {
         pairing.addLinkMessageHandler { _, message ->
             if (message.optString("type") == "CLIPBOARD_SET") {
-                applyRemote(message.optString("text"))
+                applyRemoteClipboard(message.optString("text"), "lan:${message.optLong("sentAt")}")
             }
         }
-        // Shizuku 模式用轮询读取；普通模式仍由 Activity 的前台监听触发。
         scope.launch {
             while (true) {
                 val available = ShizukuClipboardBridge.isAvailable()
                 val authorized = ShizukuClipboardBridge.hasPermission()
                 _shizukuAvailable.value = available
                 _shizukuAuthorized.value = authorized
-                if (_shizukuEnabled.value && authorized && pairing.connectedPeers().isNotEmpty()) {
+                // 账户云队列负责离线补发，不再要求局域网对端必须先在线。
+                if (_enabled.value && _shizukuEnabled.value && authorized &&
+                    (pairing.connectedPeers().isNotEmpty() || cloudActive())
+                ) {
                     val text = ShizukuClipboardBridge.readText(context)
-                    if (!text.isNullOrBlank() && text != lastShizukuText) {
-                        lastShizukuText = text
-                        if (text == lastApplied) {
-                            lastApplied = ""
-                        } else {
-                            onLocalClipboard(text)
-                        }
+                    val hash = text?.let(::hash).orEmpty()
+                    if (!shizukuInitialized) {
+                        shizukuInitialized = true
+                        lastShizukuHash = hash
+                    } else if (!text.isNullOrBlank() && hash != lastShizukuHash) {
+                        lastShizukuHash = hash
+                        if (hash != lastAppliedHash && hash != lastObservedHash) onLocalClipboard(text)
                     }
                 }
-                if (!authorized) lastShizukuText = ""
-                delay(900)
+                if (!authorized) {
+                    lastShizukuHash = ""
+                    shizukuInitialized = false
+                }
+                delay(1_800)
             }
         }
     }
@@ -87,34 +91,35 @@ class ClipboardSyncManager(
         return requested
     }
 
-    /** 由 MainActivity 的前台剪贴板监听调用。 */
     fun onLocalClipboard(text: String) {
         if (!_enabled.value || text.isBlank()) return
-        if (text == lastApplied) {
-            // 这是刚刚由远端写入引起的回调，不要原样回声。
-            lastApplied = ""
-            return
-        }
-        val now = System.currentTimeMillis()
-        if (text == lastSent && now - lastSentAt < 1500) return
-        lastSent = text
-        lastSentAt = now
-        val payload = text.take(100_000)
-        pairing.sendToAll(
-            JSONObject()
-                .put("type", "CLIPBOARD_SET")
-                .put("text", payload)
-                .put("sentAt", System.currentTimeMillis())
-        )
+        val hash = hash(text)
+        if (hash == lastAppliedHash || hash == lastObservedHash) return
+        lastObservedHash = hash
+        prefs.edit().putString("last_clipboard_hash", hash).apply()
+        val payload = text.take(32_000)
+        pairing.sendToAll(JSONObject()
+            .put("type", "CLIPBOARD_SET")
+            .put("text", payload)
+            .put("sentAt", System.currentTimeMillis()))
+        if (cloudActive()) cloudSync?.invoke(payload)
     }
 
-    private fun applyRemote(text: String) {
-        if (!_enabled.value || text.isBlank()) return
+    /** 局域网与云端共用此入口，eventId 只用于抑制回环，不作为云端明文元数据。 */
+    fun applyRemoteClipboard(text: String, eventId: String) {
+        if (!_enabled.value || text.isBlank() || eventId in recentRemoteIds) return
+        recentRemoteIds.addLast(eventId)
+        while (recentRemoteIds.size > 100) recentRemoteIds.removeFirst()
         runCatching {
-            lastApplied = text
+            lastAppliedHash = hash(text)
+            lastObservedHash = lastAppliedHash
+            lastShizukuHash = lastAppliedHash
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             clipboard.setPrimaryClip(ClipData.newPlainText("Demu 剪贴板", text))
-            DLog.i(context, "clipboard applied from peer, length=${text.length}")
+            DLog.i(context, "clipboard applied from account, length=${text.length}")
         }.onFailure { DLog.i(context, "clipboard apply failed: ${it.message}") }
     }
+
+    private fun hash(text: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 }

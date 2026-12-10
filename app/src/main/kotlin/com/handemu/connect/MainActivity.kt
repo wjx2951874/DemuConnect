@@ -151,7 +151,7 @@ class MainActivity : ComponentActivity() {
 private const val SCREEN_PREFIX = "屏幕控制:"
 
 private val bottomTabs = listOf(
-    "首页" to Icons.Filled.Home,
+    "消息" to Icons.Filled.Home,
     "设备" to Icons.Filled.Devices,
     "设置" to Icons.Filled.Settings,
 )
@@ -208,6 +208,8 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     val smsMessages by app.smsSync.messages.collectAsState()
     val smsCodes by app.smsSync.codes.collectAsState()
     val smsEnabled by app.smsSync.enabled.collectAsState()
+    val flowMessages by app.messageCenter.messages.collectAsState()
+    val messageState by app.messageCenter.state.collectAsState()
     val clipboardEnabled by app.clipboardSync.enabled.collectAsState()
     val shizukuEnabled by app.clipboardSync.shizukuEnabled.collectAsState()
     val shizukuAvailable by app.clipboardSync.shizukuAvailable.collectAsState()
@@ -242,8 +244,11 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     pairing.onPeerRemoved = { peerId ->
         if (accountState.loggedIn) {
             appScope.launch {
+                // 两步彼此独立：旧接口失败也不能跳过消息成员撤销与密钥轮换。
                 runCatching { account.removeCloudDevice(peerId) }
                     .onFailure { DLog.i(context, "cloud device delete failed: ${it.message}") }
+                runCatching { app.messageCenter.revokeDevice(peerId) }
+                    .onFailure { DLog.i(context, "message device revoke failed: ${it.message}") }
             }
         }
     }
@@ -443,11 +448,12 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         onRefreshSms = { app.smsSync.refresh() },
                     )
                 } else when (tab) {
-                    0 -> HomePage(
-                        accountState = accountState,
-                        peerCount = visiblePeers.size,
-                        smsMessages = smsMessages,
-                        onOpen = { detail = it },
+                    0 -> com.handemu.connect.messages.MessageCenterScreen(
+                        messages = flowMessages,
+                        state = messageState,
+                        onLogin = { detail = "账户登录" },
+                        onSend = app.messageCenter::sendText,
+                        onRefresh = app.messageCenter::refresh,
                     )
                     1 -> DevicesPage(
                         peers = visiblePeers,
@@ -979,7 +985,7 @@ private fun SettingsPage(
             Column {
                 SwitchPreference(
                     title = "剪贴板同步",
-                    summary = "复制文本后同步到已配对设备",
+                    summary = "复制文本后加密同步到同账户设备；未授权后台权限时仅前台读取",
                     checked = clipboardEnabled,
                     onCheckedChange = onClipboardEnabledChange,
                 )
@@ -1003,7 +1009,7 @@ private fun SettingsPage(
                 )
                 SwitchPreference(
                     title = "短信同步",
-                    summary = "收到短信后同步到已配对设备",
+                    summary = "收到短信后本机入库，并对账补传到同账户设备",
                     checked = smsEnabled,
                     onCheckedChange = onSmsEnabledChange,
                 )
@@ -1024,8 +1030,8 @@ private fun SettingsPage(
                     onClick = { if (smsGranted) onOpen("短信同步") else onRequestSmsPermission() },
                 )
                 ArrowPreference(
-                    title = "验证码通知读取",
-                    summary = if (nlEnabled) "已开启 · 短信通知可提取验证码" else "未开启 · HyperOS 拦截短信时读不到验证码",
+                    title = "系统通知读取",
+                    summary = if (nlEnabled) "已开启 · 通知按系统实际提供的内容同步" else "未开启 · 短信、微信等通知无法进入消息中心",
                     onClick = {
                         runCatching {
                             ctx.startActivity(android.content.Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))

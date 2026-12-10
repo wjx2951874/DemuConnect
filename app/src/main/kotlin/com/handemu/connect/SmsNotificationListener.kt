@@ -4,43 +4,64 @@ import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 
-/**
- * HyperOS 的「验证码安全保护」会让第三方 App 从短信数据库读不到验证码正文。
- * 系统短信通知通常仍显示验证码，这里作为兜底提取，交给 SmsSyncManager 同步。
- *
- * 需要用户在系统「通知使用权」里手动开启本服务，未开启不影响原有短信读取。
- */
+/** 手环式通知采集：读取系统实际提供的通知内容，不绕过应用的隐藏正文设置。 */
 class SmsNotificationListener : NotificationListenerService() {
     private val smsPackages = setOf(
-        "com.android.mms",
-        "com.miui.smsextra",
-        "com.google.android.apps.messaging",
+        "com.android.mms", "com.miui.smsextra", "com.google.android.apps.messaging",
         "com.samsung.android.messaging",
     )
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        val notification = sbn?.notification ?: return
+        val current = sbn ?: return
+        if (current.packageName == packageName) return
+        val notification = current.notification ?: return
         val extras = notification.extras ?: return
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-            ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
+        val title = sequenceOf(
+            extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE),
+            extras.getCharSequence(Notification.EXTRA_TITLE),
+        ).firstOrNull { !it.isNullOrBlank() }?.toString().orEmpty()
+        val baseText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+            ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+        val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            ?.mapNotNull { it?.toString() }?.filter { it.isNotBlank() }.orEmpty()
+        val messaging = runCatching {
+            androidx.core.app.NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
+        }.getOrNull()
+        val conversation = messaging?.messages.orEmpty().takeLast(6).mapNotNull { message ->
+            val text = message.text?.toString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val sender = message.sender?.toString()?.takeIf { it.isNotBlank() }
+            if (sender != null && sender != title) "$sender：$text" else text
+        }
+        val text = when {
+            conversation.isNotEmpty() -> conversation.joinToString("\n")
+            lines.isNotEmpty() -> lines.joinToString("\n")
+            else -> baseText
+        }
         if (text.isBlank() && title.isBlank()) return
-
-        val looksLikeSms = sbn.packageName in smsPackages ||
-            title.contains("短信") ||
-            title.contains("信息") ||
-            text.contains("验证码") ||
-            text.contains("verification", ignoreCase = true)
-        if (!looksLikeSms) return
-
-        val combined = "$title $text"
-        val code = Regex("(?<!\\d)(\\d{4,8})(?!\\d)").find(combined)?.groupValues?.get(1) ?: return
         val app = applicationContext as? DemuApp ?: return
-        app.smsSync.onVerificationCode(
-            source = title.ifBlank { "短信验证码" },
-            text = text.ifBlank { title },
-            code = code,
-            date = sbn.postTime,
+        val looksLikeSms = current.packageName in smsPackages ||
+            title == "短信" || title == "信息" ||
+            text.contains("验证码") || text.contains("verification", ignoreCase = true)
+        if (looksLikeSms) {
+            val address = title.ifBlank { "短信" }
+            app.smsSync.onSmsReceived(address, text.ifBlank { title }, current.postTime)
+            val combined = "$title $text"
+            val code = Regex("(?<!\\d)(\\d{4,8})(?!\\d)").find(combined)?.groupValues?.get(1)
+            if (code != null) app.smsSync.onVerificationCode(address, text.ifBlank { title }, code, current.postTime)
+            return
+        }
+        val appName = runCatching {
+            packageManager.getApplicationLabel(
+                packageManager.getApplicationInfo(current.packageName, 0),
+            ).toString()
+        }.getOrDefault(current.packageName)
+        app.messageCenter.publishNotification(
+            notificationKey = current.key,
+            packageName = current.packageName,
+            appName = appName,
+            title = title.ifBlank { appName },
+            text = text,
+            occurredAt = current.postTime,
         )
     }
 }
