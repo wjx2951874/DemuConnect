@@ -477,7 +477,12 @@ class PairingManager(
                 }
             }
         }
-        tryRelayLink(peer)
+        // 同一 Wi-Fi 下优先局域网：先直连，等一下不通再上中继。
+        // 以前直连和中继同时抢，经常是中继先连上，于是明明在一个路由器下却走了香港。
+        scope.launch {
+            delay(if (isOnWifi()) 1_200 else 0)
+            if (links[peer.id] == null) tryRelayLink(peer)
+        }
     }
 
     private fun tryReconnect(peer: DiscoveredPeer) {
@@ -550,9 +555,17 @@ class PairingManager(
                 error("对方身份校验失败")
             }
 
-            if (links[stored.id] != null) {
-                runCatching { socket.close() }
-                return
+            val existing = links[stored.id]
+            if (existing != null) {
+                // 中继链路遇到可用的局域网链路时让位：同一路由器下没必要绕香港。
+                val upgrading = !isTunneled(socket) && isTunneled(existing.socket)
+                if (!upgrading) {
+                    runCatching { socket.close() }
+                    return
+                }
+                links.remove(stored.id, existing)
+                runCatching { existing.close() }
+                DLog.i(context, "upgrade relay -> lan peer=${stored.name}")
             }
             if (peerIp != null && peerPort > 0) {
                 store.upsert(stored.copy(lastIp = peerIp, lastPort = peerPort))
@@ -668,6 +681,9 @@ class PairingManager(
     /** 这条 socket 是否来自中继（此时对端 IP 是服务器地址，不能拿来做地址校验）。 */
     fun isTunneled(socket: Socket): Boolean = relaySockets.contains(socket)
 
+    /** 当前这条链路是局域网还是中继（给界面和编码参数用）。 */
+    fun linkModeOf(peerId: String): LinkMode? = _linkModes.value[peerId]
+
     private fun refreshLinkModes() {
         _linkModes.value = links.mapValues { (_, session) ->
             if (isTunneled(session.socket)) LinkMode.Relay else LinkMode.Lan
@@ -773,6 +789,21 @@ class PairingManager(
                     }
                 }
                 store.load().forEach { peer ->
+                    // 已经在中继上、但确实在同一个 Wi-Fi 里：定期再试一次直连，能升就升。
+                    if (links[peer.id] != null && _linkModes.value[peer.id] == LinkMode.Relay &&
+                        isOnWifi() && peer.lastIp.isNotBlank()
+                    ) {
+                        tryReconnect(
+                            DiscoveredPeer(
+                                id = peer.id,
+                                name = peer.name,
+                                publicKey = peer.publicKey,
+                                ip = peer.lastIp,
+                                port = peer.lastPort,
+                                address = null,
+                            ),
+                        )
+                    }
                     if (links[peer.id] == null) {
                         if (_relayReachable.value.none { it == peer.id } && !isOnWifi()) {
                             statusOf(peer.id, "对方未连上中继，可能在飞行模式")
