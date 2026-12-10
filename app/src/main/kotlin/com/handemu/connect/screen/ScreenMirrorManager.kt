@@ -72,6 +72,15 @@ class ScreenMirrorManager(
             source?.takeIf { it.peerId == peerId }?.let { closeSource(it, "设备连接已断开，共享已停止") }
             viewer?.takeIf { it.peerId == peerId }?.let { resumeViewer(it.peerId, _state.value.deviceName, it.generation) }
         }
+        // 链路从中继升级到局域网 / P2P 时，旧的数据 socket 还挂在旧路径上，
+        // 不重新协商就一直是“徽标写着局域网、画面还是绕道”的状态。
+        pairing.addLinkModeListener { peerId, mode ->
+            val current = viewer
+            if (current == null || current.peerId != peerId) return@addLinkModeListener
+            if (mode == LinkMode.Lan || mode == LinkMode.P2p) {
+                scope.launch { reconnectViewer(peerId, _state.value.deviceName) }
+            }
+        }
         pairing.addDataConnectionHandler { socket, handshake ->
             if (handshake.optString("type") == "SCREEN_DATA_CONNECT") {
                 handleStream(socket, handshake)

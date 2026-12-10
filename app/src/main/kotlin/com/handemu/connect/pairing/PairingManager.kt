@@ -658,8 +658,7 @@ class PairingManager(
             if (existing != null) {
                 // 直连（局域网/P2P）遇到中继链路时顶替它；P2P 也能顶替中继，
                 // 但局域网已经是一跳直达，不再被 P2P 换掉，避免来回抖动。
-                val upgrading = isP2p(socket) && isTunneled(existing.socket) ||
-                    (!isTunneled(socket) && isTunneled(existing.socket))
+                val upgrading = rankOf(socketKind(socket)) > rankOf(socketKind(existing.socket))
                 if (!upgrading) {
                     runCatching { socket.close() }
                     return
@@ -871,7 +870,8 @@ class PairingManager(
     fun linkModeOf(peerId: String): LinkMode? = _linkModes.value[peerId]
 
     private fun refreshLinkModes() {
-        _linkModes.value = links.mapValues { (_, session) ->
+        val previous = _linkModes.value
+        val updated = links.mapValues { (_, session) ->
             when {
                 p2pSockets.contains(session.socket) -> LinkMode.P2p
                 turnSockets.contains(session.socket) -> LinkMode.Turn
@@ -879,9 +879,35 @@ class PairingManager(
                 else -> LinkMode.Lan
             }
         }
+        _linkModes.value = updated
+        updated.forEach { (peerId, mode) ->
+            if (previous[peerId] != mode) {
+                DLog.i(context, "link mode peer=$peerId ${previous[peerId]} -> $mode")
+                linkModeListeners.forEach { runCatching { it(peerId, mode) } }
+            }
+        }
     }
 
     private fun isP2p(socket: Socket): Boolean = p2pSockets.contains(socket)
+
+    private fun socketKind(socket: Socket): LinkMode = when {
+        p2pSockets.contains(socket) -> LinkMode.P2p
+        turnSockets.contains(socket) -> LinkMode.Turn
+        isTunneled(socket) -> LinkMode.Relay
+        else -> LinkMode.Lan
+    }
+
+    /** 数值越大越好：局域网一跳直达，P2P 打洞，其次是 UDP 中继，最后才是 TCP 中继。 */
+    private fun rankOf(mode: LinkMode): Int = when (mode) {
+        LinkMode.Lan -> 4
+        LinkMode.P2p -> 3
+        LinkMode.Turn -> 2
+        LinkMode.Relay -> 1
+    }
+
+    fun addLinkModeListener(listener: (String, LinkMode) -> Unit) {
+        linkModeListeners.add(listener)
+    }
 
     /**
      * 两端都可以发起：服务器按「设备对 + tag」配对，与方向无关，
@@ -1109,6 +1135,7 @@ class PairingManager(
 
     /** 打洞成功后的 UDP 隧道：真实数据通道，不再绕服务器。 */
     private val tunnels = ConcurrentHashMap<String, UdpTunnel>()
+    private val linkModeListeners = java.util.concurrent.CopyOnWriteArrayList<(String, LinkMode) -> Unit>()
     private val turnAttempts = ConcurrentHashMap<String, Long>()
     private val p2pAttempts = ConcurrentHashMap<String, Long>()
     private val turnSockets: MutableSet<Socket> =

@@ -50,11 +50,19 @@ class UdpTunnel(
         val pending = sortedMapOf<Int, ByteArray>()
         @Volatile var closed = false
         @Volatile var finSent = false
+        @Volatile var ackCounter = 0
     }
 
     internal class Segment(val bytes: ByteArray, val sentAt: Long, var tries: Int)
 
     private val channels = ConcurrentHashMap<Int, Channel>()
+
+    /**
+     * 在途字节上限（简单 AIMD）：一开始别把 256 段一次性灌进链路，
+     * 香港那条路上灌满就是大面积丢包，重传风暴之后画面全是马赛克。
+     */
+    @Volatile private var inflightLimit = 24
+    private val inflightBytes = AtomicInteger(0)
     private val running = AtomicBoolean(true)
     private val conv = AtomicInteger(0)
     @Volatile var lastReceive: Long = System.currentTimeMillis()
@@ -125,6 +133,10 @@ class UdpTunnel(
                             channel.incoming.offer(ByteArray(0))
                             break
                         }
+                        if (segment.tries == 1) {
+                            // 出现超时就把窗口砍半，别再继续加压
+                            inflightLimit = (inflightLimit / 2).coerceAtLeast(8)
+                        }
                         segment.tries++
                         send(id, entry.key, channel.expected, segment.bytes, CMD_PUSH)
                     }
@@ -155,7 +167,10 @@ class UdpTunnel(
         }
 
         // 对方已收下的部分出队
-        channel.sendQueue.keys.filter { it < ack }.forEach { channel.sendQueue.remove(it) }
+        channel.sendQueue.keys.filter { it < ack }.forEach { seq ->
+            channel.sendQueue.remove(seq)?.let { inflightBytes.addAndGet(-(it.bytes.size + HEADER)) }
+        }
+        if (inflightLimit < 96) inflightLimit += 1
 
         // 纯确认包（seq=-1）到此为止：绝不能再回一个确认，否则两边会互相确认到天荒地老。
         if (seq < 0) return
@@ -176,8 +191,9 @@ class UdpTunnel(
             }
         }
 
-        // 回执：把当前已按序收到的位置告诉对方
-        sendAck(channelId, channel)
+        // 回执：隔一个包回一次就够了，每包都回会让反向流量翻倍。
+        channel.ackCounter += 1
+        if (channel.ackCounter % 2 == 0 || payload.isEmpty()) sendAck(channelId, channel)
     }
 
     private fun getOrCreate(id: Int): Channel = channels.getOrPut(id) { Channel() }
@@ -212,8 +228,15 @@ class UdpTunnel(
             if (channel.closed) throw IOException("通道已关闭")
             val size = min(MSS, end - cursor)
             val payload = bytes.copyOfRange(cursor, cursor + size)
+            // 在途太多就先等一会儿，让确认回来再继续，别把链路灌爆。
+            var waited = 0
+            while (inflightBytes.get() > inflightLimit * MSS && !channel.closed) {
+                Thread.sleep(2)
+                if (++waited > 1_500) break
+            }
             val seq = synchronized(channel.sendLock) { channel.nextSeq++ }
             channel.sendQueue[seq] = Segment(payload, System.currentTimeMillis(), 0)
+            inflightBytes.addAndGet(size + HEADER)
             send(id, seq, channel.expected, payload, CMD_PUSH)
             cursor += size
         }
