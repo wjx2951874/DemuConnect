@@ -237,6 +237,16 @@ private fun NetworkTab(
             current.mobileData == true,
             onMobileData,
         )
+        if (current.dataDebug.isNotBlank()) {
+            Text(
+                "读数：${current.dataDebug}",
+                fontSize = 10.sp,
+                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.3f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+            )
+        }
         Divider()
         SwitchRow("蓝牙", current.bluetooth?.let { if (it) "已开启" else "已关闭" } ?: "读不到", current.bluetooth == true, onBluetooth)
         Divider()
