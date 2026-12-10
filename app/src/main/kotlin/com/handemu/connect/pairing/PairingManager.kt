@@ -389,6 +389,7 @@ class PairingManager(
                     .put("nonce", nonceA)
                     .put("port", serverPort)
                     .put("port6", serverPort6)
+                    .put("node", IrohLink.nodeId() ?: "")
 
                 writer.write(request.toString() + "\n")
                 writer.flush()
@@ -764,6 +765,7 @@ class PairingManager(
                 .put("nonce", nonceA)
                 .put("port", serverPort)
                 .put("port6", serverPort6)
+                .put("node", IrohLink.nodeId() ?: "")
             writer.write(hello.toString() + "\n")
             writer.flush()
 
@@ -1490,6 +1492,13 @@ class PairingManager(
             request.optInt("port6", request.optInt("port"))
         } else {
             request.optInt("port")
+        }
+        // 对端的 iroh node id 就在握手报文里，顺手存下来：以后跨网就按这个公钥拨号，
+        // 不用再等它把 IP/端口推过来。
+        val peerNode = request.optString("node")
+        if (peerNode.isNotBlank() && peerNode != stored.node) {
+            store.upsert(stored.copy(node = peerNode))
+            reloadPeers()
         }
         startLink(stored.id, socket, reader, writer, peerPort)
         DLog.i(context, "trusted link accepted peer=${stored.name}")

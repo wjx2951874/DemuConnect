@@ -453,6 +453,24 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                             },
                             onOpenReceived = { path -> app.transfers.openSaved(path) },
                             onOpenDiagnostics = { detail = "诊断" },
+                            onTestIroh = {
+                                val node = peer.node
+                                if (node.isBlank()) {
+                                    Toast.makeText(context, "对方还没有上报 node id：等它连上一次再来测", Toast.LENGTH_LONG).show()
+                                } else {
+                                    Toast.makeText(context, "正在测 iroh 直连…", Toast.LENGTH_SHORT).show()
+                                    Thread {
+                                        val path = com.handemu.connect.pairing.IrohLink.probe(node)
+                                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                            Toast.makeText(
+                                                context,
+                                                path?.let { "iroh：$it" } ?: "iroh：连不上（可能是对称 NAT 或对方未启动内核）",
+                                                Toast.LENGTH_LONG,
+                                            ).show()
+                                        }
+                                    }.start()
+                                }
+                            },
                             onDelete = {
                                 pairing.removePeer(peer.id)
                                 detail = "已配对设备"
