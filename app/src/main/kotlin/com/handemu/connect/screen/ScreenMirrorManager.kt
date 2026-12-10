@@ -370,14 +370,22 @@ class ScreenMirrorManager(
     }
 
     fun setMuted(muted: Boolean) {
+        // 先把界面状态改掉：以前音频通道没起来时这里直接 return，
+        // 按钮点了毫无反应，用户看到的就是「点了没变」。
+        _state.update { it.copy(audioEnabled = !muted) }
+        desiredMuted = muted
         val audio = viewer?.audio ?: return
         if (!audio.available) return
         audio.muted = muted
-        _state.update { it.copy(audioEnabled = !muted) }
     }
 
     fun stopSharing() {
-        val old = source ?: return
+        val old = source
+        if (old == null) {
+            // 会话已经不在了但界面还认为在共享：把状态清干净，按钮不能点了没反应。
+            _state.update { it.copy(sharingPeerId = "", sharingMessage = "已停止共享") }
+            return
+        }
         pairing.sendToPeer(old.peerId, JSONObject().put("type", "SCREEN_STOP").put("id", old.id))
         closeSource(old, "已停止共享")
     }
@@ -673,6 +681,12 @@ class ScreenMirrorManager(
         session.pending.add(kind)
         scope.launch {
             try {
+                val order = when (kind) {
+                    "video" -> 0
+                    "audio" -> 1
+                    else -> 2
+                }
+                awaitLocalTurn(session, order)
                 val local = connectLocal(session.scid)
                 session.sockets += remote
                 session.locals += local
@@ -717,6 +731,15 @@ class ScreenMirrorManager(
             }
         }
         throw last ?: IllegalStateException("画面通道建立失败")
+    }
+
+    /** 等到轮到自己（video=0 / audio=1 / control=2）再连 scrcpy 的本地 socket。 */
+    private suspend fun awaitLocalTurn(session: SourceSession, order: Int) {
+        val deadline = System.currentTimeMillis() + 4_000
+        while (session.localNext < order && System.currentTimeMillis() < deadline) {
+            kotlinx.coroutines.delay(40)
+        }
+        if (session.localNext == order) session.localNext = order + 1
     }
 
     private fun connectLocal(scid: Int): LocalSocket {
@@ -827,7 +850,12 @@ class ScreenMirrorManager(
                         _state.update { it.copy(audioEnabled = false, message = "声音未接通，画面和控制仍可用") }
                     })
                 session.audio = audioPlayer
+                // 用户上次的静音选择要延续，不然重连后突然出声。
+                audioPlayer.muted = desiredMuted
                 scope.launch { audioPlayer.run() }
+            } else if (viewer == session) {
+                // 没拿到音频流：别让界面继续显示「静音」把用户骗住。
+                _state.update { it.copy(audioEnabled = false, message = "声音未接通，画面和控制仍可用") }
             }
             val surface = awaitSurface()
             val decoder = VideoDecoder(video.getInputStream(), surface, session.running,
@@ -923,6 +951,9 @@ class ScreenMirrorManager(
         return true
     }
 
+    /** 用户最后一次选择的静音状态，重连后要延续。 */
+    @Volatile private var desiredMuted: Boolean = false
+
     private class ViewerSession(val id: String, val peerId: String, val generation: Long) {
         var token = UUID.randomUUID().toString()
         var supportsAudio = true
@@ -949,6 +980,13 @@ class ScreenMirrorManager(
 
     private class SourceSession(val id: String, val peerId: String, val scid: Int) {
         val token = UUID.randomUUID().toString()
+        /**
+         * scrcpy 服务端只按「连接到达顺序」认这三条流：video → audio → control。
+         * 我们三类流各有协程，谁先连本地 socket 是不确定的；一旦 audio 抢在 video 前面，
+         * 服务端就把视频流当成音频发出去，表现是「有时没声音、静音按钮也没反应」。
+         * 这里用序号闸门强制按顺序连，超时兜底避免死等。
+         */
+        @Volatile var localNext: Int = 0
         val pending = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
         /** 每类流（video/audio/control）当前占用的远端 socket，重连时就地替换。 */
         val streams = java.util.concurrent.ConcurrentHashMap<String, Socket>()

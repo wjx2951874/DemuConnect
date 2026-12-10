@@ -552,7 +552,8 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         onOpenReceived = { path -> app.transfers.openSaved(path) },
                         onOpenScreen = { peer -> detail = SCREEN_PREFIX + peer.id },
                         onPlanned = { name -> Toast.makeText(context, "「$name」正在开发中", Toast.LENGTH_SHORT).show() },
-                        sharingMessage = screenState.sharingMessage.takeIf { screenState.sharingPeerId.isNotBlank() } ?: "",
+                        sharing = screenState.sharingPeerId.isNotBlank(),
+                        sharingMessage = screenState.sharingMessage,
                         onStopSharing = { app.screen.stopSharing() },
                     )
                     else -> SettingsPage(
@@ -989,6 +990,7 @@ private fun DevicesPage(
     onOpenReceived: (String) -> Unit,
     onPlanned: (String) -> Unit,
     onOpenScreen: (com.handemu.connect.pairing.PairedPeer) -> Unit,
+    sharing: Boolean = false,
     sharingMessage: String = "",
     onStopSharing: () -> Unit = {},
 ) {
@@ -1009,6 +1011,7 @@ private fun DevicesPage(
         onSendFile = onSendFile,
         onOpenScreen = onOpenScreen,
         onPlanned = onPlanned,
+        sharing = sharing,
         sharingMessage = sharingMessage,
         onStopSharing = onStopSharing,
     )
