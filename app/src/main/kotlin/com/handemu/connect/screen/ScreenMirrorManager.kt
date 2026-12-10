@@ -145,6 +145,36 @@ class ScreenMirrorManager(
         viewer?.control?.key(keyCode)
     }
 
+    /**
+     * 锁屏密码页带 FLAG_SECURE，画面必然是全黑，但按键注入不受影响。
+     * 这里直接点亮屏幕、上滑、逐位发送数字键，最后回车，等于盲输密码。
+     */
+    fun unlockWithPin(pin: String) {
+        if (!pin.matches(Regex("^[0-9]{4,16}$"))) {
+            _state.update { it.copy(message = "密码只能是 4–16 位数字") }
+            return
+        }
+        scope.launch {
+            _state.update { it.copy(message = "正在发送解锁密码…") }
+            val sizeOutput = privilege.exec("wm size", 6_000).output
+            val match = Regex("(\\d+)x(\\d+)").find(sizeOutput)
+            val width = match?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 200 } ?: 1080
+            val height = match?.groupValues?.get(2)?.toIntOrNull()?.takeIf { it > 200 } ?: 2400
+            val digits = pin.map { "input keyevent ${7 + it.digitToInt()}; sleep 0.12; " }.joinToString("")
+            val command = "input keyevent 224; sleep 0.5; " +
+                "input swipe ${width / 2} ${height * 4 / 5} ${width / 2} ${height / 3} 260; sleep 0.7; " +
+                digits + "input keyevent 66"
+            val result = privilege.exec(command, 20_000)
+            val message = if (result.ok) {
+                "已发送解锁密码，若仍未解锁请再点一次"
+            } else {
+                "解锁发送失败：${result.output.take(80)}"
+            }
+            _state.update { it.copy(message = message) }
+            DLog.i(context, "unlock pin sent ok=${result.ok}")
+        }
+    }
+
     fun setMuted(muted: Boolean) {
         val audio = viewer?.audio ?: return
         if (!audio.available) return
@@ -242,7 +272,7 @@ class ScreenMirrorManager(
         val path = "$directory/scrcpy-server-v$SERVER_VERSION.jar"
         val asset = context.assets.open(ASSET_PATH).use { it.readBytes() }
         val check = privilege.exec("mkdir -p '$directory' && sha256sum '$path'", 10_000)
-        val expected = "dd1ea876c862fa35824a551602f6a08c05daabd0c0bb306f8a070668e3054cc6"
+        val expected = "b0d70d5d77e0d11dad12f5b50443ee66429c291f8c8fed696f7bb89c43595647"
         if (!check.ok || !check.output.startsWith(expected)) {
             _state.update { it.copy(sharingMessage = "首次使用：正在部署屏幕服务…") }
             val deploy = privilege.openProcess("mkdir -p '$directory' && cat > '$path' && chmod 644 '$path'")

@@ -56,11 +56,14 @@ fun ScreenControlScreen(
     onMute: (Boolean) -> Unit,
     onRetry: () -> Unit,
     onStop: () -> Unit,
+    onUnlock: (String) -> Unit,
     onBack: () -> Unit,
 ) {
     val currentState by rememberUpdatedState(state)
     var showMenu by remember { mutableStateOf(false) }
     var showStatus by remember { mutableStateOf(false) }
+    var showUnlock by remember { mutableStateOf(false) }
+    var pin by remember { mutableStateOf("") }
     LaunchedEffect(state.message) {
         showStatus = state.message.isNotBlank()
         if (showStatus) {
@@ -153,6 +156,58 @@ fun ScreenControlScreen(
             )
         }
 
+        if (showUnlock) {
+            // 锁屏密码页由系统判定为安全窗口，画面一定全黑，所以这里只能盲输。
+            Column(
+                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.9f)).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    "锁屏密码页受系统保护，画面无法显示，只能直接输入",
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    if (pin.isEmpty()) "未输入" else "•".repeat(pin.length),
+                    color = Color.White,
+                    fontSize = 22.sp,
+                )
+                Spacer(Modifier.height(16.dp))
+                listOf(
+                    listOf("1", "2", "3"),
+                    listOf("4", "5", "6"),
+                    listOf("7", "8", "9"),
+                    listOf("清空", "0", "解锁"),
+                ).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { key ->
+                            TextButton(
+                                text = key,
+                                onClick = {
+                                    when (key) {
+                                        "清空" -> pin = ""
+                                        "解锁" -> {
+                                            if (pin.length >= 4) {
+                                                onUnlock(pin)
+                                                showUnlock = false
+                                                pin = ""
+                                            }
+                                        }
+                                        else -> if (pin.length < 16) pin += key
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                TextButton(text = "关闭", onClick = { showUnlock = false; pin = "" })
+            }
+        }
+
         Row(
             Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -179,6 +234,10 @@ fun ScreenControlScreen(
                         BasicComponent(title = "远程返回", onClick = { showMenu = false; onKey(4) })
                         BasicComponent(title = "远程主页", onClick = { showMenu = false; onKey(3) })
                         BasicComponent(title = "最近任务", onClick = { showMenu = false; onKey(187) })
+                        BasicComponent(
+                            title = "远程解锁",
+                            onClick = { showMenu = false; pin = ""; showUnlock = true },
+                        )
                         BasicComponent(
                             title = if (state.audioEnabled) "静音" else "开启声音",
                             onClick = { showMenu = false; onMute(state.audioEnabled) },

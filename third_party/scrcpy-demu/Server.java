@@ -233,7 +233,8 @@ public final class Server {
             }
         });
 
-        dropRootPrivileges();
+        // Demu: 保留 root(uid=0)。安全虚拟显示需要系统级权限，
+        // 而注入的 hasInjectionPermission() 对 uid==0 直接放行。
 
         prepareMainLooper();
 

@@ -655,6 +655,16 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
         MotionEvent event = MotionEvent.obtain(lastTouchDown, now, action, pointerCount, pointerProperties, pointerCoords, 0, buttons, 1f, 1f,
                 DEFAULT_DEVICE_ID, 0, source, 0);
         boolean injected = Device.injectEvent(event, targetDisplayId, Device.INJECT_MODE_ASYNC);
+        if (!injected && Os.getuid() == 0) {
+            // 个别 ROM 不认 uid 0 的注入，降回 ADB shell 身份再试，避免触摸整体失效。
+            try {
+                Os.setuid(2000);
+                Ln.w("Demu injection denied as root, dropped to shell uid and retrying");
+                injected = Device.injectEvent(event, targetDisplayId, Device.INJECT_MODE_ASYNC);
+            } catch (Throwable t) {
+                Ln.e("Demu setuid fallback failed", t);
+            }
+        }
         if (!injected) {
             Ln.e("Demu inject failed: uid=" + Os.getuid() + " selinux=" + selinuxContext()
                     + " display=" + targetDisplayId + " action=" + action + " point=" + point
