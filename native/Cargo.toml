@@ -19,4 +19,6 @@ opt-level = "z"
 lto = true
 strip = true
 codegen-units = 1
-panic = "abort"
+# 必须 unwind：abort 会让 iroh 里任何一次 panic 直接杀掉整个 App 进程，
+# Kotlin 侧拦不住，表现就是启动即闪退。
+panic = "unwind"

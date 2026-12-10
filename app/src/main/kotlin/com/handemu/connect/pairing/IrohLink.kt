@@ -24,6 +24,15 @@ object IrohLink {
     /** 本机 node id；没启动成功就是 null。 */
     fun nodeId(): String? = nodeId
 
+    /** 后台线程启动。绝不能放主线程：nativeStart 要建 tokio 运行时并 bind 端点。 */
+    fun startAsync(context: Context) {
+        if (started) return
+        Thread({ runCatching { start(context) } }, "iroh-boot").start()
+    }
+
+    /** 内核上一次失败的原因，给界面显示用；没失败过是空串。 */
+    fun lastError(): String = runCatching { NativeLink.nativeLastError() }.getOrNull().orEmpty()
+
     @Synchronized
     fun start(context: Context) {
         if (started) return
@@ -46,8 +55,10 @@ object IrohLink {
      * 拨一次试试，只为了知道「现在能不能直连、走的是哪条路」。
      * 最多等 [timeoutMs]，拿到 direct/relay 就返回；连不上返回 null。
      */
-    fun probe(peerNode: String, timeoutMs: Long = 10_000): String? {
-        if (!isReady() || peerNode.isBlank()) return null
+    fun probe(context: Context, peerNode: String, timeoutMs: Long = 10_000): String? {
+        if (peerNode.isBlank()) return null
+        if (!isReady()) runCatching { start(context) }
+        if (!isReady()) return null
         val handle = runCatching { NativeLink.nativeDial(peerNode) }.getOrDefault(0L)
         if (handle == 0L) return null
         return try {

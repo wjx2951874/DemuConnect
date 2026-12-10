@@ -45,4 +45,7 @@ object NativeLink {
     external fun nativePath(handle: Long): String
 
     external fun nativeSelfTest(): String
+
+    /** 内核上一次失败/panic 的原文；空串表示没出过错。 */
+    external fun nativeLastError(): String?
 }
