@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import com.handemu.connect.DLog
 import com.handemu.connect.pairing.PairingManager
+import com.handemu.connect.pairing.PeerPermission
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,8 +44,13 @@ class ClipboardSyncManager(
     var cloudActive: () -> Boolean = { false }
 
     init {
-        pairing.addLinkMessageHandler { _, message ->
+        pairing.addLinkMessageHandler { peerId, message ->
             if (message.optString("type") == "CLIPBOARD_SET") {
+                // 有权重校验：对方没被允许同步剪贴板时，收到也不能写进本机剪贴板。
+                if (!pairing.isAllowed(peerId, PeerPermission.Clipboard)) {
+                    DLog.i(context, "clipboard denied peer=$peerId")
+                    return@addLinkMessageHandler
+                }
                 applyRemoteClipboard(message.optString("text"), "lan:${message.optLong("sentAt")}")
             }
         }

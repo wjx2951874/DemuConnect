@@ -10,6 +10,7 @@ import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import com.handemu.connect.DLog
 import com.handemu.connect.pairing.PairingManager
+import com.handemu.connect.pairing.PeerPermission
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -204,6 +205,17 @@ class FileTransferManager(
                     mime = message.optString("mime", "application/octet-stream"),
                     size = message.optLong("size"),
                 )
+                // 没授权就别弹「是否接收」了，直接回绝并把原因带回去：
+                // 发送端显示的是「对方未允许接收文件」，而不是一个没有解释的失败。
+                if (!pairing.isAllowed(peerId, PeerPermission.Files)) {
+                    DLog.i(context, "file offer denied peer=$peerId id=$id")
+                    pairing.sendToPeer(
+                        peerId,
+                        JSONObject().put("type", "FILE_REJECT").put("id", id)
+                            .put("reason", "对方未允许接收文件"),
+                    )
+                    return
+                }
                 _incoming.value = offer
             }
             "FILE_ACCEPT" -> pendingAccept.remove(message.optString("id"))?.complete(true)

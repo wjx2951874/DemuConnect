@@ -40,12 +40,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.handemu.connect.pairing.LinkMode
 import com.handemu.connect.pairing.PairedPeer
+import com.handemu.connect.pairing.PeerPermission
 import com.handemu.connect.pairing.RemoteDeviceInfo
 import com.handemu.connect.transfer.FileTransferState
 import com.handemu.connect.transfer.TransferStatus
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -71,6 +73,11 @@ fun DeviceDetailScreen(
     onDelete: () -> Unit,
     onOpenDiagnostics: () -> Unit = {},
     onTestIroh: () -> Unit = {},
+    /** 本机允许这台设备做什么（权威值，开关就是它）。 */
+    grants: Set<PeerPermission> = PeerPermission.defaults(),
+    /** 这台设备允许本机做什么（决定上面的动作入口能不能点）。 */
+    peerGrants: Set<PeerPermission> = PeerPermission.defaults(),
+    onGrantChange: (PeerPermission, Boolean) -> Unit = { _, _ -> },
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -158,15 +165,64 @@ fun DeviceDetailScreen(
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Tile("发送文件", Icons.Filled.Send, enabled = connected, Modifier.weight(1f)) {
-                        picker.launch(arrayOf("*/*"))
-                    }
-                    Tile("查看短信", Icons.Filled.Email, enabled = connected, Modifier.weight(1f)) { onOpenSms() }
-                    Tile("屏幕控制", Icons.Filled.Smartphone, enabled = connected, Modifier.weight(1f)) {
-                        onOpenScreen()
-                    }
+                    Tile(
+                        "发送文件",
+                        Icons.Filled.Send,
+                        enabled = connected && peerGrants.contains(PeerPermission.Files),
+                        Modifier.weight(1f),
+                    ) { picker.launch(arrayOf("*/*")) }
+                    Tile(
+                        "查看短信",
+                        Icons.Filled.Email,
+                        enabled = connected && peerGrants.contains(PeerPermission.Messages),
+                        Modifier.weight(1f),
+                    ) { onOpenSms() }
+                    Tile(
+                        "屏幕控制",
+                        Icons.Filled.Smartphone,
+                        enabled = connected && peerGrants.contains(PeerPermission.Mirror),
+                        Modifier.weight(1f),
+                    ) { onOpenScreen() }
                     Tile("刷新状态", Icons.Filled.Refresh, enabled = connected, Modifier.weight(1f)) { onRequestInfo() }
                 }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(vertical = 4.dp)) {
+                Text(
+                    "这台设备可以",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                )
+                PeerPermission.values().forEach { permission ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(permission.title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                permission.hint,
+                                fontSize = 11.sp,
+                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                            )
+                        }
+                        Switch(
+                            checked = grants.contains(permission),
+                            onCheckedChange = { onGrantChange(permission, it) },
+                        )
+                    }
+                }
+                Text(
+                    "关闭立即生效：对方做不到这件事，正在进行的操作也会当场中断。",
+                    fontSize = 11.sp,
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                )
             }
         }
 

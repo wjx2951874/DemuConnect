@@ -115,6 +115,8 @@ fun ScreenControlScreen(
                         )
                     }
                     setOnTouchListener { _, event ->
+                        // 对端没允许控制时，手势一个都不发：发了也只会被对方关掉通道。
+                        if (!currentState.canControl) return@setOnTouchListener true
                         when (event.actionMasked) {
                             android.view.MotionEvent.ACTION_MOVE -> {
                                 for (index in 0 until event.pointerCount) sendMapped(event, 2, index)
@@ -150,6 +152,17 @@ fun ScreenControlScreen(
                     .background(tint.copy(alpha = 0.18f), RoundedCornerShape(6.dp))
                     .padding(horizontal = 6.dp, vertical = 2.dp),
                 color = tint,
+                fontSize = 10.sp,
+            )
+        }
+
+        if (state.connected && !state.canControl) {
+            Text(
+                "仅观看 · 对方未允许控制",
+                modifier = Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = 64.dp)
+                    .background(Color(0xFFFF9F0A).copy(alpha = 0.18f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                color = Color(0xFFFF9F0A),
                 fontSize = 10.sp,
             )
         }

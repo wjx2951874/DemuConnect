@@ -9,8 +9,10 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Telephony
 import android.util.Base64
+import com.handemu.connect.DLog
 import com.handemu.connect.pairing.DeviceIdentity
 import com.handemu.connect.pairing.PairingManager
+import com.handemu.connect.pairing.PeerPermission
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -85,6 +87,11 @@ class SmsSyncManager(
         pairing.addLinkMessageHandler { peerId, json ->
             if (json.optString("type") != "SMS_SYNC") return@addLinkMessageHandler
             if (!_enabled.value) return@addLinkMessageHandler
+            // 短信里全是验证码，属于最高敏感度：对方没被明确授权就不能写进本机库。
+            if (!pairing.isAllowed(peerId, PeerPermission.Messages)) {
+                DLog.i(context, "sms denied peer=$peerId")
+                return@addLinkMessageHandler
+            }
             val source = json.optString("source", peerId)
             val sourceName = json.optString("source_name", peerId)
             val address = json.optString("address")

@@ -288,23 +288,7 @@ class PeerStore(context: Context) {
 
     fun upsert(peer: PairedPeer) {
         val peers = load().filterNot { it.id == peer.id } + peer
-        val array = JSONArray()
-        peers.forEach { item ->
-            array.put(
-                JSONObject()
-                    .put("id", item.id)
-                    .put("name", item.name)
-                    .put("public_key", item.publicKey)
-                    .put("last_ip", item.lastIp)
-                    .put("last_port", item.lastPort)
-                    .put("last_ip6", item.lastIp6)
-                    .put("last_port6", item.lastPort6)
-                    .put("node", item.node)
-                    .put("paired_at", item.pairedAt)
-                    .put("owner", item.owner)
-            )
-        }
-        prefs.edit().putString("peers", array.toString()).apply()
+        save(peers)
     }
 
     fun load(owner: String): List<PairedPeer> = load().filter { it.owner == owner }
@@ -322,6 +306,8 @@ class PeerStore(context: Context) {
     private fun save(peers: List<PairedPeer>) {
         val array = JSONArray()
         peers.forEach { item ->
+            // 每个字段都要原样写回：以前这里漏了 ip6/port6，
+            // 只要触发过一次 assignOwner 或 remove，IPv6 直连地址就被永久抹掉了。
             array.put(
                 JSONObject()
                     .put("id", item.id)
