@@ -34,6 +34,8 @@ class WebRtcLink(
     private val context: Context,
     private val emit: (JSONObject) -> Unit,
     private val onOpened: () -> Unit,
+    /** 浏览器从 P2P 通道下来的控制帧（触摸/按键）。 */
+    private val onInbound: ((ByteArray) -> Unit)? = null,
     private val onClosed: () -> Unit,
 ) {
     companion object {
