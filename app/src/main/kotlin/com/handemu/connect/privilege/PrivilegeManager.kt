@@ -52,6 +52,8 @@ data class PrivilegeState(
     val lastMessage: String = "",
     /** 权限自检的真实结果，用来确认“已授权”是不是真能跑命令。 */
     val selfTestOutput: String = "",
+    /** Root 探测逐条实录：试了哪个 su、返回了什么。给用户看，不靠猜。 */
+    val rootDetail: String = "",
     val testing: Boolean = false,
 ) {
     fun ready(channel: PrivilegeChannel): Boolean = when (channel) {
@@ -244,21 +246,55 @@ class PrivilegeManager(private val context: Context) {
 
     /** 直接实测 KernelSU/Magisk，不允许历史失败缓存阻止本次检测。 */
     private suspend fun probeRoot(): ExecResult = withContext(Dispatchers.IO) {
-        val result = runCommand("id", 8_000, PrivilegeChannel.Root)
-        val ok = result.ok && result.output.contains("uid=0")
-        val actual = if (ok) result else result.copy(
-            output = result.output.ifBlank { "su 未返回 uid=0" },
+        val attempts = mutableListOf<String>()
+        var success: ExecResult? = null
+        val paths = listOf(
+            "su",
+            "/system/bin/su",
+            "/system/xbin/su",
+            "/sbin/su",
+            "/debug_ramdisk/su",
+            "/data/adb/ksu/bin/su",
+            "/data/adb/magisk/su",
         )
+        for (path in paths) {
+            if (success != null) break
+            val r = execArgv(listOf(path, "-c", "id"), 2_500, PrivilegeChannel.Root)
+            attempts += "$path -c id -> ${r.code}: ${r.output.ifBlank { "(无输出)" }.replace("\n", " ").take(46)}"
+            if (r.code == 0 && r.output.contains("uid=0")) {
+                suPath = path
+                success = r
+                continue
+            }
+            if (r.code != -1) {
+                // su 存在但换了参数形式（有的临时 root 只认 `su 0 cmd`）。
+                val alt = execArgv(listOf(path, "0", "id"), 2_500, PrivilegeChannel.Root)
+                attempts += "$path 0 id -> ${alt.code}: ${alt.output.ifBlank { "(无输出)" }.replace("\n", " ").take(46)}"
+                if (alt.code == 0 && alt.output.contains("uid=0")) {
+                    suPath = path
+                    success = alt
+                }
+            }
+        }
+        // 临时 root 之后 adbd 可能就是 root，Shizuku 的 shell 直接是 uid=0。
+        if (success == null && shizukuReady()) {
+            val r = runCommand("id", 4_000, PrivilegeChannel.Shizuku)
+            attempts += "shizuku: id -> ${r.code}: ${r.output.replace("\n", " ").take(46)}"
+            if (r.ok && r.output.contains("uid=0")) success = r
+        }
+        val ok = success != null
+        val detail = attempts.joinToString("\n").take(800)
         prefs.edit().putBoolean(KEY_ROOT_OK, ok).putBoolean(KEY_ROOT_CHECKED, true).apply()
         _state.update {
             it.copy(
                 rootAvailable = ok,
                 rootChecked = true,
-                lastMessage = if (ok) "Root 已就绪" else "Root 不可用：${actual.output.take(100)}",
+                rootDetail = detail,
+                lastMessage = if (ok) "Root 已就绪（${suPath ?: "shizuku shell"}）" else "Root 不可用，实测记录见下方",
             )
         }
-        DLog.i(context, "root probe ok=$ok code=${result.code} output=${result.output.take(120)}")
-        actual
+        DLog.i(context, "root probe ok=$ok su=$suPath detail=${detail.replace("\n", " | ").take(300)}")
+        success ?: ExecResult(-1, detail, PrivilegeChannel.Root)
     }
 
     /**
@@ -366,7 +402,7 @@ class PrivilegeManager(private val context: Context) {
                 val process = when (channel) {
                     PrivilegeChannel.Shizuku ->
                         rikka.shizuku.DemuShizukuExec.newProcess(arrayOf("sh", "-c", command))
-                    PrivilegeChannel.Root -> ProcessBuilder("su", "-c", command)
+                    PrivilegeChannel.Root -> ProcessBuilder(rootArgv(command))
                         .redirectErrorStream(true).start()
                 }
                 if (channel == PrivilegeChannel.Root) {
@@ -399,11 +435,53 @@ class PrivilegeManager(private val context: Context) {
         }.getOrNull()
     }
 
+    /** 实测可用的 su 路径。临时 root / Magisk / KernelSU 各不相同，探测一次后缓存。 */
+    @Volatile private var suPath: String? = null
+
+    private fun rootArgv(command: String): List<String> = listOf(suPath ?: "su", "-c", command)
+
+    private fun awaitProcess(process: Process, timeoutMs: Long, channel: PrivilegeChannel): ExecResult {
+        val output = StringBuilder()
+        val reader = Thread {
+            runCatching { process.inputStream.bufferedReader().use { it.readText() } }
+                .onSuccess { output.append(it) }
+        }.apply { isDaemon = true; start() }
+        val latch = CountDownLatch(1)
+        Thread { runCatching { process.waitFor() }; latch.countDown() }
+            .apply { isDaemon = true; start() }
+        val finished = runCatching { latch.await(timeoutMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+        if (!finished) {
+            runCatching { process.destroy() }
+            return ExecResult(-1, "${channel.label} 执行超时", channel)
+        }
+        reader.join(1_000)
+        val code = runCatching { process.exitValue() }.getOrDefault(-1)
+        return ExecResult(code, output.toString().trim(), channel)
+    }
+
+    private fun execArgv(argv: List<String>, timeoutMs: Long, channel: PrivilegeChannel): ExecResult {
+        val process = runCatching { ProcessBuilder(argv).redirectErrorStream(true).start() }
+            .getOrElse { return ExecResult(-1, "启动失败：${it.message}", channel) }
+        return awaitProcess(process, timeoutMs, channel)
+    }
+
+    /** 指定通道打开一条持久的提权进程；Root 走实测到的 su 路径。 */
+    fun openProcessAs(channel: PrivilegeChannel, command: String): PrivilegedProcess? = runCatching {
+        val process = when (channel) {
+            PrivilegeChannel.Shizuku ->
+                rikka.shizuku.DemuShizukuExec.newProcess(arrayOf("sh", "-c", command))
+            PrivilegeChannel.Root ->
+                ProcessBuilder(rootArgv(command)).redirectErrorStream(true).start()
+        }
+        _state.update { it.copy(active = channel) }
+        PrivilegedProcess(process, channel)
+    }.getOrNull()
+
     fun runCommand(command: String, timeoutMs: Long, channel: PrivilegeChannel): ExecResult {
         val process: Process = runCatching<Process> {
             when (channel) {
                 PrivilegeChannel.Shizuku -> rikka.shizuku.DemuShizukuExec.newProcess(arrayOf("sh", "-c", command))
-                PrivilegeChannel.Root -> ProcessBuilder("su", "-c", command)
+                PrivilegeChannel.Root -> ProcessBuilder(rootArgv(command))
                     .redirectErrorStream(true)
                     .start()
             }

@@ -9,6 +9,7 @@ import com.handemu.connect.DLog
 import com.handemu.connect.pairing.LinkMode
 import com.handemu.connect.pairing.PairingManager
 import com.handemu.connect.pairing.PeerPermission
+import com.handemu.connect.privilege.PrivilegeChannel
 import com.handemu.connect.privilege.PrivilegeManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -631,10 +632,16 @@ class ScreenMirrorManager(
             " control=true tunnel_forward=true cleanup=false power_on=true stay_awake=true " +
             "clipboard_autosync=false 2>&1"
         val command = contextRunner + serverCommand
-        val privilegedProcess = if (audio) {
-            privilege.openProcessAsShell(command) ?: privilege.openProcess(command)
-        } else {
-            privilege.openProcess(command)
+        // 有 Root 就一定走 Root：Root 域连自己的抽象 socket、抓内部声音都不受限。
+        // 以前这里优先 Shizuku，导致「明明有 Root」却仍以 shell 身份跑服务端，
+        // Shizuku 一授权反而把能用的通道换成了不能用的那条。
+        val rootReady = privilege.state.value.rootAvailable
+        val privilegedProcess = when {
+            rootReady -> privilege.openProcessAs(PrivilegeChannel.Root, command)
+                ?: privilege.openProcessAsShell(command)
+                ?: privilege.openProcess(command)
+            audio -> privilege.openProcessAsShell(command) ?: privilege.openProcess(command)
+            else -> privilege.openProcess(command)
         }
         session.process = privilegedProcess.process
         session.channel = privilegedProcess.channel.label

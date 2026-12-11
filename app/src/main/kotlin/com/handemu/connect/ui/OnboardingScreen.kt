@@ -200,10 +200,12 @@ fun OnboardingScreen(
                     ) {
                         PrivilegePanel(
                             rootAvailable = state.rootAvailable,
+                            rootDetail = state.rootDetail,
                             shizukuAuthorized = state.shizukuAuthorized,
                             shizukuAvailable = state.shizukuAvailable,
                             shizukuInstalled = state.shizukuInstalled,
                             busy = busy,
+                            onRetest = { privilege.checkRoot() },
                             onRoot = {
                                 if (!busy) {
                                     busy = true
@@ -233,7 +235,9 @@ fun OnboardingScreen(
                             Spacer(Modifier.height(12.dp))
                             NormalModeCard(onContinue = { step = STEP_PERMISSIONS })
                         }
-                        if (lastMsg.isNotBlank()) {
+                        // 以前这里只丢一行字，用户看不出是没授权还是 su 不在默认路径。
+                        // 现在结果和逐条实测记录都摊在 Root 卡片里，这行只在有明确动作反馈时出现。
+                        if (lastMsg.isNotBlank() && lastMsg.startsWith("Root 没")) {
                             Spacer(Modifier.height(12.dp))
                             Text(
                                 text = lastMsg,
@@ -528,17 +532,19 @@ private fun CheckBoxMark() {
 @Composable
 private fun PrivilegePanel(
     rootAvailable: Boolean,
+    rootDetail: String,
     shizukuAuthorized: Boolean,
     shizukuAvailable: Boolean,
     shizukuInstalled: Boolean,
     busy: Boolean,
     onRoot: () -> Unit,
+    onRetest: () -> Unit,
     onShizuku: () -> Unit,
 ) {
     AppCard {
         BasicComponent(
             title = "Root 权限",
-            summary = if (rootAvailable) "已授权，画面、声音、控制全部可以直接接管" else "最高权限通道，画面与声音都能免确认",
+            summary = if (rootAvailable) "已接管：画面、声音、控制全部直接可用" else "最高权限通道，画面与声音都能免确认",
             endActions = {
                 if (rootAvailable) CheckBoxMark()
             },
@@ -552,9 +558,44 @@ private fun PrivilegePanel(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
-                Text("去授权")
+                Text(if (busy) "正在检测…" else "去授权")
             }
         }
+        // 检测失败不该只丢一句“检测不到”。把每条 su 的真实返回摊开，
+        // 用户自己就能看出是没授予、还是 su 在别的路径。
+        if (rootDetail.isNotBlank()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
+            ) {
+                Text(
+                    text = if (rootAvailable) "检测记录" else "没检测到 Root，实测记录如下",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = rootDetail,
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            MiuixTheme.colorScheme.surfaceContainer,
+                            RoundedCornerShape(10.dp),
+                        )
+                        .padding(10.dp),
+                )
+            }
+        }
+        TextButton(
+            text = if (busy) "检测中…" else "重新检测 Root",
+            onClick = onRetest,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+        )
     }
     Spacer(Modifier.height(12.dp))
     AppCard {
