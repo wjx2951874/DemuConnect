@@ -227,9 +227,10 @@ class ScreenMirrorManager(
         }
     }
 
-    fun reconnectViewer(peerId: String, name: String) {
+    fun reconnectViewer(peerId: String, name: String, notifyPeer: Boolean = true) {
         // 普通 openViewer 会复用当前会话；显式重连必须先废止旧 generation 和全部 socket。
-        stopViewer(notify = true, keepState = false)
+        // notifyPeer=false 用于「静音/降级后原地换一条链路」：别让对方弹一句「对方已结束观看」。
+        stopViewer(notify = notifyPeer, keepState = false)
         openViewer(peerId, name)
     }
 
@@ -381,25 +382,32 @@ class ScreenMirrorManager(
     }
 
     fun setMuted(muted: Boolean) {
-        // 先把界面状态改掉：以前音频通道没起来时这里直接 return，
-        // 按钮点了毫无反应，用户看到的就是「点了没变」。
-        _state.update { it.copy(audioEnabled = !muted) }
         desiredMuted = muted
-        if (!muted) setAudioRequested(true) else setAudioRequested(false)
+        setAudioRequested(!muted)
+        // 静音 = 把声音还给被控机。只在本地把音量调 0 会变成两台都没声：
+        // 源端音频被 scrcpy 抓走，原本就不在本机扬声器上，这边再静音就彻底听不见了。
+        audioCaptureSuppressed = muted
+        lastAudioFallbackAt = 0L
+        _state.update { it.copy(audioEnabled = !muted) }
         val session = viewer ?: return
-        val audio = session.audio
-        if (audio != null && audio.available) {
-            audio.muted = muted
-            return
-        }
-        // 音频通道已经断了（对端切了音频源、Opus 解码出错等）：只把图标点亮是骗人的，
-        // 要真的重新拉一条会话，声音才可能回来。
-        if (!muted) {
-            val peerId = session.peerId.ifBlank { _state.value.peerId }
-            if (peerId.isNotBlank()) {
-                _state.update { it.copy(message = "声音通道已断开，正在重新连接…") }
-                DLog.i(context, "audio dead, reconnect for sound peer=$peerId")
-                reconnectViewer(peerId, _state.value.deviceName)
+        val peerId = session.peerId.ifBlank { _state.value.peerId }
+        if (peerId.isBlank()) return
+        val name = _state.value.deviceName
+        if (muted) {
+            if (session.audio != null) {
+                _state.update { it.copy(audioEnabled = false, message = "声音已交还被控机，正在重连…") }
+                DLog.i(context, "mute: hand sound back to peer=$peerId")
+                reconnectViewer(peerId, name, notifyPeer = false)
+            }
+        } else {
+            val player = session.audio
+            if (player != null && player.available) {
+                player.muted = false
+                _state.update { it.copy(audioEnabled = true) }
+            } else {
+                _state.update { it.copy(message = "正在接回声音…") }
+                DLog.i(context, "unmute: reconnect to capture audio peer=$peerId")
+                reconnectViewer(peerId, name, notifyPeer = false)
             }
         }
     }
@@ -586,13 +594,13 @@ class ScreenMirrorManager(
         // 系统播放声音只有 shell(uid 2000) 能抓：CAPTURE_AUDIO_OUTPUT 是签名权限，
         // Root(uid 0) 即使能切 shell 域也拿不到，AudioRecord 会被拒——这就是
         // 「点声音重连后仍然流转不了」的真正原因。只有 Shizuku 是真正的 shell 进程。
-        val audioWanted = Build.VERSION.SDK_INT >= 30 && audioRequested()
+        val audioWanted = Build.VERSION.SDK_INT >= 30 && audioRequested() && !audioCaptureSuppressed
         val shellReady = privilege.shizukuReady()
         val audio = audioWanted && shellReady
         if (audioWanted && !shellReady) {
             DLog.i(context, "audio skipped: shizuku not ready, id=" + identity.output.take(60))
             _state.update {
-                it.copy(message = "抓系统声音需要 Shizuku（shell 身份），当前只有 Root，已改为仅画面")
+                it.copy(message = "声音留在被控机：抓系统声音需要 Shizuku（shell 身份），当前只有 Root")
             }
         }
         session.audioEnabled = audio
@@ -919,17 +927,41 @@ class ScreenMirrorManager(
                         if (viewer == session) _state.update { it.copy(message = "画面和声音已连接") }
                     },
                     onError = { error ->
-                        // 无音频不影响屏幕控制，明确显示原因而不是拖垮整个会话。
+                        // 无音频不影响屏幕控制，但绝不能两台都没声：
+                        // 解码失败就把音频捕获整个关掉，声音交还被控机。
                         DLog.i(context, "screen audio stopped: $error")
-                        _state.update { it.copy(audioEnabled = false, message = "声音未接通，画面和控制仍可用") }
+                        val now = System.currentTimeMillis()
+                        val canFallback = viewer == session && now - lastAudioFallbackAt > 15_000
+                        if (canFallback) {
+                            lastAudioFallbackAt = now
+                            audioCaptureSuppressed = true
+                            val peer = session.peerId.ifBlank { _state.value.peerId }
+                            if (peer.isNotBlank()) {
+                                _state.update {
+                                    it.copy(audioEnabled = false, message = "声音解码失败，已交还被控机，正在重连…")
+                                }
+                                DLog.i(context, "audio fallback: hand sound back to peer=$peer reason=$error")
+                                scope.launch { reconnectViewer(peer, _state.value.deviceName, notifyPeer = false) }
+                            } else {
+                                _state.update { it.copy(audioEnabled = false, message = "声音未接通，画面和控制仍可用") }
+                            }
+                        } else {
+                            _state.update { it.copy(audioEnabled = false, message = "声音未接通，画面和控制仍可用") }
+                        }
                     })
                 session.audio = audioPlayer
                 // 用户上次的静音选择要延续，不然重连后突然出声。
                 audioPlayer.muted = desiredMuted
                 scope.launch { audioPlayer.run() }
             } else if (viewer == session) {
-                // 没拿到音频流：别让界面继续显示「静音」把用户骗住。
-                _state.update { it.copy(audioEnabled = false, message = "声音未接通，画面和控制仍可用") }
+                // 没拿到音频流：主动静音时声音本来就在被控机上，别误报成「未接通」。
+                val handedBack = audioCaptureSuppressed || desiredMuted
+                _state.update {
+                    it.copy(
+                        audioEnabled = false,
+                        message = if (handedBack) "声音留在被控机，本机不转发" else "声音未接通，画面和控制仍可用",
+                    )
+                }
             }
             val surface = awaitSurface()
             val decoder = VideoDecoder(video.getInputStream(), surface, session.running,
@@ -1029,6 +1061,16 @@ class ScreenMirrorManager(
 
     /** 用户最后一次选择的静音状态，重连后要延续。 */
     @Volatile private var desiredMuted: Boolean = !audioRequested()
+
+    /**
+     * 本次会话是否不抓声音。抓声音会把被控机的播放通路改成 loopback，
+     * 被控机自己就没声了；所以只要这边不打算出声（静音/解码失败），
+     * 就干脆别抓，让声音留在被控机上——绝不允许两头都听不见。
+     */
+    @Volatile private var audioCaptureSuppressed: Boolean = false
+
+    /** 解码失败自动交还声音的节流，防止反复重连成环。 */
+    @Volatile private var lastAudioFallbackAt: Long = 0L
 
     /** 声音默认抓：镜像的意义就是把对端声音一起带过来，以前默认关着等于永远没声。 */
     private fun audioRequested(): Boolean =
