@@ -623,8 +623,10 @@ class ScreenMirrorManager(
             // send_stream_meta/send_frame_meta 必须显式开：接收端靠 4 字节 codec id 和
             // 12 字节包头（含 config 标志）来解流，服务端默认值一变就全错位。
             if (session.peerAudioCodec == "raw") {
-                // PCM 直通：带宽 1.5 Mbps，但兼容性最好，Opus 解不开时退回这里。
-                "audio=true audio_source=output audio_dup=true send_stream_meta=true send_frame_meta=true"
+                // PCM 直通：必须显式 audio_codec=raw。scrcpy 的默认编码就是 opus，
+                // 少写这一项等于还在用 opus，接收端照样进 MediaCodec 然后炸在 Released。
+                "audio=true audio_codec=raw audio_source=output audio_dup=true " +
+                    "send_stream_meta=true send_frame_meta=true"
             } else {
                 "audio=true audio_codec=opus audio_bit_rate=64000 audio_source=output audio_dup=true " +
                     "send_stream_meta=true send_frame_meta=true"
