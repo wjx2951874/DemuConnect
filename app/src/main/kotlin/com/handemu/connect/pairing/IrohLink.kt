@@ -108,7 +108,14 @@ object IrohLink {
         }
         // 自建中转：设置页保存的值优先，其次看 filesDir/relay.txt（一行一个 URL）。
         // 必须在 nativeStart 之前：端点 bind 时就把 relay 定下来了。
-        runCatching { NativeLink.nativeSetRelays(relayConfig(context)) }
+        // 配了多台时先实测挑最快的，避免抽到劣化线路。
+        val candidates = RelayPick.split(relayConfig(context))
+        val (picked, latencies) = RelayPick.fastest(candidates)
+        if (latencies.isNotEmpty()) {
+            DLog.i(context, "中继实测：" + latencies.entries.sortedBy { it.value }
+                .joinToString(" · ") { "${it.key} ${it.value}ms" })
+        }
+        runCatching { NativeLink.nativeSetRelays(picked ?: candidates.firstOrNull().orEmpty()) }
         val id = runCatching { NativeLink.nativeStart(seed) }.getOrNull() ?: return
         nodeId = id
         started = true

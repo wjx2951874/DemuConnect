@@ -24,8 +24,12 @@ fun main(args: Array<String>) {
         log("SEED_MISSING")
         kotlin.system.exitProcess(2)
     }
-    // 允许用环境变量指定中继，便于在服务器上直接验证自建 relay 是否真的连上
-    IrohLink.relays = System.getenv("DEMU_IROH_RELAYS").orEmpty()
+    // 允许用环境变量指定中继，便于在服务器上直接验证自建 relay 是否真的连上。
+    // 填多个时走和正式启动相同的「并发测延迟选最快」逻辑。
+    val candidates = splitRelays(System.getenv("DEMU_IROH_RELAYS").orEmpty())
+    val (picked, latencies) = pickFastestRelay(candidates)
+    log("PICK=" + (picked ?: "-") + " LAT=" + latencies)
+    IrohLink.relays = picked ?: candidates.firstOrNull().orEmpty()
     IrohLink.start(seed)
     if (!IrohLink.isReady()) {
         log("AVAILABLE=${com.handemu.connect.NativeLink.available} FROM=${com.handemu.connect.NativeLink.loadedFrom}")

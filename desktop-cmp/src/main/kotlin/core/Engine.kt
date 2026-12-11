@@ -150,6 +150,9 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
     @Volatile var clipboardSync: Boolean = true
 
     @Volatile var irohReady: Boolean = false
+
+    /** 多台中继的实测延迟（"url 12ms · url 41ms"），给设置页显示用。 */
+    @Volatile var relayPickInfo: String = ""
         private set
     val irohNodeId: String? get() = IrohLink.nodeId()
 
@@ -163,8 +166,16 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
         runCatching { startDiscovery() }
         // iroh 起得慢（建 tokio 运行时 + bind 端点），放后台，不拖住界面
         thread(isDaemon = true, name = "iroh-boot") {
-            // 自建中转必须在端点 bind 之前塞进原生层，否则整轮都用官方 relay
-            IrohLink.relays = relayConfigText()
+            // 自建中转必须在端点 bind 之前塞进原生层，否则整轮都用官方 relay。
+            // 配了多台时在这里实测挑最快的，避免抽签抽到劣化线路。
+            val candidates = splitRelays(relayConfigText())
+            val (picked, latencies) = pickFastestRelay(candidates)
+            if (latencies.isNotEmpty()) {
+                relayPickInfo = latencies.entries
+                    .sortedBy { it.value }
+                    .joinToString(" · ") { "${it.key} ${it.value}ms" }
+            }
+            IrohLink.relays = picked ?: candidates.firstOrNull().orEmpty()
             IrohLink.start(store.irohSeed)
             if (IrohLink.isReady()) {
                 irohReady = true

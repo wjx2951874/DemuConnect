@@ -495,7 +495,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsPage(state: A
         }
     }
     item { SectionLabel("自建中转") }
-    item { RelayCard() }
+    item { RelayCard(state) }
 }
 
 /**
@@ -505,7 +505,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsPage(state: A
  * 地址必须在端点 bind 之前生效，所以保存后要重启应用。
  */
 @Composable
-private fun RelayCard() {
+private fun RelayCard(state: AppUiState) {
     var text by remember { mutableStateOf(core.relayConfigText()) }
     var saved by remember { mutableStateOf(false) }
     Card(insideMargin = PaddingValues(16.dp)) {
@@ -513,10 +513,18 @@ private fun RelayCard() {
             Text("中转服务器", style = MiuixTheme.textStyles.title4)
             Spacer(Modifier.height(3.dp))
             Text(
-                "一行一个地址。留空使用自带中继 relay.handemu.com。保存后重启生效。",
+                "一行一个地址，填多台会自动实测选最快的。保存后重启生效。",
                 style = MiuixTheme.textStyles.footnote2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
+            if (state.engine.relayPickInfo.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "实测：" + state.engine.relayPickInfo,
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.primary,
+                )
+            }
             Spacer(Modifier.height(10.dp))
             TextField(
                 value = text,
