@@ -1,6 +1,7 @@
 package ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -65,6 +66,7 @@ fun App(state: AppUiState) {
     state.revision
     val behavior = MiuixScrollBehavior()
     Row(modifier = Modifier.fillMaxSize().background(MiuixTheme.colorScheme.background)) {
+        Box(modifier = Modifier.fillMaxHeight()) {
         NavigationRail(
             expanded = true,
             modifier = Modifier.fillMaxHeight(),
@@ -91,12 +93,6 @@ fun App(state: AppUiState) {
                 icon = MiuixIcons.Symbol.Send.toImageVector(),
                 label = "传输",
             )
-            NavigationRailItem(
-                selected = state.page == 2,
-                onClick = { state.page = 2 },
-                icon = MiuixIcons.Symbol.AccountsSync.toImageVector(),
-                label = "账户",
-            )
             // 控制页只在有会话时出现：没连设备时不占导航位。
             if (state.screen != null) {
                 NavigationRailItem(
@@ -118,6 +114,10 @@ fun App(state: AppUiState) {
                 icon = MiuixIcons.Symbol.Send.toImageVector(),
                 label = "消息",
             )
+            // 给底部账户卡留出位置，避免被压在最后一项上
+            Spacer(Modifier.height(66.dp))
+        }
+        AccountChip(state, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
         }
 
         Scaffold(
@@ -254,6 +254,75 @@ private fun SectionLabel(text: String) {
         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         modifier = Modifier.padding(start = 6.dp, top = 4.dp),
     )
+}
+
+/**
+ * 侧边栏底部的账户卡：头像 + 名字，点一下进账户页。
+ *
+ * 「账户」原来和设置平级占一个导航位，但它是低频入口，做成头像卡更接近系统应用的习惯，
+ * 也省掉一行导航。
+ */
+@Composable
+private fun AccountChip(state: AppUiState, modifier: Modifier = Modifier) {
+    val user = state.account.user
+    val signedIn = user != null
+    val name = user?.nickname?.ifBlank { user.username } ?: "未登录"
+    val subtitle = if (signedIn) {
+        user?.email?.ifBlank { user.username }.orEmpty()
+    } else {
+        "点此登录账号"
+    }
+    Row(
+        modifier = modifier
+            .width(212.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(MiuixTheme.colorScheme.secondaryContainer)
+            .clickable { state.page = 2 }
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(
+                    if (signedIn) MiuixTheme.colorScheme.primary
+                    else MiuixTheme.colorScheme.background
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (signedIn) {
+                Text(
+                    name.take(1).uppercase(),
+                    style = MiuixTheme.textStyles.title4,
+                    color = MiuixTheme.colorScheme.onPrimary,
+                )
+            } else {
+                Icon(
+                    imageVector = MiuixIcons.Symbol.AccountsSync.toImageVector(),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+        }
+        Spacer(Modifier.width(9.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                name,
+                style = MiuixTheme.textStyles.footnote1,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                subtitle,
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }
 
 @Composable
