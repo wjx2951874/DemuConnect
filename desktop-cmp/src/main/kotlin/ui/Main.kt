@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Alignment
@@ -26,9 +27,10 @@ import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
 import kotlin.concurrent.thread
 
-fun main() {
+fun main(args: Array<String>) {
     maybeScreenshotAndExit()
-    runApp()
+    // 安装时勾了「开机自启」，注册表里带 --tray：开机直接进托盘，不弹主窗口
+    runApp(startInTray = args.any { it.trimStart('-') == "tray" })
 }
 
 /** 剪贴板没有跨平台变更事件，只能轮询；800ms 一次，开销可忽略。 */
@@ -55,7 +57,7 @@ private fun startClipboardSync(engine: Engine) {
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
-private fun runApp() = application {
+private fun runApp(startInTray: Boolean = false) = application {
     val state = rememberWindowState(
         size = DpSize(1080.dp, 720.dp),
         position = WindowPosition.Aligned(Alignment.Center),
@@ -108,9 +110,33 @@ private fun runApp() = application {
         }
     }
 
+    // 托盘：关窗只隐藏，程序继续在后台听手机；真退出走托盘菜单。
+    val windowRef = remember { arrayOfNulls<androidx.compose.ui.awt.ComposeWindow>(1) }
+    val trayIcon = remember {
+        TraySupport.install(
+            onShow = {
+                windowRef[0]?.let {
+                    it.isVisible = true
+                    it.toFront()
+                }
+            },
+            onExit = { exitApplication() },
+        )
+    }
+    DisposableEffect(Unit) {
+        // 只负责在退出时摘掉托盘图标，否则任务栏会留一个幽灵图标
+        onDispose {
+            TraySupport.remove(trayIcon)
+            windowRef[0]?.isVisible = false
+        }
+    }
+
     MiuixWindow(
         state = state,
-        onCloseRequest = ::exitApplication,
+        onCloseRequest = {
+            // 有托盘就最小化到托盘，没有托盘（无桌面环境）才真退出
+            if (trayIcon != null) windowRef[0]?.isVisible = false else exitApplication()
+        },
         title = "Demu 互联",
         // 静态玻璃：Windows 11 走系统 Mica/Acrylic 材质，不做逐帧模糊，避免持续占用 CPU
         properties = MiuixWindowProperties.default(
@@ -122,6 +148,10 @@ private fun runApp() = application {
             },
         ),
     ) {
+        windowRef[0] = window
+        LaunchedEffect(Unit) {
+            if (startInTray) window.isVisible = false
+        }
         MiuixTheme(colors = lightColorScheme()) {
             Box(modifier = Modifier.fillMaxSize().background(MiuixTheme.colorScheme.surface)) {
                 App(ui)

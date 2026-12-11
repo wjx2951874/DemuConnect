@@ -38,10 +38,15 @@ class AppUiState(
     var revision by mutableStateOf(0)
         private set
 
+    /** 设备页右栏详情当前选中的设备。 */
+    var selectedPeerId by mutableStateOf("")
+
+    val selectedPeer: PeerView? get() = peers.firstOrNull { it.id == selectedPeerId }
+
     var autoAccept by mutableStateOf(engine.autoAccept)
     var clipboardSync by mutableStateOf(engine.clipboardSync)
     var relayEnabled by mutableStateOf(false)
-    var startOnBoot by mutableStateOf(false)
+    var startOnBoot by mutableStateOf(Startup.isEnabled())
     var receiveDir by mutableStateOf("")
     var showNearby by mutableStateOf(false)
 
@@ -84,6 +89,14 @@ class AppUiState(
         screenFrame = null
         screenMessage = ""
         screenError = ""
+    }
+
+    /** 把当前设备同步到账号（换电脑登录后能直接看到）。 */
+    fun syncSelected() {
+        if (!account.loggedIn) return
+        kotlin.concurrent.thread(isDaemon = true, name = "demu-sync-one") {
+            account.syncDevices(engine.store.peers(), engine.selfCloudDevice())
+        }
     }
 
     /** 点「控制」：开一个屏幕会话，把解码帧直接喂给界面。 */

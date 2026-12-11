@@ -40,7 +40,9 @@ compose.desktop {
             // resources/common/** 会被放进安装包的 app 目录：
             // CI 把编好的 demulink.dll 拷到 resources/common/native/，运行时按该路径加载
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
-            targetFormats(TargetFormat.Msi, TargetFormat.Exe)
+            // 只产「免安装目录」(app-image)：真正的安装程序交给 Inno Setup 打，
+            // 因为 jpackage 的向导里加不了「开机自启」这种自定义勾选项。
+            targetFormats(TargetFormat.AppImage)
             packageName = "DemuConnect"
             packageVersion = "0.2.0"
             windows {

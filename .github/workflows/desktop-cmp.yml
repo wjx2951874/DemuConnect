@@ -62,18 +62,37 @@ jobs:
           New-Item -ItemType Directory -Force desktop-cmp/resources/common/native | Out-Null
           Copy-Item native-dll/demulink.dll desktop-cmp/resources/common/native/demulink.dll
           Get-Item desktop-cmp/resources/common/native/demulink.dll | Select-Object FullName, Length
-      - name: 编译并打包 MSI + EXE
+      - name: 编译并产出免安装目录（jpackage app-image）
         working-directory: desktop-cmp
         run: ./gradlew packageReleaseDistributionForCurrentOS --no-daemon --console=plain
       - name: 校验 DLL 真的进了 app 目录
         shell: pwsh
         run: |
           Get-ChildItem -Recurse desktop-cmp/build/compose/binaries/main-release -Filter demulink.dll | Select-Object FullName, Length
-          Get-ChildItem -Recurse desktop-cmp/build/compose/binaries/main-release | Select-Object FullName, Length
+          Get-Item desktop-cmp/build/compose/binaries/main-release/app/DemuConnect/DemuConnect.exe | Select-Object FullName, Length
+      - name: 安装 Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          (Get-ChildItem 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe').FullName
+      - name: 下载官方简体中文安装界面
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $u = 'https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/Unofficial/ChineseSimplified.isl'
+          Invoke-WebRequest $u -OutFile desktop-cmp/installer/ChineseSimplified.isl
+          (Get-Item desktop-cmp/installer/ChineseSimplified.isl).Length
+      - name: 编译安装程序（带桌面快捷方式 / 开机自启勾选）
+        shell: pwsh
+        run: |
+          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' `
+            '/DAppDirPath=..\build\compose\binaries\main-release\app\DemuConnect' `
+            'desktop-cmp\installer\demu-connect.iss'
+      - name: 列出安装包
+        shell: pwsh
+        run: Get-ChildItem desktop-cmp/build/installer/*.exe | Select-Object FullName, @{n='MB';e={[math]::Round($_.Length/1MB,1)}}
       - uses: actions/upload-artifact@v4
         with:
-          name: DemuConnect-Windows
-          path: |
-            desktop-cmp/build/compose/binaries/main-release/msi/*.msi
-            desktop-cmp/build/compose/binaries/main-release/exe/*.exe
-          if-no-files-found: warn
+          name: DemuConnect-Setup
+          path: desktop-cmp/build/installer/*.exe
+          if-no-files-found: error

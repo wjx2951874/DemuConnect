@@ -1,0 +1,61 @@
+﻿; DemuConnect Windows 安装程序（Inno Setup 6）
+; 由 CI 在 windows-latest 上编译：ISCC.exe installer\demu-connect.iss
+; 前置产物：build\compose\binaries\main-release\app\DemuConnect（jpackage app-image）
+
+#define AppName "DemuConnect"
+#define AppVersion "0.2.0"
+#define AppPublisher "Demu"
+#define AppExeName "DemuConnect.exe"
+
+; 允许 CI 用 /DAppDirPath=... 覆盖，避免路径变动后脚本失效
+#ifndef AppDirPath
+  #define AppDirPath "..\build\compose\binaries\main-release\app\DemuConnect"
+#endif
+
+[Setup]
+AppId={{6F1B2C74-9C4E-4B2A-9E7D-3A5C1D8B0E42}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppVerName={#AppName} {#AppVersion}
+AppPublisher={#AppPublisher}
+DefaultDirName={autopf}\{#AppName}
+DefaultGroupName=Demu
+DisableProgramGroupPage=yes
+OutputDir=..\build\installer
+OutputBaseFilename=DemuConnect-Setup-{#AppVersion}
+SetupIconFile=app-icon.ico
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+; 装到当前用户目录，不需要管理员权限，避免 UAC 弹窗（也便于开机自启写 HKCU）
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+UninstallDisplayIcon={app}\{#AppExeName}
+UninstallDisplayName={#AppName}
+
+#if FileExists(AddBackslash(SourcePath) + "ChineseSimplified.isl")
+[Languages]
+Name: "cn"; MessagesFile: "ChineseSimplified.isl"
+#endif
+
+[Tasks]
+Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: checkedonce
+Name: "autostart"; Description: "开机自动启动（在托盘常驻）"; GroupDescription: "附加任务："
+
+[Files]
+Source: "{#AppDirPath}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
+
+[Registry]
+; 勾了「开机自启」才写注册表；--tray 让它开机时直接缩到托盘，不弹主窗口
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "DemuConnect"; ValueData: """{app}\{#AppExeName}"" --tray"; Flags: uninsdeletevalue; Tasks: autostart
+
+[Run]
+Filename: "{app}\{#AppExeName}"; Description: "立即运行 {#AppName}"; Flags: nowait postinstall skipifsilent
+
+; 卸载故意不清 %APPDATA%\DemuConnect：那里是配对记录、消息库和账号凭据，
+; 重装后还能接着用；真要清就手动删。

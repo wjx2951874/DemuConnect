@@ -131,33 +131,36 @@ fun App(state: AppUiState) {
                 )
             },
         ) { padding ->
-            if (state.page == 4) {
-                // 控制页要撑满剩余高度，不能塞进 LazyColumn（纵向无约束会让 fillMaxSize 失效）。
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding)
-                        .padding(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 20.dp),
-                ) {
-                    ScreenPage(state)
+            when (state.page) {
+                0 -> DevicesSplit(state, padding)
+                4 -> {
+                    // 控制页要撑满剩余高度，不能塞进 LazyColumn（纵向无约束会让 fillMaxSize 失效）。
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(padding)
+                            .padding(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 20.dp),
+                    ) {
+                        ScreenPage(state)
+                    }
                 }
-            } else {
-                val listState = rememberLazyListState()
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding)
-                        .nestedScroll(behavior.nestedScrollConnection),
-                    contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 28.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    when (state.page) {
-                        0 -> devicesPage(state)
-                        1 -> transfersPage(state)
-                        2 -> accountPage(state)
-                        5 -> messagesPage(state)
-                        else -> settingsPage(state)
+                else -> {
+                    val listState = rememberLazyListState()
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(padding)
+                            .nestedScroll(behavior.nestedScrollConnection),
+                        contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 28.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        when (state.page) {
+                            1 -> transfersPage(state)
+                            2 -> accountPage(state)
+                            5 -> messagesPage(state)
+                            else -> settingsPage(state)
+                        }
                     }
                 }
             }
@@ -462,7 +465,16 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsPage(state: A
             )
             SettingRow("节点 ID", state.engine.irohNodeId?.take(16)?.plus("…") ?: "—")
             SettingRow("本机端口", if (state.engine.port > 0) "${state.engine.port}" else "—")
-            SwitchRow("开机自启", "开机后在托盘常驻", state.startOnBoot, last = true) { state.startOnBoot = it }
+            SwitchRow("开机自启", "开机后在托盘常驻", state.startOnBoot, last = true) {
+                val next = it
+                // 这里必须落到系统里（Windows 注册表 Run / Linux autostart），
+                // 只改内存里的开关等于骗人，重启就没了。
+                kotlin.concurrent.thread(isDaemon = true) {
+                    val ok = Startup.set(next)
+                    state.startOnBoot = if (ok) next else Startup.isEnabled()
+                    state.bump()
+                }
+            }
         }
     }
 }
