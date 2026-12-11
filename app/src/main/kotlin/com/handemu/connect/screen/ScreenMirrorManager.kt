@@ -600,9 +600,8 @@ class ScreenMirrorManager(
                 DLog.i(context, "ADB shell SELinux probe failed: ${probe.output}")
             }
         }
-        // 系统播放声音只有 shell(uid 2000) 能抓：CAPTURE_AUDIO_OUTPUT 是签名权限，
-        // Root(uid 0) 即使能切 shell 域也拿不到，AudioRecord 会被拒——这就是
-        // 「点声音重连后仍然流转不了」的真正原因。只有 Shizuku 是真正的 shell 进程。
+        // 抓系统声音要 CAPTURE_AUDIO_OUTPUT（签名权限）：Shizuku 的 shell 身份最稳，
+        // Root 在部分 ROM 上也能过，所以两条通道都试，谁可用用哪个，不再一刀切。
         // 只看对方这次要不要声音：本机自己上次当观看端时的静音/失败状态不参与判断，
         // 否则一台设备只要静过一次，之后当被控机就再也传不出声音。
         val audioWanted = Build.VERSION.SDK_INT >= 30 && session.peerWantsAudio
@@ -611,14 +610,12 @@ class ScreenMirrorManager(
         val audio = audioWanted
         if (Build.VERSION.SDK_INT < 30) {
             DLog.i(context, "audio skipped: sdk=" + Build.VERSION.SDK_INT)
-            newSource.audioNote = "被控机是 Android 10 及以下，系统不支持共享内部声音"
+            session.audioNote = "被控机是 Android 10 及以下，系统不支持共享内部声音"
             _state.update { it.copy(message = "这台设备是 Android 10 及以下，系统不支持共享内部声音") }
-        } else if (audioWanted && !shellReady) {
-            DLog.i(context, "audio skipped: shizuku not ready, id=" + identity.output.take(60))
-            newSource.audioNote = "被控机没跑 Shizuku，抓系统声音要用 shell 身份启动，Root 不够"
-            _state.update {
-                it.copy(message = "声音留在被控机：抓系统声音要用 Shizuku（shell 身份）启动，当前只有 Root")
-            }
+        } else if (audioWanted && !privilege.state.value.anyReady) {
+            DLog.i(context, "audio skipped: no privilege channel")
+            session.audioNote = "被控机没有任何提权通道，抓不到系统声音"
+            _state.update { it.copy(message = "声音留在被控机：需要 Root 或 Shizuku 才能抓系统声音") }
         }
         session.audioEnabled = audio
         val audioParams = if (audio) {
