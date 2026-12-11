@@ -29,6 +29,10 @@ import kotlin.concurrent.thread
 
 fun main(args: Array<String>) {
     maybeScreenshotAndExit()
+    // 已有实例在跑：把它的窗口叫到前台，本进程直接退，避免多套引擎/多个托盘图标
+    if (!SingleInstance.becomePrimary()) {
+        kotlin.system.exitProcess(0)
+    }
     // 安装时勾了「开机自启」，注册表里带 --tray：开机直接进托盘，不弹主窗口
     runApp(startInTray = args.any { it.trimStart('-') == "tray" })
 }
@@ -149,6 +153,11 @@ private fun runApp(startInTray: Boolean = false) = application {
         ),
     ) {
         windowRef[0] = window
+        SingleInstance.onActivate = {
+            window.isVisible = true
+            if (window.extendedState == java.awt.Frame.ICONIFIED) window.extendedState = java.awt.Frame.NORMAL
+            window.toFront()
+        }
         LaunchedEffect(Unit) {
             if (startInTray) window.isVisible = false
         }
