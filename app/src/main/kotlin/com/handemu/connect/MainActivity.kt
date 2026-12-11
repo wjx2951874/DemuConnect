@@ -771,6 +771,21 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
             onRecord = { app.system.recordScreen() },
             onKillForeground = { app.system.killForeground() },
             onRebootRecovery = { app.system.rebootRecovery() },
+            onSendText = { app.system.sendText(it) },
+            onGesture = { app.system.gesture(it) },
+            onMedia = { app.system.media(it) },
+            onDpi = { app.system.setDpi(it) },
+            onResetDisplay = { app.system.resetDisplay() },
+            onPing = { app.system.ping() },
+            onA11y = { app.system.setA11y(it) },
+            onLockPin = { app.system.setLockPin(it) },
+            onLaterLock = { app.system.laterLock(it) },
+            onLaterMute = { app.system.laterMute(it) },
+            onLoadApps = { app.system.loadApps() },
+            onAppStart = { app.system.appStart(it) },
+            onAppStop = { app.system.appStop(it) },
+            onAppUninstall = { app.system.appUninstall(it) },
+            onTrimCaches = { app.system.trimCaches() },
         )
     }
 }

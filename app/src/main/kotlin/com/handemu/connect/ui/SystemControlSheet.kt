@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -49,6 +50,7 @@ private enum class PanelTab(val label: String) {
     Network("网络"),
     Display("显示"),
     Action("操作"),
+    App("应用"),
 }
 
 /**
@@ -96,6 +98,21 @@ fun SystemControlSheet(
     onRecord: () -> Unit = {},
     onKillForeground: () -> Unit = {},
     onRebootRecovery: () -> Unit = {},
+    onSendText: (String) -> Unit = {},
+    onGesture: (String) -> Unit = {},
+    onMedia: (String) -> Unit = {},
+    onDpi: (Int) -> Unit = {},
+    onResetDisplay: () -> Unit = {},
+    onPing: () -> Unit = {},
+    onA11y: (Boolean) -> Unit = {},
+    onLockPin: (String) -> Unit = {},
+    onLaterLock: (Int) -> Unit = {},
+    onLaterMute: (Int) -> Unit = {},
+    onLoadApps: () -> Unit = {},
+    onAppStart: (String) -> Unit = {},
+    onAppStop: (String) -> Unit = {},
+    onAppUninstall: (String) -> Unit = {},
+    onTrimCaches: () -> Unit = {},
 ) {
     var tab by remember { mutableStateOf(PanelTab.Network) }
     val surface = MiuixTheme.colorScheme.onSurface
@@ -224,6 +241,10 @@ fun SystemControlSheet(
                     scanning = state.scanning,
                     onRoaming = onRoaming,
                     onRescan = onRescan,
+                    signal = current.signal,
+                    operatorName = current.operatorName,
+                    latencyMs = current.latencyMs,
+                    onPing = onPing,
                 )
 
                 PanelTab.Display -> DisplayTab(
@@ -241,6 +262,19 @@ fun SystemControlSheet(
                     onMute = onMute,
                     refreshRate = current.refreshRate,
                     onRefreshRate = onRefreshRate,
+                    dpi = current.dpi,
+                    onDpi = onDpi,
+                    onResetDisplay = onResetDisplay,
+                )
+
+                PanelTab.App -> AppTab(
+                    apps = current.apps,
+                    fgPkg = current.fgPkg,
+                    onLoadApps = onLoadApps,
+                    onAppStart = onAppStart,
+                    onAppStop = onAppStop,
+                    onAppUninstall = onAppUninstall,
+                    onTrimCaches = onTrimCaches,
                 )
 
                 PanelTab.Action -> ActionTab(
@@ -257,6 +291,14 @@ fun SystemControlSheet(
                     onRecord = onRecord,
                     onKillForeground = onKillForeground,
                     onRebootRecovery = onRebootRecovery,
+                    onSendText = onSendText,
+                    onGesture = onGesture,
+                    onMedia = onMedia,
+                    onLaterLock = onLaterLock,
+                    onLaterMute = onLaterMute,
+                    onA11y = onA11y,
+                    onLockPin = onLockPin,
+                    a11y = current.a11y,
                 )
             }
             Spacer(Modifier.height(10.dp))
@@ -284,6 +326,10 @@ private fun NetworkTab(
     scanning: Boolean = false,
     onRoaming: (Boolean) -> Unit = {},
     onRescan: () -> Unit = {},
+    signal: String? = null,
+    operatorName: String? = null,
+    latencyMs: Int? = null,
+    onPing: () -> Unit = {},
 ) {
     GroupCard {
         SwitchRow("Wi-Fi", current.wifi?.let { if (it) "已开启" else "已关闭" } ?: "读不到", current.wifi == true, onWifi)
@@ -332,6 +378,23 @@ private fun NetworkTab(
         InfoRow("Wi-Fi", current.ssid ?: "未连接")
         Divider()
         InfoRow("IP 地址", current.ip ?: "读不到")
+        Divider()
+        InfoRow("运营商", operatorName ?: "读不到")
+        Divider()
+        InfoRow("信号", signal ?: "读不到")
+        Divider()
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                latencyMs?.let { "上次延迟 ${it}ms" } ?: "还没测过延迟",
+                fontSize = 12.sp,
+                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                modifier = Modifier.weight(1f),
+            )
+            PanelButton("测延迟") { onPing() }
+        }
     }
 
     Spacer(Modifier.height(12.dp))
@@ -515,6 +578,9 @@ private fun DisplayTab(
     onMute: () -> Unit,
     refreshRate: Float? = null,
     onRefreshRate: (Int) -> Unit = {},
+    dpi: Int? = null,
+    onDpi: (Int) -> Unit = {},
+    onResetDisplay: () -> Unit = {},
 ) {
     GroupCard(title = "亮度") {
         Row(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -525,6 +591,25 @@ private fun DisplayTab(
         }
         Divider()
         SwitchRow("自动亮度", "由对方的光线传感器决定", current.brightnessAuto, onBrightnessAuto)
+    }
+
+    Spacer(Modifier.height(12.dp))
+
+    GroupCard(title = "显示密度") {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(280 to "小", 320 to "标准", 400 to "大", 480 to "超大").forEach { (value, label) ->
+                Chip(label, dpi != null && kotlin.math.abs(dpi - value) < 20) { onDpi(value) }
+            }
+        }
+        Row(Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PanelButton("恢复默认分辨率与密度") { onResetDisplay() }
+        }
+        Text(
+            if (dpi != null) "当前 ${dpi}dpi" else "读不到当前密度",
+            fontSize = 11.sp,
+            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+            modifier = Modifier.padding(start = 16.dp, bottom = 10.dp),
+        )
     }
 
     Spacer(Modifier.height(12.dp))
@@ -598,6 +683,101 @@ private fun DisplayTab(
 }
 
 @Composable
+private fun AppTab(
+    apps: List<SystemControlManager.AppInfo>,
+    fgPkg: String?,
+    onLoadApps: () -> Unit,
+    onAppStart: (String) -> Unit,
+    onAppStop: (String) -> Unit,
+    onAppUninstall: (String) -> Unit,
+    onTrimCaches: () -> Unit,
+) {
+    var pendingUninstall by remember { mutableStateOf<String?>(null) }
+
+    GroupCard(title = "维护") {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PanelButton(if (apps.isEmpty()) "读取应用列表" else "刷新列表") { onLoadApps() }
+        }
+        Row(Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PanelButton("清理各应用缓存") { onTrimCaches() }
+        }
+        Text(
+            if (fgPkg != null) "对方前台：$fgPkg" else "抓不到对方前台应用",
+            fontSize = 11.sp,
+            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.42f),
+            modifier = Modifier.padding(start = 16.dp, bottom = 12.dp),
+        )
+    }
+
+    Spacer(Modifier.height(12.dp))
+
+    GroupCard(title = "已安装 · 第三方") {
+        if (apps.isEmpty()) {
+            Text(
+                "还没读列表。只取前 80 个第三方应用，系统应用不列，避免刷出一整屏没用的东西。",
+                fontSize = 12.sp,
+                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            )
+        }
+        apps.forEachIndexed { index, app ->
+            if (index > 0) Divider()
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Text(
+                    app.pkg,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Text(
+                        "启动",
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier.clickable { onAppStart(app.pkg) },
+                    )
+                    Text(
+                        "强停",
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier.clickable { onAppStop(app.pkg) },
+                    )
+                    Text(
+                        "卸载",
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.error,
+                        modifier = Modifier.clickable { pendingUninstall = app.pkg },
+                    )
+                }
+                if (pendingUninstall == app.pkg) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("确认卸载？会清掉该应用数据", fontSize = 11.sp, color = MiuixTheme.colorScheme.error)
+                        Text(
+                            "确认",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.error,
+                            modifier = Modifier.clickable {
+                                onAppUninstall(app.pkg)
+                                pendingUninstall = null
+                            },
+                        )
+                        Text(
+                            "取消",
+                            fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                            modifier = Modifier.clickable { pendingUninstall = null },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ActionTab(
     rootReady: Boolean,
     onNavBack: () -> Unit,
@@ -612,6 +792,21 @@ private fun ActionTab(
     onRecord: () -> Unit = {},
     onKillForeground: () -> Unit = {},
     onRebootRecovery: () -> Unit = {},
+    onSendText: (String) -> Unit = {},
+    onGesture: (String) -> Unit = {},
+    onMedia: (String) -> Unit = {},
+    onDpi: (Int) -> Unit = {},
+    onResetDisplay: () -> Unit = {},
+    onPing: () -> Unit = {},
+    onA11y: (Boolean) -> Unit = {},
+    onLockPin: (String) -> Unit = {},
+    onLaterLock: (Int) -> Unit = {},
+    onLaterMute: (Int) -> Unit = {},
+    onLoadApps: () -> Unit = {},
+    onAppStart: (String) -> Unit = {},
+    onAppStop: (String) -> Unit = {},
+    onAppUninstall: (String) -> Unit = {},
+    onTrimCaches: () -> Unit = {},
 ) {
     GroupCard(title = "导航键") {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -642,6 +837,91 @@ private fun ActionTab(
 
     Spacer(Modifier.height(12.dp))
 
+    GroupCard(title = "远程输入") {
+        var draft by remember { mutableStateOf("") }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BasicTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                singleLine = true,
+                textStyle = TextStyle(fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurface),
+                modifier = Modifier
+                    .weight(1f)
+                    .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f), RoundedCornerShape(9.dp))
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "发送",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = MiuixTheme.colorScheme.primary.copy(alpha = if (draft.isBlank()) 0.4f else 1f),
+                modifier = Modifier
+                    .clickable(enabled = draft.isNotBlank()) {
+                        onSendText(draft)
+                        draft = ""
+                    }
+                    .padding(vertical = 8.dp, horizontal = 4.dp),
+            )
+        }
+        Text(
+            "直接注入对方当前焦点输入框，不会弹出对方输入法；只支持英文、数字与符号，中文请用剪贴板流转。",
+            fontSize = 10.sp,
+            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+            modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp),
+        )
+    }
+
+    Spacer(Modifier.height(12.dp))
+
+    GroupCard(title = "手势遥控") {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PanelButton("上滑") { onGesture("swipe_up") }
+            PanelButton("下滑") { onGesture("swipe_down") }
+            PanelButton("点击中心") { onGesture("tap_c") }
+        }
+        Row(Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PanelButton("左滑") { onGesture("swipe_left") }
+            PanelButton("右滑") { onGesture("swipe_right") }
+            PanelButton("长按中心") { onGesture("long_c") }
+        }
+    }
+
+    Spacer(Modifier.height(12.dp))
+
+    GroupCard(title = "媒体控制") {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PanelButton("上一首") { onMedia("prev") }
+            PanelButton("播放/暂停") { onMedia("play") }
+            PanelButton("暂停") { onMedia("pause") }
+            PanelButton("下一首") { onMedia("next") }
+        }
+    }
+
+    Spacer(Modifier.height(12.dp))
+
+    GroupCard(title = "定时执行") {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PanelButton("5 分钟后锁屏") { onLaterLock(5) }
+            PanelButton("15 分钟后锁屏") { onLaterLock(15) }
+        }
+        Row(Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PanelButton("30 分钟后锁屏") { onLaterLock(30) }
+            PanelButton("30 分钟后静音") { onLaterMute(30) }
+        }
+        Text(
+            "指令在对方本地定时，本机退出也不受影响。",
+            fontSize = 10.sp,
+            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+            modifier = Modifier.padding(start = 16.dp, bottom = 10.dp),
+        )
+    }
+
+    Spacer(Modifier.height(12.dp))
+
     DangerCard(
         rootReady = rootReady,
         onReboot = onReboot,
@@ -656,14 +936,28 @@ private fun DangerCard(
     onReboot: () -> Unit,
     onShutdown: () -> Unit,
     onRecovery: () -> Unit = {},
+    a11y: Boolean? = null,
+    onA11y: (Boolean) -> Unit = {},
+    onLockPin: (String) -> Unit = {},
 ) {
     var confirm by remember { mutableStateOf<String?>(null) }
+    var pin by remember { mutableStateOf("") }
     GroupCard(title = "危险操作") {
         if (confirm == null) {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SwitchRow(
+                "无障碍总开关",
+                a11y?.let { if (it) "已开启" else "已关闭" } ?: "读不到",
+                a11y == true,
+                onA11y,
+            )
+            Divider()
+            Row(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DangerButton("重启对方", enabled = rootReady) { confirm = "reboot" }
                 DangerButton("关机对方", enabled = rootReady) { confirm = "shutdown" }
+            }
+            Row(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DangerButton("进 Recovery", enabled = rootReady) { confirm = "recovery" }
+                DangerButton("改锁屏密码", enabled = rootReady) { confirm = "pin" }
                 if (!rootReady) {
                     Text(
                         "需 Root",
@@ -671,6 +965,34 @@ private fun DangerCard(
                         color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.4f),
                         modifier = Modifier.align(Alignment.CenterVertically),
                     )
+                }
+            }
+        } else if (confirm == "pin") {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Text(
+                    "设置后立即生效，输错会被锁在外面。请确认你记得这串数字。",
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.error,
+                )
+                Spacer(Modifier.height(8.dp))
+                BasicTextField(
+                    value = pin,
+                    onValueChange = { pin = it.filter { c -> c.isDigit() }.take(8) },
+                    singleLine = true,
+                    textStyle = TextStyle(fontSize = 15.sp, color = MiuixTheme.colorScheme.onSurface),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f), RoundedCornerShape(9.dp))
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PanelButton("取消") { confirm = null; pin = "" }
+                    DangerButton("确认设置", enabled = pin.length in 4..8) {
+                        onLockPin(pin)
+                        pin = ""
+                        confirm = null
+                    }
                 }
             }
         } else {
