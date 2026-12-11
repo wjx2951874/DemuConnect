@@ -80,25 +80,50 @@ class WebConsole(
     private var retryJob: Job? = null
     private var stopped = false
 
-    /** 账号模式掉线后按 10s / 30s / 60s 重试，最多三次，避免手机一直挂着空连接。 */
+    /**
+     * 账号模式掉线后一直重试：3s 起步、逐次翻倍、封顶 60s。
+     * 「登录一次就一直在」是产品前提，所以这里不设次数上限，
+     * 只有用户主动下线（stop）或退出账号才会停。
+     */
     private fun retryAccount() {
         if (stopped) return
         if (account.token().isBlank()) return
         if (retryJob?.isActive == true) return
         retryJob = scope.launch {
-            val delays = longArrayOf(10_000, 30_000, 60_000)
-            for (delay in delays) {
-                if (stopped) return@launch
-                delay(delay)
+            var wait = 3_000L
+            while (!stopped) {
+                delay(wait)
                 if (stopped) return@launch
                 val token = account.token()
                 if (token.isBlank()) return@launch
-                _state.update { it.copy(running = true, accountMode = true, message = "正在重新上线…") }
+                _state.update { it.copy(running = true, accountMode = true, message = "连接断开，正在重连…") }
                 openAccountSocket(token)
-                delay(8_000)
-                if (_state.value.running) return@launch   // 连上了就停
+                delay(6_000)
+                if (_state.value.running && socket != null) return@launch
+                wait = (wait * 2).coerceAtMost(60_000L)
             }
         }
+    }
+
+    private val prefs by lazy { context.getSharedPreferences("demu_web", android.content.Context.MODE_PRIVATE) }
+
+    /** 只有用户自己点「下线」才为 true；重启 App / 开机都不会自动恢复上线。 */
+    var manualOffline: Boolean
+        get() = prefs.getBoolean("manual_offline", false)
+        private set(value) {
+            prefs.edit().putBoolean("manual_offline", value).apply()
+        }
+
+    fun setManualOffline(value: Boolean) {
+        manualOffline = value
+    }
+
+    /** 系统层面自动上线：登录了、没被用户下线，就连上去。不需要用户进任何页面。 */
+    fun autoStart() {
+        if (manualOffline) return
+        if (account.token().isBlank()) return
+        if (_state.value.running && socket != null) return
+        start()
     }
 
     fun start() {
@@ -190,7 +215,14 @@ class WebConsole(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                DLog.i(context, "web console ws failed: ${t.message}")
+                DLog.i(context, "web console ws failed: ${t.message} / ${response?.code}")
+                socket = null
+                if (response?.code == 401) {
+                    // token 被拒：重试没有意义，让用户重新登录一次
+                    _state.update { it.copy(running = false, message = "账号登录已失效，请重新登录") }
+                    teardown()
+                    return
+                }
                 _state.update { it.copy(running = false, message = "连接服务器失败：${t.message?.take(60)}") }
                 teardown()
                 // 账号模式掉线大多只是网络切换，自动再连，别让网页端看起来「设备离线」
@@ -198,6 +230,7 @@ class WebConsole(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                socket = null
                 teardown()
                 _state.update { UiState(message = "已停止") }
                 retryAccount()

@@ -74,6 +74,8 @@ class DemuApp : Application() {
         registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: android.app.Activity) {
                 runCatching { pairing.refresh() }
+                // 回到前台顺手补一次网页控制台上线，断线重试兜底之外的第二次机会
+                runCatching { web.autoStart() }
             }
 
             override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) = Unit
@@ -84,6 +86,8 @@ class DemuApp : Application() {
             override fun onActivityDestroyed(activity: android.app.Activity) = Unit
         })
         DemuKeepAliveService.start(this)
+        // 进程一起来就以账号身份上线，用户不需要进「网页控制台」页面点任何东西
+        web.autoStart()
         connectionWatchdog = ConnectionWatchdog(this, privilege, scope)
         connectionWatchdog.start()
         scope.launch {
@@ -99,6 +103,7 @@ class DemuApp : Application() {
                 .distinctUntilChanged()
                 .collect { (loggedIn, accountId) ->
                     if (!loggedIn || accountId.isBlank()) return@collect
+                    runCatching { web.autoStart() }
                     runCatching {
                         pairing.moveLocalTo(accountId)
                         pairing.mergeCloudDevices(account.listCloudDevices())
