@@ -97,7 +97,6 @@ private const val STEP_PRIVILEGE = 2
 private const val STEP_PERMISSIONS = 3
 private const val STEP_LOGIN = 4
 private const val STEP_DONE = 5
-private const val STEP_COUNT = 6
 
 @Composable
 fun OnboardingScreen(
@@ -172,7 +171,6 @@ fun OnboardingScreen(
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             if (step != STEP_WELCOME) {
                 OnboardingHeader(
-                    step = step,
                     onBack = { step -= 1 },
                 )
             }
@@ -383,9 +381,9 @@ fun OnboardingScreen(
     }
 }
 
-/** 顶部条：只留返回箭头，步数进度不再显示。 */
+/** 顶部条：只留返回箭头。 */
 @Composable
-private fun OnboardingHeader(step: Int, onBack: () -> Unit) {
+private fun OnboardingHeader(onBack: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -400,13 +398,6 @@ private fun OnboardingHeader(step: Int, onBack: () -> Unit) {
                 tint = MiuixTheme.colorScheme.onSurface,
             )
         }
-        Spacer(Modifier.weight(1f))
-        Text(
-            text = "第 ${step + 1} 步 / 共 $STEP_COUNT 步",
-            style = MiuixTheme.textStyles.footnote2,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            modifier = Modifier.padding(end = 8.dp),
-        )
     }
 }
 
