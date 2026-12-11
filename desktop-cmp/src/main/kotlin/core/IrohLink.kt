@@ -100,17 +100,29 @@ object IrohLink {
     }
 
     /**
-     * 取某一路通道。通道 0 由 prepareIncoming 保证就绪；
-     * 其余通道是对方真正开始用的时候才到，所以这里短暂等一下。
+     * 取某一路通道：已有就直接用，没有就现在开一条。
+     *
+     * 以前这里是「等对方开」，可对端凭什么知道我们要开画面？
+     * 跨网时双方没有端口可以互相回连，必须由用的人自己开。
      */
     fun channel(handle: Long, index: Int, timeoutMs: Long = 3_000): Long {
+        val existing = runCatching { NativeLink.nativeChan(handle, index) }.getOrDefault(0L)
+        if (existing != 0L) return existing
+        val opened = runCatching { NativeLink.nativeOpenChannel(handle, index) }.getOrDefault(0L)
+        if (opened != 0L) return opened
+        // 开失败时再等一小会儿，兼容「对方主动开过来」的情形
         val deadline = System.currentTimeMillis() + timeoutMs
-        while (true) {
+        while (System.currentTimeMillis() < deadline) {
             val chan = runCatching { NativeLink.nativeChan(handle, index) }.getOrDefault(0L)
-            if (chan != 0L || System.currentTimeMillis() >= deadline) return chan
+            if (chan != 0L) return chan
             Thread.sleep(50)
         }
+        return 0L
     }
+
+    /** 显式开一条通道，不做回退等待，用于数据流这种必须立刻拿到结果的场景。 */
+    fun openChannel(handle: Long, index: Int): Long =
+        runCatching { NativeLink.nativeOpenChannel(handle, index) }.getOrDefault(0L)
 
     fun close(handle: Long) {
         runCatching { NativeLink.nativeClose(handle) }

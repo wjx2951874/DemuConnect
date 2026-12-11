@@ -177,6 +177,15 @@ object IrohLink {
     @Volatile
     var controlHandler: ((chan: Long, handle: Long) -> Unit)? = null
 
+    /**
+     * 对端在已建立的连接上现开出来的新流（画面/文件/短信）。
+     * 桌面端要画面时会自己 open_bi，被控端在这里被叫醒。
+     */
+    var streamHandler: ((handle: Long, chan: Long) -> Unit)? = null
+
+    /** 逻辑通道号上限，和内核 MAX_CHANNEL 保持一致。 */
+    private const val MAX_CHANNEL = 15
+
     private val accepted = java.util.concurrent.atomic.AtomicInteger(0)
     private val acceptLoopStarted = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -197,8 +206,38 @@ object IrohLink {
                 }
                 accepted.incrementAndGet()
                 Thread({ serveControl(handle) }, "iroh-ctrl-$handle").start()
+                Thread({ watchStreams(handle) }, "iroh-streams-$handle").start()
             }
         }, "iroh-accept").start()
+    }
+
+    /**
+     * 盯着这条连接上除控制流之外的新流。
+     *
+     * iroh 的流是被动 accept 出来的，内核已经把通道号和流都登记好了，
+     * 这里只需要把「新出现的通道」翻成一条 Socket 交给上层。
+     */
+    private fun watchStreams(handle: Long) {
+        val seen = HashSet<Int>()
+        while (true) {
+            val path = runCatching { NativeLink.nativePath(handle) }.getOrNull()
+            if (path == null || path == "closed") return
+            for (index in 1..MAX_CHANNEL) {
+                if (!seen.add(index)) continue
+                val chan = runCatching { NativeLink.nativeChan(handle, index) }.getOrDefault(0L)
+                if (chan == 0L) {
+                    seen.remove(index)
+                    continue
+                }
+                val handler = streamHandler
+                if (handler == null) {
+                    seen.remove(index)
+                    continue
+                }
+                runCatching { handler(handle, chan) }
+            }
+            Thread.sleep(200)
+        }
     }
 
     /** 被动方：通道 0 交给上层当链路处理，没有上层时才退回 echo。 */

@@ -28,6 +28,8 @@ use tokio::runtime::Runtime;
 
 const ALPN: &[u8] = b"demu/connect/1";
 const CHANNELS: i32 = 4;
+/// 逻辑通道号上限（0 控制 / 1 屏幕 / 2 文件 / 3 短信，留余量给以后加）
+const MAX_CHANNEL: i32 = 15;
 
 /// 自建中转服务器列表（逗号分隔的 https URL）。
 /// 空 = 沿用 n0 官方 relay；国内官方 relay 经常连不上，跨网会一直卡在「打洞失败」。
@@ -280,30 +282,38 @@ fn dial(target_text: &str) -> i64 {
     };
     let handle = next_id();
     lk(conns()).insert(handle, conn.clone());
-    let opened = rt.block_on(async {
-        for index in 0..CHANNELS {
-            match conn.open_bi().await {
-                Ok((mut send, recv)) => {
-                    // QUIC 里对端只有在流上有数据时才会「看见」这条流，
-                    // 所以每条流先写 1 字节通道号，接收侧据此登记，和到达顺序无关。
-                    if send.write_all(&[index as u8]).await.is_err() {
-                        return false;
-                    }
-                    register(handle, index, send, recv)
-                }
-                Err(_) => return false,
-            }
+    // 只开控制流。屏幕/文件/短信这些按需再开——iroh 里没有「端口」，
+    // 固定开 4 条的前提是两端都活着并且都按同一顺序开完，任一方慢一点就整条连接作废。
+    match rt.block_on(async { open_bi_index(&conn, 0).await }) {
+        Ok((index, send, recv)) => {
+            register(handle, index, send, recv);
+            handle
         }
-        true
-    });
-    if opened {
-        handle
-    } else {
-        lk(conns()).remove(&handle);
-        conn.close(0u32.into(), b"open failed");
-        record_error("四路流开不齐".to_string());
-        0
+        Err(e) => {
+            lk(conns()).remove(&handle);
+            conn.close(0u32.into(), b"open failed");
+            record_error(format!("控制流开不出来: {e}"));
+            0
+        }
     }
+}
+
+/// 在已有连接上开一条带通道号的流。
+///
+/// QUIC 里对端只有在这条流上有数据时才会「看见」它，所以先写 1 字节通道号，
+/// 接收侧据此登记，和到达顺序无关。
+async fn open_bi_index(
+    conn: &Connection,
+    index: i32,
+) -> Result<(i32, SendStream, RecvStream), String> {
+    let (mut send, recv) = conn
+        .open_bi()
+        .await
+        .map_err(|e| format!("open_bi: {e}"))?;
+    send.write_all(&[index as u8])
+        .await
+        .map_err(|e| format!("write head: {e}"))?;
+    Ok((index, send, recv))
 }
 
 fn path_of(handle: i64) -> String {
@@ -474,15 +484,16 @@ pub extern "system" fn Java_com_handemu_connect_NativeLink_nativePrepareIncoming
 
         // 后台把这条连接上到来的流一条条收下，读到首字节就知道它是第几路。
         rt.spawn(async move {
-            for _ in 0..CHANNELS {
+            // 一直收：屏幕、文件、短信这些流是对端用到才开的，收满固定条数就退出会让后开的流永远没人接。
+            loop {
                 let Ok((send, mut recv)) = conn.accept_bi().await else { break };
                 let mut head = [0u8; 1];
                 if recv.read_exact(&mut head).await.is_err() {
                     break;
                 }
                 let index = head[0] as i32;
-                if !(0..CHANNELS).contains(&index) {
-                    break;
+                if !(0..=MAX_CHANNEL).contains(&index) {
+                    continue;
                 }
                 register(handle, index, send, recv);
             }
@@ -499,6 +510,43 @@ pub extern "system" fn Java_com_handemu_connect_NativeLink_nativePrepareIncoming
         }
         record_error("等待控制通道超时".to_string());
         0
+    })
+}
+
+/// 在已有连接上按需开一条通道；已经有就返回已有的。
+///
+/// 屏幕画面走的就是这条路：以前要么是 4 条全开（跨网必挂），
+/// 要么是让桌面端重新连一次 TCP（iroh 没有端口，根本连不上）。
+#[no_mangle]
+pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeOpenChannel<'local>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    index: jint,
+) -> jlong {
+    guard(0, "nativeOpenChannel", || {
+        if !(0..=MAX_CHANNEL).contains(&index) {
+            record_error(format!("通道号越界: {index}"));
+            return 0;
+        }
+        if let Some(existing) = lk(chan_index()).get(&(handle, index)) {
+            return *existing;
+        }
+        let Some(conn) = lk(conns()).get(&handle).cloned() else {
+            record_error("连接不在了，开不了新通道".to_string());
+            return 0;
+        };
+        let Some(rt) = runtime() else { return 0 };
+        match rt.block_on(async { open_bi_index(&conn, index).await }) {
+            Ok((idx, send, recv)) => {
+                register(handle, idx, send, recv);
+                *lk(chan_index()).get(&(handle, idx)).unwrap_or(&0)
+            }
+            Err(e) => {
+                record_error(format!("开通道 {index} 失败: {e}"));
+                0
+            }
+        }
     })
 }
 

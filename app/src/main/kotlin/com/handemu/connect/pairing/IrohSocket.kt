@@ -20,6 +20,8 @@ import java.net.Socket
 class IrohSocket(
     private val chan: Long,
     private val handle: Long,
+    /** 这条 Socket 是否「拥有」整条连接。控制链路为 true，画面/文件这类子流必须为 false。 */
+    private val ownsConnection: Boolean = false,
 ) : Socket() {
 
     @Volatile
@@ -84,7 +86,8 @@ class IrohSocket(
     override fun close() {
         if (closed) return
         closed = true
-        // 通道句柄归连接所有，关连接会一并收掉这条流
-        runCatching { NativeLink.nativeClose(handle) }
+        // 只有控制链路才关整条连接。以前这里无条件关连接，
+        // 结果关一次画面就把还在用的控制通道一起带走了。
+        if (ownsConnection) runCatching { NativeLink.nativeClose(handle) }
     }
 }

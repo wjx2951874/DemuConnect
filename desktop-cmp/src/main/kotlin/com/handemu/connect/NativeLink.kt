@@ -55,6 +55,8 @@ object NativeLink {
     external fun nativeTakeIncoming(): Long
     external fun nativePrepareIncoming(handle: Long): Boolean
     external fun nativeChan(handle: Long, index: Int): Long
+    /** 在已有连接上按需开一条通道（屏幕/文件/短信），已存在则返回已有的。 */
+    external fun nativeOpenChannel(handle: Long, index: Int): Long
     external fun nativeRead(chan: Long, max: Int): ByteArray?
     external fun nativeWrite(chan: Long, data: ByteArray): Int
     external fun nativeClose(handle: Long)

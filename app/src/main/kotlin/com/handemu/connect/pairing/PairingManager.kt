@@ -386,11 +386,22 @@ class PairingManager(
         // 这样桌面端拨过来走的就是和局域网完全相同的握手与业务分发。
         IrohLink.controlHandler = { chan, handle ->
             scope.launch {
-                val socket = IrohSocket(chan, handle)
+                val socket = IrohSocket(chan, handle, ownsConnection = true)
                 rememberSocketMode(socket, LinkMode.P2p)
                 runCatching { handleIncoming(socket) }
                     .onFailure {
                         DLog.i(context, "iroh link failed: ${it.message}")
+                        runCatching { socket.close() }
+                    }
+            }
+        }
+        // 桌面端要画面时会在同一条连接上现开流，这里把它当成普通数据连接分派。
+        IrohLink.streamHandler = { handle, chan ->
+            scope.launch {
+                val socket = IrohSocket(chan, handle)
+                runCatching { handleIncoming(socket) }
+                    .onFailure {
+                        DLog.i(context, "iroh stream failed: ${it.message}")
                         runCatching { socket.close() }
                     }
             }
@@ -2013,12 +2024,25 @@ class PairingManager(
         }
     }
 
+    /** 逐字节读一行，绝不预读——留给后面的二进制数据。 */
+    private fun readLineNaked(input: java.io.InputStream): String? {
+        val out = java.io.ByteArrayOutputStream(256)
+        while (true) {
+            val value = input.read()
+            if (value < 0) return if (out.size() == 0) null else out.toString("UTF-8").trim()
+            if (value == '\n'.code) return out.toString("UTF-8").trim()
+            out.write(value)
+            if (out.size() > 64 * 1024) return null
+        }
+    }
+
     private suspend fun handleIncoming(socket: Socket) {
         try {
             socket.soTimeout = 60_000
-            val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
-            val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream()))
-            val line = reader.readLine() ?: error("空配对请求")
+            val raw = socket.getInputStream()
+            // 首行逐字节读，不走 BufferedReader：缓冲流一次会多吞几 KB 下来，
+            // 后面紧跟的视频首帧就被吃掉了（跨网链路上这个窗口期更长，更容易中招）。
+            val line = readLineNaked(raw) ?: error("空配对请求")
             val request = JSONObject(line)
             val type = request.optString("type")
             if (type == "FILE_DATA_CONNECT" || type == "SCREEN_DATA_CONNECT") {
@@ -2034,6 +2058,8 @@ class PairingManager(
                 }
                 return
             }
+            val reader = BufferedReader(InputStreamReader(raw))
+            val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream()))
             if (type == "LINK_HELLO") {
                 // 旧配对记录/密钥不一致时对方会收到拒绝，但这不是“当前用户配对失败”。
                 // 只记录日志并关闭连接，不能污染 PairPhase，否则会凭空弹出“配对失败”。

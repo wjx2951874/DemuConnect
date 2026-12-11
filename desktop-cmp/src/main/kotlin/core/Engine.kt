@@ -109,6 +109,9 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
     /** 对端数据端口：屏幕/文件这类裸数据流要另开一条 TCP 回到对方监听端口。 */
     private val linkAddr = ConcurrentHashMap<String, InetSocketAddress>()
 
+    /** 哪台设备当前挂在哪条 iroh 连接上——跨网开画面/文件流要靠它。 */
+    private val irohHandles = ConcurrentHashMap<String, Long>()
+
     /** 数据流认领器：收到 SCREEN_DATA_CONNECT / FILE_* 这类首行 JSON 时交给业务侧。 */
     @Volatile
     var dataStreamHandler: ((Socket, JSONObject) -> Boolean)? = null
@@ -366,6 +369,7 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
             onClose = { s ->
                 links.remove(s.peerId, s)
                 linkAddr.remove(s.peerId)
+                irohHandles.remove(s.peerId)
                 refreshPeers()
             },
         )
@@ -391,6 +395,8 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
                 return
             }
             val message = JSONObject(first)
+            val peerIdHint = message.optString("id", "")
+            if (peerIdHint.isNotBlank()) irohHandles[peerIdHint] = handle
             val closer = { IrohLink.close(handle) }
             val path = IrohLink.waitForPath(handle, 6_000)
             val kind = if (path.startsWith("direct")) "iroh 直连" else "iroh 中继"
@@ -401,6 +407,9 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
             }
         }.onFailure { IrohLink.close(handle) }
     }
+
+    /** 当前是否有可用的跨网链路，给界面提示用。 */
+    fun irohPeerCount(): Int = irohHandles.size
 
     // ---------------- 主动发起 ----------------
 
@@ -504,18 +513,26 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
      */
     fun openDataStream(peerId: String, handshake: JSONObject, timeoutMs: Int = 8_000): Socket {
         val stored = store.peer(peerId) ?: throw IllegalStateException("设备未配对")
+        val kind = handshake.optString("kind", "")
         val known = linkAddr[peerId]
         val host = known?.hostString?.takeIf { it.isNotBlank() } ?: stored.lastIp
         val port = known?.port?.takeIf { it > 0 } ?: stored.lastPort
-        if (host.isBlank() || port <= 0) {
-            throw IllegalStateException("对方没有局域网地址（host=$host port=$port），跨网 iroh 链路暂不支持画面")
+
+        // 局域网优先，但别死等：跨网时这个 host 根本连不通，2.5 秒没建起来就换 iroh。
+        if (host.isNotBlank() && port > 0) {
+            val lan = runCatching { tcpStream(host, port, handshake, minOf(timeoutMs, 2_500)) }
+            if (lan.isSuccess) return lan.getOrThrow()
         }
+        return irohStream(peerId, kind, handshake)
+    }
+
+    private fun tcpStream(host: String, port: Int, handshake: JSONObject, timeoutMs: Int): Socket {
         val socket = Socket()
         try {
             socket.tcpNoDelay = true
             socket.sendBufferSize = 1 shl 20
             socket.receiveBufferSize = 1 shl 20
-            socket.connect(InetSocketAddress(host, port), 6_000)
+            socket.connect(InetSocketAddress(host, port), 2_500)
             socket.soTimeout = timeoutMs
             socket.getOutputStream().write((handshake.toString() + "\n").toByteArray())
             socket.getOutputStream().flush()
@@ -524,6 +541,24 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
             runCatching { socket.close() }
             throw t
         }
+    }
+
+    /**
+     * 在已建立的 iroh 连接上现开一条流，写一行握手 JSON。
+     *
+     * 这才是跨网画面的正路：iroh 里没有「端口」可以回连，
+     * 只能由要画面的一方主动 open_bi，被控端 accept 后按首字节认领。
+     */
+    private fun irohStream(peerId: String, kind: String, handshake: JSONObject): Socket {
+        val handle = irohHandles[peerId]
+            ?: throw IllegalStateException("跨网链路还没建立（无 iroh 连接），无法开 ${kind.ifBlank { "数据" }} 流")
+        val index = IrohChannel.forKind(kind)
+        val chan = IrohLink.openChannel(handle, index)
+        if (chan == 0L) throw IllegalStateException("对端没有接受 $kind 流（通道 $index）")
+        val socket = IrohSocket(chan, handle)
+        socket.getOutputStream().write((handshake.toString() + "\n").toByteArray())
+        socket.getOutputStream().flush()
+        return socket
     }
 
     /** 读一行 ASCII，不用缓冲流，保证二进制数据一个字节都不丢。 */
@@ -590,11 +625,13 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
         val closer = { IrohLink.close(handle) }
         return runCatching {
             handshakeAsClient(stored, reader, writer)
+            irohHandles[stored.id] = handle
             val path = IrohLink.waitForPath(handle, 8_000)
             val kind = if (path.startsWith("direct")) "iroh 直连" else "iroh 中继"
             adoption(stored, reader, writer, closer, kind)
             true
         }.getOrElse {
+            irohHandles.remove(stored.id)
             closer()
             false
         }
