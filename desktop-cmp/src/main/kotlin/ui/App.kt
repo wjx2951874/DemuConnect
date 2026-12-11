@@ -513,7 +513,7 @@ private fun RelayCard() {
             Text("中转服务器", style = MiuixTheme.textStyles.title4)
             Spacer(Modifier.height(3.dp))
             Text(
-                "一行一个 https:// 地址。留空则用官方 relay（国内通常连不上）。保存后重启生效。",
+                "一行一个地址。留空使用自带中继 relay.handemu.com。保存后重启生效。",
                 style = MiuixTheme.textStyles.footnote2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )

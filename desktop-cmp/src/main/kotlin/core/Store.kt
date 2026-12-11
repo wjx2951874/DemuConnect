@@ -43,16 +43,19 @@ fun dataDir(): File {
  * 文件里一行一个 https URL，可以写多行，也支持逗号分隔，# 开头是注释。
  * 空值表示继续用 n0 官方 relay（国内网络下通常连不上，跨网会表现为「一直打洞」）。
  */
+/** 没配置时用的自建中继（香港 47.86.39.70，Caddy 终止 TLS，反代 iroh-relay）。 */
+const val DEFAULT_RELAY = "https://relay.handemu.com/"
+
 fun relayConfigText(): String {
     System.getenv("DEMU_IROH_RELAYS")?.takeIf { it.isNotBlank() }?.let { return it.trim() }
     val file = File(dataDir(), "relay.txt")
-    if (!file.isFile) return ""
+    if (!file.isFile) return DEFAULT_RELAY
     return runCatching {
         file.readLines()
             .map { it.substringBefore('#').trim() }
             .filter { it.isNotEmpty() }
             .joinToString(",")
-    }.getOrDefault("")
+    }.getOrDefault("").ifBlank { DEFAULT_RELAY }
 }
 
 /** 保存自建中转；空串表示恢复官方 relay。下次启动内核时生效。 */

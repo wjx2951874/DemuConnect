@@ -18,6 +18,9 @@ object IrohLink {
     private const val KEY_SEED = "seed"
     private const val KEY_RELAYS = "relays"
 
+    /** 没配置时用的自建中继（香港，Caddy 终止 TLS 后反代到 iroh-relay）。 */
+    const val DEFAULT_RELAY = "https://relay.handemu.com/"
+
     @Volatile private var nodeId: String? = null
     @Volatile private var started = false
 
@@ -69,13 +72,13 @@ object IrohLink {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs.getString(KEY_RELAYS, null)?.takeIf { it.isNotBlank() }?.let { return it.trim() }
         val file = java.io.File(context.applicationContext.filesDir, "relay.txt")
-        if (!file.isFile) return ""
+        if (!file.isFile) return DEFAULT_RELAY
         return runCatching {
             file.readLines()
                 .map { it.substringBefore('#').trim() }
                 .filter { it.isNotEmpty() }
                 .joinToString(",")
-        }.getOrDefault("")
+        }.getOrDefault("").ifBlank { DEFAULT_RELAY }
     }
 
     /** 保存自建中转；下次启动内核时生效。 */
