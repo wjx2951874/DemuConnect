@@ -665,7 +665,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
             Text("网页控制台", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
             Text(
-                "在浏览器打开 web.handemu.com，输入下面这串配对码即可看到并操作这台手机。",
+                "在浏览器打开 connect.handemu.com，输入下面这串配对码即可看到并操作这台手机。",
                 fontSize = 13.sp,
                 color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                 lineHeight = 19.sp,

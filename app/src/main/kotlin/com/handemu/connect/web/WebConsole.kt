@@ -337,8 +337,8 @@ class WebConsole(
 
     companion object {
         /** 桥接服务地址：与 Caddy 上的站点保持一致。 */
-        const val BASE = "https://console.handemu.com"
-        const val BASE_WS = "https://console.handemu.com"
+        const val BASE = "https://connect.handemu.com"
+        const val BASE_WS = "https://connect.handemu.com"
         const val SERVER_VERSION = "5.0.1"
         const val ASSET_PATH = "screen/scrcpy-server-v5.0.1.jar"
         const val SERVER_SHA = "6a5cd88880875eabc1d10f931893b53fcad34d6ca0f18e27c2ce4bf3bdd4c8bb"
