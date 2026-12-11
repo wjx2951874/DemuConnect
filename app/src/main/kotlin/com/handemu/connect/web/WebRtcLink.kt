@@ -74,6 +74,14 @@ class WebRtcLink(
     var isOpen: Boolean = false
         private set
 
+    /** 真正塞进数据通道的字节数，用来核对「手机以为发了」和「网页确实收到」是否一致。 */
+    @Volatile
+    var sentBytes: Long = 0L
+        private set
+    @Volatile
+    var droppedChunks: Long = 0L
+        private set
+
     /** 浏览器发来的 offer 直接忽略：连接永远由手机发起，省掉两条路径互相打架。 */
     fun start() {
         ensureInit(context)
@@ -153,11 +161,16 @@ class WebRtcLink(
             buffer.putShort(index.toShort())
             buffer.putShort(total.toShort())
             buffer.put(frame, offset, size)
+            // 关键：put 之后 position 在末尾，不 flip 的话 DataChannel 拿到的是 0 字节可读，
+            // 结果就是「发了 9MB、页面一帧没收到」。这个坑很隐蔽，别删这行注释。
+            buffer.flip()
             val ok = dc.send(DataChannel.Buffer(buffer, true))
             if (!ok) {
+                droppedChunks++
                 DLog.i(context, "webrtc: send backpressure, drop frame $id")
                 return
             }
+            sentBytes += size
             offset += size
         }
     }
