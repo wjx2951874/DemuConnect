@@ -710,7 +710,31 @@ class ScreenMirrorManager(
                 }
             }
         }.apply { isDaemon = true; name = "demu-scrcpy-log"; start() }
-        DLog.i(context, "screen source started id=${session.id} channel=${session.channel}")
+        DLog.i(context, "screen source started id=${session.id} channel=${session.channel} audio=$audio codec=${session.peerAudioCodec}")
+        if (audio) {
+            // scrcpy 抓声音失败时只在日志里吐一句，界面上什么都不说，用户只能看到“声音未接通”。
+            // 这里把它的原话捞出来回给观看端，别再让人猜。
+            scope.launch {
+                delay(2500)
+                if (source != session) return@launch
+                val log = session.serverLog
+                val audioError = log.lines().firstOrNull { line ->
+                    val lower = line.lowercase()
+                    (lower.contains("audio") || lower.contains("audiorecord")) &&
+                        (lower.contains("error") || lower.contains("fail") || lower.contains("could not") ||
+                            lower.contains("exception") || lower.contains("denied"))
+                }
+                if (audioError != null) {
+                    DLog.i(context, "scrcpy audio error: $audioError")
+                    session.audioNote = "被控机抓声音失败：${audioError.trim().take(90)}"
+                    pairing.sendToPeer(
+                        session.peerId,
+                        JSONObject().put("type", "SCREEN_NOTICE").put("id", session.id)
+                            .put("message", session.audioNote),
+                    )
+                }
+            }
+        }
     }
 
     private fun handleStream(remote: Socket, handshake: JSONObject): Boolean {
@@ -975,7 +999,13 @@ class ScreenMirrorManager(
                                 _state.update { it.copy(audioEnabled = false, message = "声音未接通，画面和控制仍可用") }
                             }
                         } else {
-                            _state.update { it.copy(audioEnabled = false, message = "声音未接通，画面和控制仍可用") }
+                            _state.update {
+                                it.copy(
+                                    audioEnabled = false,
+                                    message = "声音未接通：${error.take(70)}",
+                                    error = "声音未接通：${error.take(140)}",
+                                )
+                            }
                         }
                     })
                 session.audio = audioPlayer
@@ -988,7 +1018,8 @@ class ScreenMirrorManager(
                 _state.update {
                     it.copy(
                         audioEnabled = false,
-                        message = if (handedBack) "声音留在被控机，本机不转发" else "声音未接通，画面和控制仍可用",
+                        message = if (handedBack) "声音留在被控机，本机不转发"
+                        else "声音未接通：对端没有建立音频流（${if (session.supportsAudio) "已声明支持" else "未声明支持"}）",
                     )
                 }
             }
