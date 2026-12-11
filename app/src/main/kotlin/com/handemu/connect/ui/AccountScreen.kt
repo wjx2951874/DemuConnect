@@ -94,7 +94,7 @@ fun AccountScreen(
             showReset = true,
             showBrandHeader = false,
             compactTitle = true,
-            subtitle = "登录后设备归入 Demu 账户的互联分组；不登录也能局域网配对",
+            subtitle = "Demu 互联 · 登录后设备归入账户互联分组，不登录也能局域网配对",
             onLoggedIn = { onBack() },
             onClose = onBack,
         )
