@@ -985,6 +985,9 @@
       requestAnimationFrame(fitCanvas);
     }
     ctx.drawImage(frame, 0, 0, w, h);
+    // 帧还在来就说明链路是通的，别让顶部一直挂着红色的「设备已断开」
+    var pill = $("connPill");
+    if (pill && pill.classList.contains("err")) setConn("已连接", "on");
     $("screenwrap").classList.add("ready");
     lastVideoAt = Date.now();
     fpsFrames++;
