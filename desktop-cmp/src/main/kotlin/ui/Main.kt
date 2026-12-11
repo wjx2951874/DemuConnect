@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import core.Account
 import core.Engine
 import core.Store
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -63,8 +64,9 @@ private fun runApp() = application {
     val store = remember { Store() }
     val holder = remember { arrayOfNulls<AppUiState>(1) }
     val engine = remember { Engine(store) { holder[0]?.bump() } }
+    val account = remember { Account(store) { holder[0]?.bump() } }
     val ui = remember {
-        AppUiState(engine, store.name, store.id).also {
+        AppUiState(engine, account, store.name, store.id).also {
             holder[0] = it
             System.getenv("DEMU_SHOT_PAGE")?.toIntOrNull()?.let { p -> it.page = p }
             if (System.getenv("DEMU_SHOT_NEARBY") == "1") it.showNearby = true
@@ -72,6 +74,15 @@ private fun runApp() = application {
     }
 
     DisposableEffect(Unit) {
+        // 配对完成就把设备推到账号下，换电脑登录同一账号即可看到
+        engine.onPaired = { peer ->
+            if (account.loggedIn) {
+                thread(isDaemon = true, name = "demu-sync-pair") {
+                    account.syncDevices(store.peers())
+                }
+            }
+            holder[0]?.bump()
+        }
         engine.start()
         startClipboardSync(engine)
         onDispose {

@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import core.Account
 import core.Engine
 import core.PeerView
 
@@ -24,7 +25,12 @@ enum class TransferState { Running, Done, Failed }
  * 界面状态。真正的链路数据都在 Engine 里，这里只保留页面状态和一份「变更计数」，
  * 引擎一旦有变化就把计数加一，Compose 据此重组。
  */
-class AppUiState(val engine: Engine, val localName: String, val localId: String) {
+class AppUiState(
+    val engine: Engine,
+    val account: Account,
+    val localName: String,
+    val localId: String,
+) {
     var page by mutableStateOf(0)
     var revision by mutableStateOf(0)
         private set
@@ -44,6 +50,7 @@ class AppUiState(val engine: Engine, val localName: String, val localId: String)
     val pairError get() = engine.pairError
 
     val onlineCount: Int get() = peers.count { it.online }
+    val loggedIn get() = account.loggedIn
 
     fun bump() { revision++ }
 

@@ -41,6 +41,10 @@ fun dataDir(): File {
  * 方便以后做「从手机导出一份配置」这种迁移。
  */
 class Store(private val dir: File = dataDir()) {
+
+    /** 数据目录，账号文件等旁路数据放在同一处。 */
+    val home: File get() = dir
+
     private val file = File(dir, "identity.json")
     private val peersFile = File(dir, "peers.json")
 

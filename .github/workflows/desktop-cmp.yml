@@ -1,11 +1,13 @@
 name: desktop-cmp
 
 # Windows 端（Compose Multiplatform + 官方 Miuix）
-# 说明：jpackage 不能交叉编译，MSI/EXE 必须在 Windows 上打，所以打包放在 windows-latest。
+# jpackage 不能交叉编译，MSI/EXE 必须在 Windows 上打，所以打包放在 windows-latest。
+# iroh 内核对 Windows 是独立编译的 MSVC 动态库，编好后再塞进安装包。
 on:
   push:
     paths:
       - 'desktop-cmp/**'
+      - 'native/**'
       - '.github/workflows/desktop-cmp.yml'
   workflow_dispatch:
 
@@ -23,22 +25,50 @@ jobs:
         working-directory: desktop-cmp
         run: ./gradlew selfTest --no-daemon --console=plain
 
+  native-windows:
+    name: 编 Windows 的 iroh 内核
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: 交叉到 MSVC 动态库
+        working-directory: native
+        run: cargo build --release --target x86_64-pc-windows-msvc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demulink-windows
+          path: native/target/x86_64-pc-windows-msvc/release/demulink.dll
+          if-no-files-found: error
+
   build-windows:
     name: 打 Windows 安装包
     runs-on: windows-latest
-    needs: verify
+    needs: [verify, native-windows]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          name: demulink-windows
+          path: native-dll
+      - name: 把内核放进安装包的 native 目录
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force desktop-cmp/resources/common/native | Out-Null
+          Copy-Item native-dll/demulink.dll desktop-cmp/resources/common/native/demulink.dll
+          Get-Item desktop-cmp/resources/common/native/demulink.dll | Select-Object FullName, Length
       - name: 编译并打包 MSI + EXE
         working-directory: desktop-cmp
         run: ./gradlew packageReleaseDistributionForCurrentOS --no-daemon --console=plain
-      - name: 收集产物
+      - name: 校验 DLL 真的进了 app 目录
         shell: pwsh
         run: |
+          Get-ChildItem -Recurse desktop-cmp/build/compose/binaries/main-release -Filter demulink.dll | Select-Object FullName, Length
           Get-ChildItem -Recurse desktop-cmp/build/compose/binaries/main-release | Select-Object FullName, Length
       - uses: actions/upload-artifact@v4
         with:

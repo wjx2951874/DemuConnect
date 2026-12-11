@@ -42,6 +42,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.AccountsSync
 import top.yukonga.miuix.kmp.icon.symbol.AppSettings
 import top.yukonga.miuix.kmp.icon.symbol.Computer
 import top.yukonga.miuix.kmp.icon.symbol.Send
@@ -49,7 +50,7 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-private val PageTitles = listOf("设备", "传输", "设置")
+private val PageTitles = listOf("设备", "传输", "账户", "设置")
 
 @Composable
 fun App(state: AppUiState) {
@@ -62,7 +63,7 @@ fun App(state: AppUiState) {
                 Column(modifier = Modifier.padding(start = 20.dp, top = 18.dp, bottom = 10.dp)) {
                     Text("Demu 互联", style = MiuixTheme.textStyles.title4)
                     Text(
-                        "本地直连 · 无账号",
+                        "局域网直连 · 跨网走 iroh",
                         style = MiuixTheme.textStyles.footnote2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
@@ -84,6 +85,12 @@ fun App(state: AppUiState) {
             NavigationRailItem(
                 selected = state.page == 2,
                 onClick = { state.page = 2 },
+                icon = MiuixIcons.Symbol.AccountsSync.toImageVector(),
+                label = "账户",
+            )
+            NavigationRailItem(
+                selected = state.page == 3,
+                onClick = { state.page = 3 },
                 icon = MiuixIcons.Symbol.AppSettings.toImageVector(),
                 label = "设置",
             )
@@ -98,6 +105,7 @@ fun App(state: AppUiState) {
                     subtitle = when (state.page) {
                         0 -> "已连接 ${state.onlineCount} 台设备"
                         1 -> "局域网直连，走你的 Wi-Fi"
+                        2 -> "设备跟账号走，换电脑不用重配"
                         else -> "接收、权限与外观"
                     },
                     expandable = true,
@@ -119,6 +127,7 @@ fun App(state: AppUiState) {
                 when (state.page) {
                     0 -> devicesPage(state)
                     1 -> transfersPage(state)
+                    2 -> accountPage(state)
                     else -> settingsPage(state)
                 }
             }

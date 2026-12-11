@@ -129,6 +129,8 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
 
     var onClipboardReceived: ((String) -> Unit)? = null
     var onPairCodeChanged: (() -> Unit)? = null
+    /** 新设备配对完成时回调，用来把设备推到账号下。 */
+    var onPaired: ((PairedPeer) -> Unit)? = null
 
     fun start() {
         runCatching { startServer() }
@@ -405,6 +407,7 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
                     error("确认码校验失败")
                 }
                 store.upsert(session.peer)
+                onPaired?.invoke(session.peer)
                 // 配对用的通道已双向认证，直接升级成链路，不等下一轮广播
                 adoption(session.peer, session.reader, session.writer, session.closer, "局域网")
                 pairSession = null

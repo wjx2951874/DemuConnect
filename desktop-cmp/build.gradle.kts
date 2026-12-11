@@ -33,6 +33,9 @@ compose.desktop {
             "-Dskiko.rendering.windows.direct3DSynchronousLiveResize=true",
         )
         nativeDistributions {
+            // resources/common/** 会被放进安装包的 app 目录：
+            // CI 把编好的 demulink.dll 拷到 resources/common/native/，运行时按该路径加载
+            appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "DemuConnect"
             packageVersion = "0.2.0"
@@ -49,6 +52,10 @@ tasks.register<JavaExec>("selfTest") {
     group = "verification"
     mainClass.set("core.SelfTestKt")
     classpath = sourceSets["main"].runtimeClasspath
+    // 本机出口有中间人代理时需要额外信任库；CI/生产环境不设这个变量
+    System.getenv("DEMU_TRUSTSTORE")?.let {
+        jvmArgs("-Djavax.net.ssl.trustStore=$it", "-Djavax.net.ssl.trustStorePassword=changeit")
+    }
 }
 
 tasks.register("printCp") {

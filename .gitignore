@@ -31,3 +31,7 @@ server/relay/*-linux-*
 desktop/gradle-*/
 desktop/jdk-*/
 native/target/
+
+# CI 编译出来的原生库，打入安装包但不入库
+desktop-cmp/resources/common/native/*.dll
+desktop-cmp/resources/common/native/*.so

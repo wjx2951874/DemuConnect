@@ -89,6 +89,18 @@ fun main() {
     engineB.stop()
     engineC.stop()
 
+    // 账号中心是外部依赖，默认不跑；设 DEMU_ONLINE_TEST=1 时验证错误分支
+    if (System.getenv("DEMU_ONLINE_TEST") == "1") {
+        val account = Account(storeC) {}
+        val ok = account.login("probe@invalid.test", "wrong-password")
+        check(
+            "错误账号被拒绝并给出原因",
+            !ok && account.lastError.contains("密码"),
+            account.lastError,
+        )
+        check("未登录不同步设备", !account.syncDevices(storeA.peers()) && account.lastError.contains("登录"))
+    }
+
     val passed = results.count { it.second }
     println("\n$passed / ${results.size} 项通过")
     if (passed != results.size) {
