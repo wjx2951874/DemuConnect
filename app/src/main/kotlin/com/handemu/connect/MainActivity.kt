@@ -302,12 +302,9 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
         }
     }
     val topBarScroll = MiuixScrollBehavior()
-    // 切 tab / 进二级页时把顶栏滚回展开态。Miuix 的大标题在折叠过渡期会同时显示
-    // 半透明的小标题和大标题，残留的折叠量会让页面停在这种「两个标题」的中间态。
-    LaunchedEffect(tab, detail) {
-        topBarScroll.state.heightOffset = 0f
-        topBarScroll.state.contentOffset = 0f
-    }
+    // 这里不再手动把折叠量清零：大标题高度是测量后才有的，测量前把 offset 归零会让
+    // 折叠比例算成 0/0，Miuix 于是把「小标题 + 大标题」两张都以全不透明画出来，
+    // 就是你看到的双标题。滚动状态交给 Miuix 自己维护即可。
     // 设备详情页的标题用设备名，不要再把内部路由串显示出来。
     val pageTitle = when {
         detail == null -> tabs[tabIndex].first
