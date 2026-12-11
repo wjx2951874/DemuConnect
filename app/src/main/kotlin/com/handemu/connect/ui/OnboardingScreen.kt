@@ -529,8 +529,6 @@ private fun AgreementRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     }
 }
 
-/** 控制权限：Root 与 Shizuku 各一张卡。 */
-@Composable
 /** 复选框样式的“已授权”标记：实心圆角方块 + 白色对号，比单独一个描边对号更像勾选状态。 */
 @Composable
 private fun CheckBoxMark() {
@@ -550,6 +548,8 @@ private fun CheckBoxMark() {
     }
 }
 
+/** 控制权限：Root 与 Shizuku 各一张卡。 */
+@Composable
 private fun PrivilegePanel(
     rootAvailable: Boolean,
     shizukuAuthorized: Boolean,
