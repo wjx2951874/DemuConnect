@@ -1,0 +1,52 @@
+name: Desktop (Windows)
+
+# 桌面端：协议测试 + Windows 便携包。
+# 协议测试不依赖图形界面，所以可以直接在 ubuntu runner 上跑；
+# 打包用 electron-packager 交叉产出 win32 目录，不需要 Windows 机器。
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop.yml'
+  pull_request:
+    paths:
+      - 'desktop/**'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Protocol test (pairing → link → clipboard → file)
+        run: npm test
+
+      - name: Package for Windows
+        run: |
+          npx electron-packager . DemuConnect \
+            --platform=win32 --arch=x64 --out=dist --overwrite --asar \
+            --icon=src/assets/icon.ico \
+            --ignore="^/node_modules" --ignore="^/dist" --ignore="^/test"
+
+      - name: Zip
+        run: |
+          cd dist/DemuConnect-win32-x64
+          zip -r -q -6 ../DemuConnect-Windows-x64.zip .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DemuConnect-Windows-x64
+          path: desktop/dist/DemuConnect-Windows-x64.zip
+          retention-days: 14
