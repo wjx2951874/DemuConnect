@@ -71,6 +71,8 @@ class SystemControlManager(
         val latencyMs: Int? = null,
         /** 无障碍总开关。 */
         val a11y: Boolean? = null,
+        /** 锁屏是否被临时禁用（locksettings get-disabled），读不到就是 null。 */
+        val lockDisabled: Boolean? = null,
         /** 已安装的第三方应用，只在「应用」页需要时拉取。 */
         val apps: List<AppInfo> = emptyList(),
         /** 对方设备当前真正用的提权通道（Root / Shizuku），决定哪些项能用。 */
@@ -287,8 +289,12 @@ class SystemControlManager(
     /** 无障碍总开关。 */
     fun setA11y(on: Boolean) = send("a11y", if (on) 1 else 0)
 
-    /** 设置锁屏 PIN（危险，只能由本人在确认后触发）。 */
-    fun setLockPin(pin: String) = sendArg("set_pin", pin, "已尝试设置锁屏密码")
+    /** 改锁屏凭证：必须带旧 PIN，root 也绕不过 gatekeeper 的旧凭证校验。 */
+    fun changeLockPin(oldPin: String, newPin: String) =
+        sendArg("set_pin", "$oldPin|$newPin", "正在改锁屏凭证")
+
+    /** 临时禁用/恢复锁屏，免去改密码的风险。 */
+    fun setLockDisabled(on: Boolean) = send("lock_disabled", if (on) 1 else 0)
 
     /** N 分钟后锁屏 / 静音。 */
     fun laterLock(minutes: Int) = sendArg("later_lock", minutes.toString(), "$minutes 分钟后锁屏")
@@ -384,6 +390,7 @@ class SystemControlManager(
             "night" -> state.copy(darkMode = on)
             "powersave" -> state.copy(powerSave = on)
             "rotate" -> state.copy(autoRotate = on)
+            "lock_disabled" -> state.copy(lockDisabled = on)
             else -> state
         }
     }
@@ -414,6 +421,7 @@ class SystemControlManager(
             "echo '#sig'; dumpsys telephony.registry 2>/dev/null | grep -m1 -o 'mSignalStrength=SignalStrength:[^,]*'",
             "echo '#op'; getprop gsm.sim.operator.alpha",
             "echo '#a11y'; settings get secure accessibility_enabled",
+            "echo '#lockdis'; locksettings get-disabled 2>/dev/null || echo -",
             "echo '#volume'; cmd media_session volume --stream 3 --get 2>/dev/null || echo unknown",
             "echo '#ssid'; cmd wifi status 2>/dev/null | grep -m1 -o 'SSID: .*' || echo -",
             "echo '#ip'; ip -4 addr show wlan0 2>/dev/null | grep -m1 'inet ' || echo -",
@@ -529,6 +537,13 @@ class SystemControlManager(
             signal = section("sig")?.replace("mSignalStrength=SignalStrength:", "")?.trim()?.takeIf { it.isNotBlank() },
             operatorName = section("op")?.takeIf { it.isNotBlank() },
             a11y = flag("a11y"),
+            lockDisabled = section("lockdis")?.lowercase()?.let {
+                when {
+                    it.startsWith("true") -> true
+                    it.startsWith("false") -> false
+                    else -> null
+                }
+            },
             location = section("location")?.toIntOrNull()?.let { it != 0 },
             volume = volumeMatch?.groupValues?.get(1)?.toIntOrNull(),
             volumeMax = volumeMatch?.groupValues?.get(3)?.toIntOrNull(),
@@ -788,8 +803,17 @@ class SystemControlManager(
             "display_reset" -> "wm size reset; wm density reset"
             "diag_ping" -> "ping -c 3 -W 1 223.5.5.5 2>&1 | tail -3"
             "a11y" -> "settings put secure accessibility_enabled $value"
-            "set_pin" -> message.optString("arg").filter { it.isDigit() }.takeIf { it.length in 4..8 }
-                ?.let { "locksettings set-pin \"$it\"" }
+            // 旧 PIN 为空表示对方本来没锁屏；有锁屏但没给旧 PIN 一律不下发，避免白试一次。
+            "set_pin" -> {
+                val parts = message.optString("arg").split("|")
+                val old = parts.getOrNull(0).orEmpty().filter { it.isDigit() }
+                val new = parts.getOrNull(1).orEmpty().filter { it.isDigit() }
+                if (new.length in 4..8 && (old.isEmpty() || old.length in 4..8)) {
+                    if (old.isEmpty()) "locksettings set-pin \"$new\""
+                    else "locksettings set-pin --old \"$old\" \"$new\""
+                } else null
+            }
+            "lock_disabled" -> "locksettings set-disabled " + if (value != 0) "true" else "false"
             "later_lock" -> message.optString("arg").toIntOrNull()?.takeIf { it in 1..600 }
                 ?.let { "(sleep ${it * 60}; input keyevent 223 &)" }
             "later_mute" -> message.optString("arg").toIntOrNull()?.takeIf { it in 1..600 }
@@ -855,7 +879,17 @@ class SystemControlManager(
                     ?: result.output.take(40).trim()
                 )
             "app_uninstall" -> note = if (result.ok) "已卸载" else "卸载失败（系统应用或已卸载）"
-            "set_pin" -> note = if (result.ok) "锁屏密码已设置" else "设置失败：${result.output.take(40)}"
+            "set_pin" -> note = if (result.ok) "锁屏凭证已更新" else {
+                val out = result.output.lowercase()
+                when {
+                    out.contains("old") || out.contains("incorrect") || out.contains("credential") ->
+                        "旧验证码不对，锁屏没动"
+                    else -> "设置失败：${result.output.take(40)}"
+                }
+            }
+            "lock_disabled" -> note = if (result.ok) {
+                if (value != 0) "锁屏已临时禁用（对方按电源键不再要密码）" else "锁屏已恢复"
+            } else "改不了：${result.output.take(40)}"
         }
 
         // 命令已经落地，先秒回一个「按请求值生效」，控制端开关立刻对齐。
