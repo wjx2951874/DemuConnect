@@ -381,6 +381,7 @@ class ScreenMirrorManager(
         // 按钮点了毫无反应，用户看到的就是「点了没变」。
         _state.update { it.copy(audioEnabled = !muted) }
         desiredMuted = muted
+        if (!muted) setAudioRequested(true) else setAudioRequested(false)
         val session = viewer ?: return
         val audio = session.audio
         if (audio != null && audio.available) {
@@ -563,7 +564,7 @@ class ScreenMirrorManager(
             if (!verify.ok || !verify.output.startsWith(expected)) error("屏幕服务校验失败，请重试")
         }
         val scid = String.format("%08x", session.scid)
-        val audio = Build.VERSION.SDK_INT >= 30
+        val audio = Build.VERSION.SDK_INT >= 30 && audioRequested()
         val audioParams = if (audio) {
             // Opus 只要 64 kbps；原来的 raw PCM 是 1.5 Mbps，会把视频码率挤没。
             "audio=true audio_codec=opus audio_bit_rate=64000 audio_source=output audio_dup=true"
@@ -998,7 +999,21 @@ class ScreenMirrorManager(
     }
 
     /** 用户最后一次选择的静音状态，重连后要延续。 */
-    @Volatile private var desiredMuted: Boolean = false
+    @Volatile private var desiredMuted: Boolean = !audioRequested()
+
+    /** 声音默认不抓：scrcpy 的 audio_dup 会接管被控机扬声器，抓不到时还会报一串音频错误。 */
+    private fun audioRequested(): Boolean =
+        runCatching {
+            context.getSharedPreferences("demu_screen", Context.MODE_PRIVATE)
+                .getBoolean("audio_requested", false)
+        }.getOrDefault(false)
+
+    private fun setAudioRequested(value: Boolean) {
+        runCatching {
+            context.getSharedPreferences("demu_screen", Context.MODE_PRIVATE)
+                .edit().putBoolean("audio_requested", value).apply()
+        }
+    }
 
     private class ViewerSession(val id: String, val peerId: String, val generation: Long) {
         var token = UUID.randomUUID().toString()
