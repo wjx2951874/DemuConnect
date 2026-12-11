@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /** 消息中心展示项；所有正文都是在本机解密后的内容，不上传明文日志。 */
-enum class FlowKind { USER_TEXT, SMS, APP_NOTIFICATION, CLIPBOARD }
+enum class FlowKind { USER_TEXT, IMAGE, SMS, APP_NOTIFICATION, CLIPBOARD }
 
 /** 通知撤回事件：不是一条消息，不参与 FlowKind 解析。 */
 private const val TYPE_NOTIFICATION_REMOVED = "notification_removed"
@@ -58,6 +58,10 @@ data class FlowMessage(
      * 执行一次真正的「点击通知」，从而进到对应会话而不是首页。
      */
     val notificationKey: String = "",
+    /** 图片消息：本机缓存的缩略图文件路径（相对 filesDir），空表示还没拿到缩略图。 */
+    val imagePath: String = "",
+    /** 图片/文件消息对应的传输 id，用来在传输列表里找进度。 */
+    val transferId: String = "",
     val own: Boolean = false,
 )
 
@@ -134,6 +138,76 @@ class MessageCenter(
     }
 
     /** 短信广播直接进来的入口：自己算稳定 id，和短信库对账那条走同一份去重。 */
+    /**
+     * 发图片：先在本地压一张长边 1280、≤60KB 的缩略图随消息走账户通道（几十毫秒就到另一端），
+     * 原图由 FileTransferManager 走 P2P 慢慢补，对方点开永远是清晰的那张。
+     */
+    fun sendImage(peerId: String, uri: android.net.Uri, transferId: String) {
+        scope.launch {
+            val meta = imageMeta(uri) ?: return@launch
+            val thumb = thumbnailBase64(uri) ?: return@launch
+            val id = UUID.randomUUID().toString()
+            val now = System.currentTimeMillis()
+            val payload = JSONObject()
+                .put("type", FlowKind.IMAGE.name)
+                .put("text", meta.first)
+                .put("size", meta.second)
+                .put("thumb", thumb)
+                .put("transferId", transferId)
+                .put("peerId", peerId)
+            accept(payload, id, crypto.deviceId, "本机", now, own = true)
+            enqueue(id, now, payload)
+            requestSync()
+        }
+    }
+
+    private fun imageMeta(uri: android.net.Uri): Pair<String, Long>? = runCatching {
+        var name = "图片"
+        var size = 0L
+        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val nameIndex = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                val sizeIndex = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                if (nameIndex >= 0) name = cursor.getString(nameIndex) ?: name
+                if (sizeIndex >= 0) size = cursor.getLong(sizeIndex)
+            }
+        }
+        name to size
+    }.getOrNull()
+
+    /** 压成 ≤60KB 的 JPEG base64：先缩到长边 1280，再逐档降质量，压到 40KB 就停。 */
+    private fun thumbnailBase64(uri: android.net.Uri): String? = runCatching {
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use {
+            android.graphics.BitmapFactory.decodeStream(it, null, bounds)
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+        var sample = 1
+        while (bounds.outWidth / sample > 1600 || bounds.outHeight / sample > 1600) sample *= 2
+        val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+        val raw = context.contentResolver.openInputStream(uri)?.use {
+            android.graphics.BitmapFactory.decodeStream(it, null, options)
+        } ?: return@runCatching null
+        val maxSide = maxOf(raw.width, raw.height)
+        val scaled = if (maxSide > 1280) {
+            val ratio = 1280f / maxSide
+            android.graphics.Bitmap.createScaledBitmap(
+                raw, (raw.width * ratio).toInt().coerceAtLeast(1), (raw.height * ratio).toInt().coerceAtLeast(1), true,
+            ).also { if (it !== raw) raw.recycle() }
+        } else raw
+        var quality = 72
+        var bytes: ByteArray? = null
+        while (quality >= 30) {
+            val buffer = java.io.ByteArrayOutputStream()
+            scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, buffer)
+            bytes = buffer.toByteArray()
+            if (bytes.size <= 40 * 1024) break
+            quality -= 12
+        }
+        scaled.recycle()
+        bytes?.let { android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) }
+    }.getOrNull()
+
     fun publishSmsDirect(address: String, body: String, occurredAt: Long) {
         val stable = Integer.toHexString("$address|$body|${occurredAt / 60_000}".hashCode())
         publishSms(stable, address, body, occurredAt)
@@ -441,7 +515,9 @@ class MessageCenter(
             return
         }
         val kind = runCatching { FlowKind.valueOf(payload.getString("type")) }.getOrNull() ?: return
-        val body = payload.optString(if (kind == FlowKind.USER_TEXT || kind == FlowKind.CLIPBOARD) "text" else "body")
+        val body = payload.optString(
+            if (kind == FlowKind.USER_TEXT || kind == FlowKind.CLIPBOARD || kind == FlowKind.IMAGE) "text" else "body"
+        )
         // 别人复制的东西只用来更新本机剪贴板，不再记一行：一次复制只该有一条记录（发起设备那条）。
         if (kind == FlowKind.CLIPBOARD && !own) {
             onClipboard?.invoke(body, id)
@@ -459,6 +535,8 @@ class MessageCenter(
             appPackage = payload.optString("packageName"),
             icon = payload.optString("icon"),
             notificationKey = payload.optString("notificationKey"),
+            imagePath = if (kind == FlowKind.IMAGE) saveThumbnail(id, payload.optString("thumb")) else "",
+            transferId = payload.optString("transferId"),
             own = own,
         )
         var updated = _messages.value.filterNot { it.id == id } + item
@@ -485,6 +563,18 @@ class MessageCenter(
             runCatching { FlowNotifier.show(context, item) }
                 .onFailure { DLog.i(context, "flow notify failed: ${it.message}") }
         }
+    }
+
+    /** 缩略图存成文件，不塞进 SharedPreferences：500 条消息各带 40KB 会把偏好文件撑爆。 */
+    private fun saveThumbnail(id: String, base64: String): String {
+        if (base64.isBlank()) return ""
+        return runCatching {
+            val bytes = android.util.Base64.decode(base64, android.util.Base64.NO_WRAP)
+            val dir = java.io.File(context.filesDir, "thumbs").apply { mkdirs() }
+            val file = java.io.File(dir, "$id.jpg")
+            file.writeBytes(bytes)
+            "thumbs/$id.jpg"
+        }.getOrDefault("")
     }
 
     private fun enqueue(id: String, occurredAt: Long, payload: JSONObject) {
@@ -574,6 +664,8 @@ class MessageCenter(
                 body = json.optString("body"), address = json.optString("address"),
                 appPackage = json.optString("appPackage"), icon = json.optString("icon"),
                 notificationKey = json.optString("notificationKey"),
+                imagePath = json.optString("imagePath"),
+                transferId = json.optString("transferId"),
                 own = json.optBoolean("own"),
             )
         }.getOrNull()
@@ -601,6 +693,7 @@ class MessageCenter(
                 .put("body", item.body).put("address", item.address)
                 .put("appPackage", item.appPackage).put("own", item.own)
                 .put("notificationKey", item.notificationKey)
+                .put("imagePath", item.imagePath).put("transferId", item.transferId)
                 .put("icon", item.icon))
         }
         prefs.edit().putString("messages", array.toString()).apply()

@@ -101,6 +101,7 @@ fun MessageCenterScreen(
     onLogin: () -> Unit,
     onSend: (String) -> Unit,
     onSendFile: (peerId: String, uri: Uri) -> Unit = { _, _ -> },
+    onSendImage: (peerId: String, uri: Uri) -> Unit = { _, _ -> },
     onOpenFile: (path: String) -> Unit = {},
     onRefresh: () -> Unit,
 ) {
@@ -197,6 +198,11 @@ fun MessageCenterScreen(
                                 onOpen = onOpenFile,
                             )
                             is FeedEntry.Msg -> when {
+                                entry.msg.kind == FlowKind.IMAGE -> ImageBubble(
+                                    item = entry.msg,
+                                    transfer = transfers.firstOrNull { it.id == entry.msg.transferId },
+                                    onOpen = onOpenFile,
+                                )
                                 entry.msg.kind == FlowKind.CLIPBOARD -> ClipboardLine(entry.msg, copyText)
                                 entry.msg.kind == FlowKind.USER_TEXT && entry.msg.own -> OwnBubble(entry.msg, copyText)
                                 else -> MessageRow(
@@ -241,6 +247,10 @@ fun MessageCenterScreen(
                 },
                 onSendFile = { peerId, uri ->
                     onSendFile(peerId, uri)
+                    scrollScope.launch { listState.scrollToLatest(animate = true) }
+                },
+                onSendImage = { peerId, uri ->
+                    onSendImage(peerId, uri)
                     scrollScope.launch { listState.scrollToLatest(animate = true) }
                 },
             )
@@ -656,10 +666,15 @@ private fun Composer(
     onChange: (String) -> Unit,
     onSendText: () -> Unit,
     onSendFile: (peerId: String, uri: Uri) -> Unit,
+    onSendImage: (peerId: String, uri: Uri) -> Unit,
 ) {
     val appContext = LocalContext.current.applicationContext
     var expanded by remember { mutableStateOf(false) }
-    var pending by remember { mutableStateOf<Uri?>(null) }
+    // 多设备时挂起等选目标：记下是不是图片，决定走缩略图通道还是纯文件通道
+    var pending by remember { mutableStateOf<Pair<Uri, Boolean>?>(null) }
+    val dispatch: (String, Uri, Boolean) -> Unit = { id, uri, isImage ->
+        if (isImage) onSendImage(id, uri) else onSendFile(id, uri)
+    }
     val online = remember(devices) { devices.filter { it.online } }
     val targets = if (online.isNotEmpty()) online else devices
 
@@ -668,8 +683,8 @@ private fun Composer(
             if (targets.size <= 1) {
                 val id = targets.firstOrNull()?.id
                 if (id.isNullOrBlank()) Toast.makeText(appContext, "没有在线的设备", Toast.LENGTH_SHORT).show()
-                else onSendFile(id, uri)
-            } else pending = uri
+                else dispatch(id, uri, true)
+            } else pending = uri to true
         }
     }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -677,13 +692,13 @@ private fun Composer(
             if (targets.size <= 1) {
                 val id = targets.firstOrNull()?.id
                 if (id.isNullOrBlank()) Toast.makeText(appContext, "没有在线的设备", Toast.LENGTH_SHORT).show()
-                else onSendFile(id, uri)
-            } else pending = uri
+                else dispatch(id, uri, false)
+            } else pending = uri to false
         }
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
         // 选好文件但有多台设备时，就地挑一个，不再弹大对话框
-        pending?.let { uri ->
+        pending?.let { (uri, isImage) ->
             Row(
                 Modifier.fillMaxWidth().padding(bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -696,7 +711,7 @@ private fun Composer(
                             Modifier.clip(RoundedCornerShape(10.dp))
                                 .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f))
                                 .clickable {
-                                    onSendFile(device.id, uri)
+                                    dispatch(device.id, uri, isImage)
                                     pending = null
                                 }
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -812,8 +827,11 @@ private fun TransferRow(transfer: FileTransferState, peerName: String, onOpen: (
     }
     val status = when (transfer.status) {
         TransferStatus.Waiting -> "等待传输"
-        TransferStatus.Transferring ->
-            "${(transfer.progress * 100).toInt()}% · ${formatBytes(transfer.sentBytes)} / ${formatBytes(transfer.totalBytes)}"
+        TransferStatus.Transferring -> buildString {
+            append("${(transfer.progress * 100).toInt()}% · ")
+            append(formatBytes(transfer.sentBytes)).append(" / ").append(formatBytes(transfer.totalBytes))
+            if (transfer.speedBps > 0) append(" · ").append(formatBytes(transfer.speedBps)).append("/s")
+        }
         TransferStatus.Done -> "已完成 · ${formatBytes(transfer.totalBytes)}"
         TransferStatus.Failed -> transfer.message.ifBlank { "传输失败" }
         TransferStatus.Rejected -> transfer.message.ifBlank { "已拒绝" }
@@ -864,6 +882,69 @@ private fun TransferRow(transfer: FileTransferState, peerName: String, onOpen: (
             Icon(Icons.Filled.FolderOpen, "打开", Modifier.size(18.dp),
                 tint = MiuixTheme.colorScheme.primary.copy(alpha = 0.8f))
         }
+    }
+}
+
+/** 图片消息：先显示随消息到的缩略图，原图在后台 P2P 补传，传完点一下就是清晰原图。 */
+@Composable
+private fun ImageBubble(
+    item: FlowMessage,
+    transfer: FileTransferState?,
+    onOpen: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val bitmap = remember(item.id, item.imagePath) {
+        if (item.imagePath.isBlank()) null
+        else runCatching {
+            android.graphics.BitmapFactory.decodeFile(
+                java.io.File(context.filesDir, item.imagePath).absolutePath,
+            )?.asImageBitmap()
+        }.getOrNull()
+    }
+    val caption = when {
+        transfer == null -> if (item.imagePath.isBlank()) "图片" else "缩略图"
+        transfer.status == TransferStatus.Done -> "原图已就位 · 点开查看"
+        transfer.status == TransferStatus.Failed -> transfer.message.ifBlank { "原图没传完" }
+        transfer.status == TransferStatus.Waiting -> "原图排队中"
+        else -> "原图传输中 ${(transfer.progress * 100).toInt()}%"
+    }
+    val ready = transfer != null && transfer.status == TransferStatus.Done
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        horizontalAlignment = if (item.own) Alignment.End else Alignment.Start,
+    ) {
+        Box(
+            Modifier.widthIn(max = 220.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(MiuixTheme.colorScheme.surfaceContainer)
+                .clickable(enabled = ready) { onOpen(transfer?.savedPath.orEmpty()) },
+        ) {
+            if (bitmap != null) {
+                Image(bitmap, item.body, Modifier.fillMaxWidth().heightIn(max = 260.dp),
+                    contentScale = ContentScale.Crop)
+            } else {
+                Box(Modifier.width(180.dp).height(120.dp), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Photo, null, Modifier.size(26.dp),
+                        tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.3f))
+                }
+            }
+            if (transfer?.status == TransferStatus.Transferring) {
+                Box(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp)
+                        .background(Color.Black.copy(alpha = 0.12f)),
+                ) {
+                    Box(
+                        Modifier.fillMaxHeight().fillMaxWidth(transfer.progress.coerceIn(0.02f, 1f))
+                            .background(MiuixTheme.colorScheme.primary),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            caption, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+        )
     }
 }
 

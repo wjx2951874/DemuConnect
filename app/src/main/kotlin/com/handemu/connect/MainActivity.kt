@@ -705,6 +705,12 @@ private fun DemuConnectApp(
                         onLogin = { detail = "账户登录" },
                         onSend = app.messageCenter::sendText,
                         onSendFile = { peerId, uri -> app.transfers.sendFile(peerId, uri) },
+                        onSendImage = { peerId, uri ->
+                            // 缩略图随消息秒到，原图走同一个 transferId 在后台补
+                            val transferId = java.util.UUID.randomUUID().toString()
+                            app.messageCenter.sendImage(peerId, uri, transferId)
+                            app.transfers.sendFile(peerId, uri, transferId)
+                        },
                         onOpenFile = { path -> app.transfers.openSaved(path) },
                         onRefresh = app.messageCenter::refresh,
                     )

@@ -57,6 +57,8 @@ data class FileTransferState(
     val direction: TransferDirection,
     val totalBytes: Long,
     val sentBytes: Long = 0,
+    /** 最近一次测得的瞬时速度（字节/秒），0 表示还没开始或已结束。 */
+    val speedBps: Long = 0,
     val status: TransferStatus = TransferStatus.Waiting,
     val message: String = "",
     val savedPath: String = "",
@@ -96,6 +98,8 @@ class FileTransferManager(
 
     private val pendingAccept = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     private val pendingAcks = ConcurrentHashMap<String, CompletableDeferred<Int>>()
+    /** 续传协商：对端回了已有字节数就 complete，超时按 0 处理（老版本不支持续传）。 */
+    private val pendingResume = ConcurrentHashMap<String, CompletableDeferred<Long>>()
     private val incomingFiles = ConcurrentHashMap<String, IncomingFile>()
     private val streamSessions = ConcurrentHashMap<String, StreamSession>()
 
@@ -107,10 +111,10 @@ class FileTransferManager(
         }
     }
 
-    fun sendFile(peerId: String, uri: Uri) {
+    fun sendFile(peerId: String, uri: Uri, transferId: String? = null) {
         scope.launch {
             val meta = queryMeta(uri)
-            val id = UUID.randomUUID().toString()
+            val id = transferId ?: UUID.randomUUID().toString()
             val state = FileTransferState(
                 id = id,
                 peerId = peerId,
@@ -145,7 +149,23 @@ class FileTransferManager(
                 }
                 return@launch
             }
-            sendContent(id, peerId, uri, meta.second)
+            // 断了就重来，但每次都从 .part 的断点接着传，最多三轮。
+            var attempt = 0
+            while (attempt < 3) {
+                sendContent(id, peerId, uri, meta.second)
+                val current = _transfers.value.firstOrNull { it.id == id }
+                if (current == null || current.status != TransferStatus.Failed) return@launch
+                attempt++
+                if (attempt >= 3) return@launch
+                updateState(id) {
+                    it.copy(
+                        status = TransferStatus.Waiting,
+                        speedBps = 0,
+                        message = "连接断了，${attempt}/3 次重试中（会从断点续传）",
+                    )
+                }
+                delay(2500L * attempt)
+            }
         }
     }
 
@@ -235,12 +255,22 @@ class FileTransferManager(
                 val token = message.optString("token")
                 if (id.isNotBlank() && token.isNotBlank()) {
                     val streams = message.optInt("streams", 1).coerceIn(1, MAX_STREAMS)
-                    val expected = incomingFiles[id]?.offer?.size ?: 0L
-                    streamSessions[id] = StreamSession(token, streams, expected)
+                    val incoming = incomingFiles[id]
+                    val expected = incoming?.offer?.size ?: 0L
+                    // 同一个 id 重发时 .part 还在，就从已有长度接着收，前面的字节不用再传一遍。
+                    val already = incoming?.part?.takeIf { it.exists() }?.length() ?: 0L
+                    val offset = if (already in 1 until expected) already else 0L
+                    streamSessions[id] = StreamSession(token, streams, expected, offset)
+                    sendToPeer(
+                        peerId,
+                        JSONObject().put("type", "FILE_RESUME").put("id", id).put("received", offset),
+                    )
                 }
             }
             "FILE_CHUNK" -> receiveChunk(message)
             "FILE_ACK" -> pendingAcks.remove(message.optString("id"))?.complete(message.optInt("seq"))
+            "FILE_RESUME" -> pendingResume.remove(message.optString("id"))
+                ?.complete(message.optLong("received", 0L))
             "FILE_DONE" -> finishIncoming(message)
             "FILE_COMPLETE" -> updateState(message.optString("id")) {
                 it.copy(status = TransferStatus.Done, sentBytes = it.totalBytes, message = "已送达")
@@ -290,7 +320,7 @@ class FileTransferManager(
                 val channel = source.channel
                 // 只有真正可随机读的 fd 才敢并行拆段，管道类 uri 一律顺序传。
                 val seekable = size > 0 && runCatching { channel.size() >= size }.getOrDefault(false)
-                val streams = if (direct && seekable && size >= PARALLEL_MIN_BYTES) PARALLEL_STREAMS else 1
+                var streams = if (direct && seekable && size >= PARALLEL_MIN_BYTES) PARALLEL_STREAMS else 1
                 val token = UUID.randomUUID().toString()
                 val request = JSONObject()
                     .put("type", "FILE_STREAM_REQ")
@@ -299,10 +329,39 @@ class FileTransferManager(
                     .put("v", 2)
                     .put("streams", streams)
                 if (!pairing.sendToPeer(peerId, request)) return@withContext false
-                // 让对端先登记 token，否则这条连接会被当陌生连接丢掉
-                delay(80)
+                // 对端登记 token 的同时会回一条 FILE_RESUME，告诉咱们它已经有多少字节，从那儿接着传。
+                val gate = CompletableDeferred<Long>()
+                pendingResume[id] = gate
+                val already = runCatching { withTimeout(1500) { gate.await() } }.getOrDefault(0L)
+                pendingResume.remove(id)
+                val offset = already.coerceIn(0L, size)
+                if (size > 0 && offset >= size) {
+                    // 对端其实已经收全了，只是没来得及回执，直接走收尾。
+                    finishSend(id, peerId, channel, size, seekable)
+                    return@withContext true
+                }
+                if (offset > 0) {
+                    DLog.i(context, "resume id=$id from=$offset/${size}")
+                    updateState(id) { it.copy(sentBytes = offset, message = "从断点续传") }
+                }
 
-                val ranges = buildRanges(size, streams)
+                val remaining = size - offset
+                if (streams > 1 && remaining < PARALLEL_MIN_BYTES) {
+                    // 续传后剩下的不多，多流反而更慢；重发一次请求把并发数降下来（会话仍按 .part 长度结算）。
+                    streams = 1
+                    val gateAgain = CompletableDeferred<Long>()
+                    pendingResume[id] = gateAgain
+                    runCatching {
+                        pairing.sendToPeer(
+                            peerId,
+                            JSONObject().put("type", "FILE_STREAM_REQ").put("id", id)
+                                .put("token", token).put("v", 2).put("streams", streams),
+                        )
+                    }
+                    runCatching { withTimeout(800) { gateAgain.await() } }
+                    pendingResume.remove(id)
+                }
+                val ranges = buildRanges(remaining, streams).map { (from, to) -> (from + offset) to (to + offset) }
                 val probe = openData(peerId, id, token, ranges[0].first, ranges[0].second)
                     ?: return@withContext false
                 val socket = probe.first
@@ -618,7 +677,11 @@ class FileTransferManager(
         val elapsed = (now - startMs).coerceAtLeast(1)
         val mbps = bytes / 1024.0 / 1024.0 / (elapsed / 1000.0)
         updateState(id) {
-            it.copy(sentBytes = bytes, message = String.format(Locale.CHINA, "%s %.1f MB/s", prefix, mbps))
+            it.copy(
+                sentBytes = bytes,
+                speedBps = (bytes / (elapsed / 1000.0)).toLong(),
+                message = String.format(Locale.CHINA, "%s %.1f MB/s", prefix, mbps),
+            )
         }
     }
 
@@ -790,11 +853,16 @@ class FileTransferManager(
     }
 
     /** 一次传输里所有并行流共享的进度与完成门闩。 */
-    private class StreamSession(val token: String, val streams: Int, val expectedBytes: Long) {
+    private class StreamSession(
+        val token: String,
+        val streams: Int,
+        val expectedBytes: Long,
+        initialBytes: Long = 0,
+    ) {
         val gate = CompletableDeferred<Unit>()
         val startMs = SystemClock.elapsedRealtime()
         val lastUi = AtomicLong(0)
-        private val received = AtomicLong(0)
+        private val received = AtomicLong(initialBytes)
         private val finished = AtomicInteger(0)
         @Volatile
         var broken = false
