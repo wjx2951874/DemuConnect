@@ -117,27 +117,44 @@ import com.handemu.connect.ui.DeviceDetailScreen
 import com.handemu.connect.ui.PairingScreen
 import com.handemu.connect.ui.SystemControlSheet
 
+/**
+ * 远控页返回键的路由表。远控界面与 Activity 不在同一个作用域里，
+ * 用一个文件级对象传递：route 非空即表示「现在在远控页，返回要特殊处理」。
+ */
+object RemoteBackRouter {
+    /**
+     * 参数 true 表示长按（退出远控），false 表示短按（把返回发给被控机）。
+     */
+    @Volatile var route: ((Boolean) -> Unit)? = null
+
+    /** 长按已生效，这一次按键的 UP 要吞掉，否则退出页面后松手会再退一层。 */
+    @Volatile var consumed: Boolean = false
+
+    /** 离开远控页时清掉路由，并让 Activity 把未触发的长按计时器取消。 */
+    @Volatile var onClear: (() -> Unit)? = null
+
+    fun clear() {
+        route = null
+        // 故意不动 consumed：长按退出后这次按键还没松手，UP 仍要靠它吞掉。
+        onClear?.invoke()
+        onClear = null
+    }
+}
+
 class MainActivity : ComponentActivity() {
     /** 从系统通知点进来的 intent。点通知时 App 通常已在后台，只会走 onNewIntent。 */
     private val launchIntent = kotlinx.coroutines.flow.MutableStateFlow<Intent?>(null)
 
-    /**
-     * 远控页的返回键路由。非空表示当前在远控页：
-     * 短按把「返回」发给被控机（退的是它的上一级），长按 650ms 才退回本机页面。
-     */
-    @Volatile private var screenBackRoute: ((Boolean) -> Unit)? = null
     private val keyHandler = Handler(Looper.getMainLooper())
     private var backLongPress: Runnable? = null
-    /** 长按已经生效：这一次按键的 UP 要吞掉，否则退出页面后松手会再退一层甚至退出 App。 */
-    private var backConsumed: Boolean = false
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
-            if (backConsumed) {
-                if (event.action == KeyEvent.ACTION_UP) backConsumed = false
+            if (RemoteBackRouter.consumed) {
+                if (event.action == KeyEvent.ACTION_UP) RemoteBackRouter.consumed = false
                 return true
             }
-            val route = screenBackRoute
+            val route = RemoteBackRouter.route
             if (route != null) {
                 when (event.action) {
                     KeyEvent.ACTION_DOWN -> {
@@ -145,7 +162,7 @@ class MainActivity : ComponentActivity() {
                             backLongPress?.let { keyHandler.removeCallbacks(it) }
                             val hold = Runnable {
                                 backLongPress = null
-                                backConsumed = true
+                                RemoteBackRouter.consumed = true
                                 route(true)
                             }
                             backLongPress = hold
@@ -185,6 +202,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         DLog.i(this, "onCreate")
+        // 离开远控页时，把还没触发的长按计时器收掉，避免 650ms 后误退一层。
+        RemoteBackRouter.onClear = {
+            backLongPress?.let { keyHandler.removeCallbacks(it) }
+            backLongPress = null
+        }
         launchIntent.value = intent
         enableEdgeToEdge()
         startKeepAliveService()
@@ -563,14 +585,10 @@ private fun DemuConnectApp(
                     val peerName = visiblePeers.firstOrNull { it.id == peerId }?.name ?: "Android 设备"
                     LaunchedEffect(peerId) { app.screen.openViewer(peerId, peerName) }
                     DisposableEffect(screenState.peerId) {
-                        screenBackRoute = { isLong ->
+                        RemoteBackRouter.route = { isLong ->
                             if (isLong) goBack() else app.screen.sendKey(4)
                         }
-                        onDispose {
-                            screenBackRoute = null
-                            backLongPress?.let { keyHandler.removeCallbacks(it) }
-                            backLongPress = null
-                        }
+                        onDispose { RemoteBackRouter.clear() }
                     }
                     ScreenControlScreen(
                         state = screenState,
