@@ -69,6 +69,7 @@ import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -286,15 +287,9 @@ fun OnboardingScreen(
                                             probing || okState == null -> CircularProgressIndicator(
                                                 modifier = Modifier.size(20.dp),
                                             )
-                                            okState -> Icon(
-                                                imageVector = MiuixIcons.Ok,
-                                                contentDescription = null,
-                                                tint = MiuixTheme.colorScheme.primary,
-                                            )
-                                            else -> Icon(
-                                                imageVector = MiuixIcons.Close,
-                                                contentDescription = null,
-                                                tint = MiuixTheme.colorScheme.error,
+                                            else -> Switch(
+                                                checked = okState == true,
+                                                onCheckedChange = { togglePermission(item) },
                                             )
                                         }
                                         Spacer(Modifier.width(8.dp))
@@ -520,23 +515,13 @@ private fun AgreementRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     }
 }
 
-/** 复选框样式的“已授权”标记：实心圆角方块 + 白色对号，比单独一个描边对号更像勾选状态。 */
+/** 已授权标记：直接用 Miuix 原生复选框（固定 On 态，点击不改变）。 */
 @Composable
 private fun CheckBoxMark() {
-    Box(
-        modifier = Modifier
-            .size(22.dp)
-            .clip(RoundedCornerShape(7.dp))
-            .background(MiuixTheme.colorScheme.primary),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = MiuixIcons.Ok,
-            contentDescription = "已授权",
-            tint = androidx.compose.ui.graphics.Color.White,
-            modifier = Modifier.size(16.dp),
-        )
-    }
+    Checkbox(
+        state = ToggleableState.On,
+        onClick = {},
+    )
 }
 
 /** 控制权限：Root 与 Shizuku 各一张卡。 */
