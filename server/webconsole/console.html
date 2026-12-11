@@ -100,6 +100,7 @@
       <input type="text" id="code" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="off">
       <button id="btnConnect">连接</button>
       <button id="btnHangup" class="ghost" disabled>断开</button>
+      <button id="btnAudio" class="ghost" disabled>静音</button>
       <div class="banner" id="banner"></div>
     </div>
 
@@ -125,7 +126,16 @@
 (function(){
   "use strict";
 
-  /* ===== 常量：与 scrcpy v5 controller 对齐 ===== */
+  /* ============================================================
+     协议概览（对应 scrcpy 服务端 Streamer）
+       每条流（视频 / 音频）开头 4 字节 codec id："h264" / "opus"
+       之后每个包 12 字节帧头：
+         byte0  bit7 媒体包标志  bit6 配置包  bit5 关键帧  剩余 61 bit 是 PTS(µs)
+         byte8..11 包长度（大端）
+       视频还有一种「会话包」：首字节最高位为 1，后 8 字节是宽高。
+     我们这层只负责：拆包 → 视频喂 VideoDecoder，音频喂 AudioDecoder。
+     ============================================================ */
+
   var CH_JSON = 0, CH_VIDEO = 1, CH_AUDIO = 2, CH_CONTROL = 3;
   var ACTION_DOWN = 0, ACTION_UP = 1, ACTION_MOVE = 2;
   var POINTER_GENERIC = -2;
@@ -136,25 +146,17 @@
   var fpsEl = $("fps");
 
   var ws = null;
-  var decoder = null;
-  var codecString = "";
-  var frameCount = 0, lastFpsAt = 0, fpsFrames = 0;
   var videoW = 0, videoH = 0;
-  var lastFrame = null;
+  var fpsFrames = 0, lastFpsAt = 0;
 
   function setStatus(text, kind){
     statusText.textContent = text;
     dot.className = "dot" + (kind ? " " + kind : "");
   }
-  function showBanner(text){
-    banner.textContent = text;
-    banner.classList.add("show");
-  }
-  function clearBanner(){
-    banner.classList.remove("show");
-  }
+  function showBanner(text){ banner.textContent = text; banner.classList.add("show"); }
+  function clearBanner(){ banner.classList.remove("show"); }
 
-  /* ===== 发送：channel + uint32 长度 + payload ===== */
+  /* ---------------- 发送 ---------------- */
   function send(channel, payload){
     if (!ws || ws.readyState !== WebSocket.OPEN) return false;
     var buf = new Uint8Array(5 + payload.length);
@@ -167,103 +169,79 @@
     return true;
   }
 
-  /* ===== H.264：按起始码切 NAL，按 slice 组访问单元 ===== */
-  var pending = new Uint8Array(0);
-  var auNals = [];      // 当前 AU 里的 NAL（含起始码的完整字节）
-
-  function concat(a, b){
-    if (!a.length) return b;
-    var out = new Uint8Array(a.length + b.length);
-    out.set(a, 0); out.set(b, a.length);
-    return out;
+  function toBytes(chunk){
+    return chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
   }
 
-  function ueRead(bytes, bitPos){
-    // 读 ue(v)，返回 {value, nextBit}
-    var zeros = 0, p = bitPos;
-    while (bit(bytes, p) === 0){ zeros++; p++; if (zeros > 31) return { value: -1, nextBit: p }; }
-    p++; // 跳过那个 1
-    var value = 0;
-    for (var i = 0; i < zeros; i++){ value = (value << 1) | bit(bytes, p); p++; }
-    return { value: (1 << zeros) - 1 + value, nextBit: p };
-  }
-  function bit(bytes, i){
-    return (bytes[i >> 3] >> (7 - (i & 7))) & 1;
+  /* ---------------- 拆包器 ---------------- */
+  function Demuxer(onCodec, onConfig, onFrame){
+    this.buf = new Uint8Array(0);
+    this.codec = null;
+    this.onCodec = onCodec;
+    this.onConfig = onConfig;
+    this.onFrame = onFrame;
   }
 
-  function handleNal(nal){
-    // nal: 含 4/3 字节起始码的完整 NAL
-    var start = 4;
-    if (nal[0] !== 0 || nal[1] !== 0 || nal[2] !== 0){ start = 3; }
-    if (nal.length <= start) return;
-    var type = nal[start] & 0x1f;
+  Demuxer.prototype.push = function(chunk){
+    var c = toBytes(chunk);
+    if (!this.buf.length){
+      this.buf = c;
+    } else {
+      var merged = new Uint8Array(this.buf.length + c.length);
+      merged.set(this.buf, 0); merged.set(c, this.buf.length);
+      this.buf = merged;
+    }
+    this.parse();
+  };
 
-    // SPS：拿 profile / level 拼 codec 字符串
-    if (type === 7){
-      var sps = nal.subarray(start + 1);
-      if (sps.length >= 3){
-        var cs = "avc1." + hex2(sps[0]) + hex2(sps[1]) + hex2(sps[2]);
-        if (cs !== codecString){ codecString = cs; configureDecoder(); }
+  Demuxer.prototype.parse = function(){
+    while (true){
+      if (!this.codec){
+        if (this.buf.length < 4) return;
+        this.codec = String.fromCharCode(this.buf[0], this.buf[1], this.buf[2], this.buf[3]);
+        this.buf = this.buf.subarray(4);
+        this.onCodec(this.codec);
+        continue;
       }
-    }
-
-    var isVcl = (type >= 1 && type <= 5);
-    if (isVcl && auNals.length){
-      // 上一个 AU 已经含 slice，且这一片是新图的起点 → 先把上一个 AU 送进去
-      var first = ueRead(nal.subarray(start + 1), 0);
-      if (first.value === 0) flushAu();
-    }
-    auNals.push(nal);
-    if (!isVcl && (type === 9 || type === 6 || type === 8)){
-      // AUD / SEI / PPS 不主动切分，跟随下一个 slice
-    }
-  }
-
-  function flushAu(){
-    if (!auNals.length) return;
-    var total = 0, i;
-    for (i = 0; i < auNals.length; i++) total += auNals[i].length;
-    var au = new Uint8Array(total), off = 0;
-    var key = false;
-    for (i = 0; i < auNals.length; i++){
-      au.set(auNals[i], off); off += auNals[i].length;
-      var st = (auNals[i][0] === 0 && auNals[i][1] === 0 && auNals[i][2] === 0) ? 4 : 3;
-      var t = auNals[i][st] & 0x1f;
-      if (t === 5) key = true;
-    }
-    auNals = [];
-    feedDecoder(au, key);
-  }
-
-  function hex2(n){ return ("0" + n.toString(16)).slice(-2); }
-
-  function feedVideoChunk(data){
-    pending = concat(pending, data);
-    // 找所有起始码
-    var positions = [];
-    for (var i = 0; i + 3 < pending.length; i++){
-      if (pending[i] === 0 && pending[i+1] === 0 && pending[i+2] === 1){
-        positions.push(i);
-        i += 2;
+      if (this.buf.length < 12) return;
+      var b = this.buf;
+      var first = b[0];
+      // 最高位为 1 的是「会话包」（视频换分辨率时发），媒体包最高位是 0
+      if ((first & 0x80) !== 0){
+        var w = (b[4] << 24 | b[5] << 16 | b[6] << 8 | b[7]) >>> 0;
+        var h = (b[8] << 24 | b[9] << 16 | b[10] << 8 | b[11]) >>> 0;
+        this.buf = b.subarray(12);
+        this.onSession && this.onSession(w, h);
+        continue;
       }
+      var config = (first & 0x40) !== 0;
+      var key = (first & 0x20) !== 0;
+      // PTS 占 61 位：首字节低 5 位是高位，后面 7 字节接上，单位微秒
+      var ptsBig = (BigInt(first & 0x1f) << 56n)
+        | (BigInt(b[1]) << 48n) | (BigInt(b[2]) << 40n) | (BigInt(b[3]) << 32n)
+        | (BigInt(b[4]) << 24n) | (BigInt(b[5]) << 16n) | (BigInt(b[6]) << 8n)
+        | BigInt(b[7]);
+      var pts = Number(ptsBig);
+      var size = (b[8] << 24 | b[9] << 16 | b[10] << 8 | b[11]) >>> 0;
+      if (this.buf.length < 12 + size) return;
+      var payload = this.buf.subarray(12, 12 + size);
+      this.buf = this.buf.subarray(12 + size);
+      if (config) this.onConfig(payload);
+      else this.onFrame(payload, key, pts);
     }
-    if (positions.length === 0) return;
-    // 最后一个 NAL 可能还没收全：留到下次
-    for (var k = 0; k < positions.length - 1; k++){
-      handleNal(pending.subarray(positions[k], positions[k+1]));
-    }
-    pending = pending.subarray(positions[positions.length - 1]);
-    if (pending.length > 8 * 1024 * 1024) pending = new Uint8Array(0); // 防御
-  }
+  };
 
-  /* ===== 解码 ===== */
-  function configureDecoder(){
+  /* ---------------- 视频 ---------------- */
+  var decoder = null;
+  var codecString = "";
+  var videoConfig = null;   // SPS/PPS
+  var lastPts = 0;
+
+  function ensureVideoDecoder(){
+    if (decoder && decoder.state !== "closed") return;
     if (!("VideoDecoder" in window)){
       showBanner("这个浏览器不支持 WebCodecs，请用 Chrome / Edge 或 Safari 16.4 以上。");
       return;
-    }
-    if (decoder && decoder.state !== "closed"){
-      try { decoder.close(); } catch(e){}
     }
     decoder = new VideoDecoder({
       output: function(frame){
@@ -271,7 +249,7 @@
         frame.close();
       },
       error: function(e){
-        showBanner("解码出错：" + (e && e.message ? e.message : e));
+        showBanner("视频解码出错：" + (e && e.message ? e.message : e));
         setStatus("解码失败", "err");
       }
     });
@@ -282,22 +260,50 @@
         optimizeForLatency: true
       });
     } catch (e){
-      showBanner("配置解码器失败：" + e.message);
+      showBanner("配置视频解码器失败：" + e.message);
     }
   }
 
-  function feedDecoder(au, key){
+  function hex2(n){ return ("0" + n.toString(16)).slice(-2); }
+
+  function onVideoConfig(payload){
+    videoConfig = payload.slice();
+    // 从 SPS 里拿 profile / constraint / level，拼准确的 codec 字符串
+    for (var i = 0; i + 3 < payload.length; i++){
+      if (payload[i] === 0 && payload[i+1] === 0 && (payload[i+2] === 1 || (payload[i+2] === 0 && payload[i+3] === 1))){
+        var st = payload[i+2] === 1 ? 3 : 4;
+        var type = payload[i + st] & 0x1f;
+        if (type === 7 && payload.length > i + st + 3){
+          var cs = "avc1." + hex2(payload[i+st+1]) + hex2(payload[i+st+2]) + hex2(payload[i+st+3]);
+          if (cs !== codecString){ codecString = cs; if (decoder) { try{decoder.close();}catch(e){} decoder = null; } }
+        }
+        break;
+      }
+    }
+    ensureVideoDecoder();
+  }
+
+  function onVideoFrame(payload, key, pts){
+    ensureVideoDecoder();
     if (!decoder || decoder.state !== "configured") return;
-    if (decoder.state === "configured" && decoder.decodeQueueSize > 24) return; // 卡住就丢，避免越积越多
+    var data;
+    if (key && videoConfig){
+      // 关键帧前把 SPS/PPS 一起送进去，解码器换了分辨率也能自己缓过来
+      data = new Uint8Array(videoConfig.length + payload.length);
+      data.set(videoConfig, 0);
+      data.set(payload, videoConfig.length);
+    } else {
+      data = payload;
+    }
+    var ts = pts > lastPts ? pts : lastPts + 1000;
+    lastPts = ts;
     try {
       decoder.decode(new EncodedVideoChunk({
         type: key ? "key" : "delta",
-        timestamp: Math.round(performance.now() * 1000),
-        data: au
+        timestamp: ts,
+        data: data
       }));
-    } catch (e){
-      // 丢一个非关键帧不致命
-    }
+    } catch (e){ /* 单帧失败不影响后续 */ }
   }
 
   function drawFrame(frame){
@@ -308,7 +314,7 @@
     }
     ctx.drawImage(frame, 0, 0, w, h);
     stage.classList.add("connected");
-    frameCount++; fpsFrames++;
+    fpsFrames++;
     var t = performance.now();
     if (!lastFpsAt) lastFpsAt = t;
     if (t - lastFpsAt >= 1000){
@@ -317,11 +323,118 @@
     }
   }
 
-  /* ===== 控制包 ===== */
+  var videoDemux = new Demuxer(
+    function(codec){
+      if (codec !== "h264"){
+        showBanner("设备用的是 " + codec + " 编码，网页端目前只解 H.264。");
+      }
+    },
+    onVideoConfig,
+    onVideoFrame
+  );
+  videoDemux.onSession = function(w, h){
+    if (w > 0 && h > 0){ videoW = w; videoH = h; }
+  };
+
+  /* ---------------- 音频（Opus） ---------------- */
+  var audioCtx = null, audioDecoder = null, audioGain = null;
+  var opusHead = null;
+  var nextPlayTime = 0;
+  var audioOn = true;
+
+  function ensureAudio(){
+    if (audioCtx) return;
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC){
+      showBanner("浏览器不支持 Web Audio，声音无法播放。");
+      return;
+    }
+    audioCtx = new AC({ sampleRate: 48000, latencyHint: "interactive" });
+    audioGain = audioCtx.createGain();
+    audioGain.gain.value = 1;
+    audioGain.connect(audioCtx.destination);
+    if (audioCtx.state === "suspended") audioCtx.resume();
+  }
+
+  function configureAudio(){
+    if (!("AudioDecoder" in window)) return;
+    if (!opusHead){
+      // 还没收到 OpusHead 就先按标准 48k 双声道试一次
+      opusHead = null;
+    }
+    if (audioDecoder && audioDecoder.state !== "closed"){
+      try { audioDecoder.close(); } catch(e){}
+    }
+    audioDecoder = new AudioDecoder({
+      output: playAudio,
+      error: function(e){ /* 偶发解码失败不弹窗，避免刷屏 */ }
+    });
+    var cfg = { codec: "opus", sampleRate: 48000, numberOfChannels: 2 };
+    if (opusHead) cfg.description = opusHead;
+    try { audioDecoder.configure(cfg); } catch (e){
+      showBanner("音频配置失败：" + e.message);
+    }
+  }
+
+  function onAudioConfig(payload){
+    opusHead = payload.slice();
+    configureAudio();
+  }
+
+  function onAudioFrame(payload, key, pts){
+    if (!audioOn) return;
+    ensureAudio();
+    if (!audioDecoder || audioDecoder.state !== "configured") return;
+    try {
+      audioDecoder.decode(new EncodedAudioChunk({
+        type: "key",
+        timestamp: pts || 0,
+        data: payload
+      }));
+    } catch (e){}
+  }
+
+  function playAudio(data){
+    if (!audioCtx || !audioOn){ data.close(); return; }
+    try {
+      var ch = data.numberOfChannels, frames = data.numberOfFrames;
+      var buf = audioCtx.createBuffer(ch, frames, data.sampleRate);
+      for (var i = 0; i < ch; i++){
+        var dst = buf.getChannelData(i);
+        if (data.copyTo) data.copyTo(dst, { planeIndex: i, format: "f32-planar" });
+        else if (data.copyToChannel) data.copyToChannel(dst, i);
+      }
+      var src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      src.connect(audioGain);
+      var now = audioCtx.currentTime;
+      if (nextPlayTime < now + 0.03) nextPlayTime = now + 0.06;
+      // 掉队超过 0.6 秒就丢掉重来，避免越积越多、声音越来越延迟
+      if (nextPlayTime > now + 0.6){ nextPlayTime = now + 0.06; }
+      src.start(nextPlayTime);
+      nextPlayTime += buf.duration;
+    } catch (e){
+    } finally {
+      data.close();
+    }
+  }
+
+  var audioDemux = new Demuxer(
+    function(codec){
+      if (codec !== "opus"){
+        showBanner("设备音频编码是 " + codec + "，网页端目前只解 Opus。");
+        audioOn = false;
+      }
+    },
+    onAudioConfig,
+    onAudioFrame
+  );
+
+  /* ---------------- 控制 ---------------- */
   function controlTouch(action, x, y){
     if (!videoW || !videoH) return;
     var b = new DataView(new ArrayBuffer(32));
-    b.setUint8(0, 2);                       // INJECT_TOUCH_EVENT
+    b.setUint8(0, 2);
     b.setUint8(1, action);
     b.setBigInt64(2, BigInt(POINTER_GENERIC));
     b.setInt32(10, Math.max(0, Math.min(videoW - 1, Math.round(x))));
@@ -335,20 +448,15 @@
   }
 
   function controlKey(keyCode){
-    var b = new DataView(new ArrayBuffer(14));
-    b.setUint8(0, 0);
-    b.setUint8(1, 0);
-    b.setInt32(2, keyCode);
-    b.setInt32(6, 0);
-    b.setInt32(10, 0);
-    send(CH_CONTROL, new Uint8Array(b.buffer));
-    var b2 = new DataView(new ArrayBuffer(14));
-    b2.setUint8(0, 0);
-    b2.setUint8(1, 1);
-    b2.setInt32(2, keyCode);
-    b2.setInt32(6, 0);
-    b2.setInt32(10, 0);
-    send(CH_CONTROL, new Uint8Array(b2.buffer));
+    [0, 1].forEach(function(action){
+      var b = new DataView(new ArrayBuffer(14));
+      b.setUint8(0, 0);
+      b.setUint8(1, action);
+      b.setInt32(2, keyCode);
+      b.setInt32(6, 0);
+      b.setInt32(10, 0);
+      send(CH_CONTROL, new Uint8Array(b.buffer));
+    });
   }
 
   function controlScroll(x, y, hAmount, vAmount){
@@ -365,14 +473,13 @@
     send(CH_CONTROL, new Uint8Array(b.buffer));
   }
 
-  /* ===== 指针事件 ===== */
   var holding = false, lastPos = null;
-
   function toVideo(ev){
     var rect = cv.getBoundingClientRect();
-    var x = (ev.clientX - rect.left) * videoW / rect.width;
-    var y = (ev.clientY - rect.top) * videoH / rect.height;
-    return { x: x, y: y };
+    return {
+      x: (ev.clientX - rect.left) * videoW / rect.width,
+      y: (ev.clientY - rect.top) * videoH / rect.height
+    };
   }
 
   cv.addEventListener("pointerdown", function(ev){
@@ -385,7 +492,6 @@
   cv.addEventListener("pointermove", function(ev){
     if (!holding) return;
     var p = toVideo(ev);
-    // 像素没动就不发，省带宽
     if (lastPos && Math.abs(p.x - lastPos.x) < 1.5 && Math.abs(p.y - lastPos.y) < 1.5) return;
     lastPos = p;
     controlTouch(ACTION_MOVE, p.x, p.y);
@@ -413,39 +519,34 @@
   window.addEventListener("keydown", function(ev){
     if (ev.target && ev.target.tagName === "INPUT") return;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    if (ev.key === "Escape"){ controlKey(4); ev.preventDefault(); }
-    else if (ev.key === "Backspace"){ controlKey(67); ev.preventDefault(); }
-    else if (ev.key === "Home"){ controlKey(3); ev.preventDefault(); }
-    else if (ev.key === "ArrowDown"){ controlKey(20); ev.preventDefault(); }
-    else if (ev.key === "ArrowUp"){ controlKey(19); ev.preventDefault(); }
-    else if (ev.key === "ArrowLeft"){ controlKey(21); ev.preventDefault(); }
-    else if (ev.key === "ArrowRight"){ controlKey(22); ev.preventDefault(); }
-    else if (ev.key === "Enter"){ controlKey(66); ev.preventDefault(); }
+    var map = { Escape: 4, Backspace: 67, Home: 3, ArrowDown: 20, ArrowUp: 19,
+                ArrowLeft: 21, ArrowRight: 22, Enter: 66 };
+    if (map[ev.key] !== undefined){ controlKey(map[ev.key]); ev.preventDefault(); }
   });
 
   document.querySelectorAll(".keys button").forEach(function(btn){
     btn.addEventListener("click", function(){ controlKey(parseInt(btn.dataset.key, 10)); });
   });
 
-  /* ===== 收帧 ===== */
+  /* ---------------- 收帧（外层 5 字节信封） ---------------- */
   var rxBuf = new Uint8Array(0);
-  var needBytes = 0;
-  var headerParsed = false;
-  var curChannel = 0;
 
   function onBinary(arrayBuffer){
-    var chunk = new Uint8Array(arrayBuffer);
-    rxBuf = concat(rxBuf, chunk);
-    while (true){
-      if (rxBuf.length < 5) return;
+    var chunk = toBytes(arrayBuffer);
+    if (!rxBuf.length) rxBuf = chunk;
+    else {
+      var merged = new Uint8Array(rxBuf.length + chunk.length);
+      merged.set(rxBuf, 0); merged.set(chunk, rxBuf.length);
+      rxBuf = merged;
+    }
+    while (rxBuf.length >= 5){
       var len = ((rxBuf[1] << 24) | (rxBuf[2] << 16) | (rxBuf[3] << 8) | rxBuf[4]) >>> 0;
       if (rxBuf.length < 5 + len) return;
       var channel = rxBuf[0];
       var payload = rxBuf.subarray(5, 5 + len);
-      if (channel === CH_VIDEO){ feedVideoChunk(payload); }
-      else if (channel === CH_AUDIO){ /* 预留 */ }
+      if (channel === CH_VIDEO) videoDemux.push(payload);
+      else if (channel === CH_AUDIO) audioDemux.push(payload);
       rxBuf = rxBuf.subarray(5 + len);
-      if (rxBuf.length === 0) return;
     }
   }
 
@@ -456,7 +557,7 @@
     else if (msg.t === "ready"){
       setStatus("已连接 · " + (msg.name || "设备"), "on");
       clearBanner();
-      configureDecoder();
+      ensureAudio();
     }
     else if (msg.t === "peer-gone"){
       setStatus("设备已断开", "err");
@@ -469,19 +570,35 @@
     }
   }
 
-  /* ===== 连接 ===== */
-  function connect(){
-    var code = ($("code").value || "").trim();
-    if (!/^\d{6}$/.test(code)){
-      showBanner("配对码是 6 位数字。");
-      return;
-    }
-    clearBanner();
-    disconnect(true);
-    pending = new Uint8Array(0);
-    auNals = [];
+  /* ---------------- 连接 ---------------- */
+  function resetPipeline(){
+    videoDemux = new Demuxer(function(codec){
+      if (codec !== "h264") showBanner("设备用的是 " + codec + " 编码，网页端目前只解 H.264。");
+    }, onVideoConfig, onVideoFrame);
+    videoDemux.onSession = function(w, h){ if (w > 0 && h > 0){ videoW = w; videoH = h; } };
+
+    audioDemux = new Demuxer(function(codec){
+      if (codec !== "opus"){ showBanner("设备音频编码是 " + codec + "，网页端目前只解 Opus。"); audioOn = false; }
+    }, onAudioConfig, onAudioFrame);
+
     rxBuf = new Uint8Array(0);
     videoW = videoH = 0;
+    nextPlayTime = 0;
+    audioOn = true;
+    if (decoder && decoder.state !== "closed"){ try { decoder.close(); } catch(e){} }
+    decoder = null;
+    if (audioDecoder && audioDecoder.state !== "closed"){ try { audioDecoder.close(); } catch(e){} }
+    audioDecoder = null;
+    opusHead = null;
+  }
+
+  function connect(){
+    var code = ($("code").value || "").trim();
+    if (!/^\d{6}$/.test(code)){ showBanner("配对码是 6 位数字。"); return; }
+    clearBanner();
+    disconnect(true);
+    resetPipeline();
+    ensureAudio();   // 必须发生在用户点击里，否则浏览器会挂起音频
 
     var proto = location.protocol === "https:" ? "wss:" : "ws:";
     var url = proto + "//" + location.host + "/ws?role=client&code=" + encodeURIComponent(code);
@@ -492,6 +609,7 @@
     ws.onopen = function(){
       setStatus("等待手机端…", "wait");
       $("btnHangup").disabled = false;
+      $("btnAudio").disabled = false;
       $("btnConnect").disabled = true;
     };
     ws.onmessage = function(ev){
@@ -511,32 +629,28 @@
   }
 
   function disconnect(silent){
-    if (ws){
-      try { ws.close(); } catch(e){}
-      ws = null;
-    }
-    if (decoder && decoder.state !== "closed"){
-      try { decoder.close(); } catch(e){}
-      decoder = null;
-    }
+    if (ws){ try { ws.close(); } catch(e){} ws = null; }
+    if (decoder && decoder.state !== "closed"){ try { decoder.close(); } catch(e){} decoder = null; }
+    if (audioDecoder && audioDecoder.state !== "closed"){ try { audioDecoder.close(); } catch(e){} audioDecoder = null; }
     $("btnConnect").disabled = false;
     $("btnHangup").disabled = true;
     stage.classList.remove("connected");
     if (!silent) setStatus("未连接", "");
   }
 
-  $("btnConnect").addEventListener("click", connect);
-  $("btnHangup").addEventListener("click", function(){ disconnect(false); });
-  $("code").addEventListener("keydown", function(ev){
-    if (ev.key === "Enter") connect();
+  $("btnAudio").addEventListener("click", function(){
+    if (!audioCtx) ensureAudio();
+    audioOn = !audioOn;
+    if (audioGain) audioGain.gain.value = audioOn ? 1 : 0;
+    this.textContent = audioOn ? "静音" : "取消静音";
   });
 
-  // 支持 ?code=123456 直接进
+  $("btnConnect").addEventListener("click", connect);
+  $("btnHangup").addEventListener("click", function(){ disconnect(false); });
+  $("code").addEventListener("keydown", function(ev){ if (ev.key === "Enter") connect(); });
+
   var m = /[?&]code=(\d{6})/.exec(location.search || "");
-  if (m){
-    $("code").value = m[1];
-    connect();
-  }
+  if (m){ $("code").value = m[1]; connect(); }
 
   if (!("VideoDecoder" in window)){
     showBanner("当前浏览器不支持 WebCodecs，画面将无法解码。请用 Chrome / Edge 或 Safari 16.4 以上。");
