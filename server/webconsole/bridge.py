@@ -36,6 +36,51 @@ HOST = "0.0.0.0"
 PORT = int(os.environ.get("PORT", "3020"))
 HERE = os.path.dirname(os.path.abspath(__file__))
 PAGE = os.path.join(HERE, "console.html")
+
+PREVIEW_HTML = """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<title>移动端预览</title>
+<style>
+ body{margin:0;background:#e9ebef;display:flex;justify-content:center;align-items:flex-start;
+   font-family:-apple-system,"PingFang SC",sans-serif;padding:20px 0}
+ .phone{width:390px;height:844px;background:#fff;border-radius:18px;overflow:hidden;
+   box-shadow:0 12px 40px rgba(0,0,0,.18);border:1px solid #d6d9e0}
+ iframe{width:390px;height:844px;border:0;display:block}
+ .bar{position:fixed;left:0;top:0;right:0;padding:6px 12px;font-size:12px;color:#555;
+   background:#f5f6f8;border-bottom:1px solid #ddd}
+</style></head><body>
+<div class="phone"><iframe id="f" src="/?v=m"></iframe></div>
+<script>
+// 仅用于检查移动端排版：拿示例数据把登录态和列表填上，不参与线上逻辑
+document.getElementById('f').addEventListener('load', function(){
+  var d = this.contentDocument;
+  if (!d) return;
+  setTimeout(function(){
+    d.getElementById('login').style.display = 'none';
+    d.getElementById('app').classList.add('on');
+    d.getElementById('meName').textContent = '王家鑫';
+    d.getElementById('meMail').textContent = 'wjx@handemu.com';
+    var rows = [
+      ['Redmi Note 12 Turbo','a0c1:6dff:fe7b:ab36',1],
+      ['Xiaomi 15','785b:71ff:fe46:a13d',0]
+    ];
+    d.getElementById('devBody').innerHTML = rows.map(function(r){
+      return '<tr class="row"><td><div class="devname">' + r[0] + '</div><div class="devsub mono">' + r[1] + '</div></td>' +
+        '<td><span class="pill ' + (r[2] ? 'on' : '') + '"><i></i><span>' + (r[2] ? '在线' : '离线') + '</span></span></td>' +
+        '<td><div class="devsub">' + (r[2] ? '可直接连接' : '设备未上线') + '</div></td>' +
+        '<td style="text-align:right"><button class="btn sm ' + (r[2] ? 'primary' : '') + '"' + (r[2] ? '' : ' disabled') + '>' +
+        (r[2] ? '连接' : '未上线') + '</button></td></tr>';
+    }).join('');
+    d.getElementById('stOnline').textContent = '1';
+    d.getElementById('stTotal').textContent = '2';
+    d.getElementById('stUptime').textContent = '0:42';
+    d.getElementById('stSessionSub').textContent = 'Redmi Note 12 Turbo';
+    d.getElementById('stBytes').innerHTML = '18.4 MB';
+    d.getElementById('eventDash').innerHTML =
+      '<div class="ev ok"><span class="t mono">12:58:40</span><span class="m">已登录：王家鑫</span></div>' +
+      '<div class="ev"><span class="t mono">12:58:42</span><span class="m">已加载 2 台设备，在线 1 台</span></div>';
+  }, 300);
+});
+</script></body></html>"""
 CODE_TTL = 180          # 配对码有效期（秒）
 PEER_IDLE_TIMEOUT = 600  # 一方断开后保留另一方的等待窗口
 
@@ -264,7 +309,8 @@ async def handle(request_line, headers, reader, writer):
     if clen and clen < 1 << 20:
         body = await reader.readexactly(clen)
 
-    # ---------- 网页 ----------
+    
+# ---------- 网页 ----------
     if route in ("/", "/index.html"):
         try:
             with open(PAGE, "rb") as f:
@@ -276,6 +322,11 @@ async def handle(request_line, headers, reader, writer):
             "connect-src 'self' wss: ws:\r\n"
         )
         http_response(writer, "200 OK", html, "text/html; charset=utf-8", extra)
+        writer.close()
+        return
+
+    if route == "/preview":
+        http_response(writer, "200 OK", PREVIEW_HTML.encode(), "text/html; charset=utf-8")
         writer.close()
         return
 

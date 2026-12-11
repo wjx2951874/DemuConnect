@@ -159,6 +159,7 @@
   .statbar{display:flex;gap:16px;padding:7px 13px;border-top:1px solid #171b23;background:#0c0f15;
     color:#79839a;font-size:11px}
   .statbar span b{color:#b6c0d1;font-weight:500}
+  .statbar .sb-right{margin-left:auto}
 
   .sidetabs{display:flex;border-bottom:1px solid var(--line-2);background:#fbfcfd}
   .sidetabs button{flex:1;padding:10px 6px;background:none;border:0;border-bottom:2px solid transparent;
@@ -178,6 +179,71 @@
     box-shadow:0 8px 24px rgba(0,0,0,.18);max-width:340px;line-height:1.6}
   .toast.err{background:#7f1d1d}
   .toast.ok{background:#14532d}
+
+  /* ============ 手机适配 ============ */
+  @media (max-width:760px){
+    #login{flex-direction:column}
+    .brandside{display:none}
+    .formside{padding:24px 20px;align-items:flex-start}
+    .formbox{max-width:100%;margin-top:36px}
+    .formbox h2{font-size:21px}
+
+    .app.on{flex-direction:column}
+    .rail{width:100%;flex-direction:row;align-items:center;padding:0;order:2;
+      position:fixed;left:0;right:0;bottom:0;height:58px;z-index:30;border-top:1px solid #1a1f29;
+      padding-bottom:env(safe-area-inset-bottom)}
+    .rail .blogo{display:none}
+    .nav{flex-direction:row;flex:1;justify-content:space-around;align-items:center;gap:0;height:100%}
+    .nav a{flex-direction:column;gap:3px;font-size:10.5px;padding:6px 4px;border-radius:0;height:100%;
+      justify-content:center;min-width:64px}
+    .nav a .ic{width:19px;height:19px}
+    .railfoot{display:none}
+
+    .main{order:1;height:calc(100% - 58px)}
+    .topbar{height:50px;padding:0 14px;position:sticky;top:0;z-index:20}
+    .topbar .crumb{font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .topbar .right .btn{padding:5px 9px}
+    .content{padding:12px 12px 84px}   /* 底部标签栏占位，别让内容被盖住 */
+
+    .stats{grid-template-columns:1fr 1fr;gap:9px}
+    .stat{padding:11px 12px}
+    .stat .v{font-size:19px}
+    .panel{margin-top:10px;border-radius:8px}
+    .panel>.hd{padding:10px 12px}
+
+    /* 表格 → 卡片 */
+    table.list thead{display:none}
+    table.list,table.list tbody,table.list tr,table.list td{display:block;width:100%}
+    table.list tr.row{border-bottom:1px solid var(--line-2);padding:12px}
+    table.list tr.row:last-child{border-bottom:0}
+    table.list td{border:0;padding:0}
+    table.list td:first-child{margin-bottom:8px}
+    table.list td:nth-child(2){display:inline-block;width:auto;margin-right:8px;vertical-align:middle}
+    table.list td:nth-child(3){display:inline-block;width:auto;vertical-align:middle}
+    table.list td:last-child{text-align:left!important;margin-top:10px}
+    table.list td:last-child .btn{width:100%;padding:9px;font-size:13px}
+
+    .devhead{flex-direction:column;align-items:flex-start;gap:10px}
+    .devhead .sp{margin-left:0;width:100%;flex-wrap:wrap}
+    .devhead .sp .btn{flex:1;min-width:72px;padding:9px 8px}
+    .devgrid{grid-template-columns:1fr;gap:10px}
+    .screenwrap{min-height:0;padding:6px}
+    .screenwrap canvas{max-height:46vh}
+    .statbar{flex-wrap:wrap;gap:10px;font-size:10.5px}
+    .statbar .sb-right{margin-left:0}
+    .sidetabs button{padding:11px 6px}
+    .keygrid .btn{padding:11px 8px}
+    .eventbox{max-height:220px}
+    .ev{padding:7px 12px}
+    .ev .t{flex:0 0 54px}
+    #toasts{left:12px;right:12px;bottom:70px}
+    .toast{max-width:none}
+    .kv{grid-template-columns:88px minmax(0,1fr);font-size:12px}
+  }
+  @media (max-width:352px){
+    .stats{grid-template-columns:1fr}
+    .nav a{min-width:56px;font-size:10px}
+  }
   ::-webkit-scrollbar{width:10px;height:10px}
   ::-webkit-scrollbar-thumb{background:#cfd4dc;border-radius:10px;border:2px solid var(--bg)}
 </style>
@@ -309,7 +375,7 @@
                 <span>分辨率 <b id="sbRes">—</b></span>
                 <span>码率 <b id="sbRate">—</b></span>
                 <span>音频 <b id="sbAudio">—</b></span>
-                <span style="margin-left:auto">通道 <b id="sbLink">—</b></span>
+                <span class="sb-right">通道 <b id="sbLink">—</b></span>
               </div>
             </div>
           </div>
