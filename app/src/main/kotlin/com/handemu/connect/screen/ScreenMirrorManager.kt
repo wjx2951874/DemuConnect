@@ -267,32 +267,16 @@ class ScreenMirrorManager(
                     if (late != null) {
                         late.touch(0, pending.first, pending.second, width, height, pointerId)
                         late.touch(1, x, y, width, height, pointerId)
-                    } else {
-                        fallbackTap(pending.first, pending.second, width, height, "control missing")
                     }
+                    // 注意：这里以前会走 fallbackTap 用 privilege 执行 `input tap`，
+                    // 但那是在**本机**（观看端）上注入，等于点自己的屏幕，跟远端毫无关系。
+                    // 控制通道没通就只能不发，宁可不响应也不能乱点自己。
                 }
             }
             return
         }
         control.touch(action, x, y, width, height, pointerId)
         if (action == 0) pendingTap.set(null)
-    }
-
-    /** 服务端注入没有回执时的兜底：直接用系统身份执行 input tap。 */
-    private fun fallbackTap(x: Float, y: Float, videoWidth: Int, videoHeight: Int, reason: String) {
-        if (videoWidth <= 0 || videoHeight <= 0) return
-        scope.launch {
-            val size = deviceSize() ?: return@launch
-            val px = (x * size.first / videoWidth).toInt().coerceIn(0, size.first - 1)
-            val py = (y * size.second / videoHeight).toInt().coerceIn(0, size.second - 1)
-            val result = privilege.exec("input tap $px $py", 8_000)
-            DLog.i(context, "touch fallback reason=$reason tap=$px,$py ok=${result.ok} out=${result.output.take(60)}")
-            _state.update {
-                it.copy(
-                    message = if (result.ok) "已用系统注入补发触摸" else "触摸补发失败：${result.output.take(48)}",
-                )
-            }
-        }
     }
 
     /** 方向自检：先用系统注入做一次右→左、一次左→右，用来区分“映射反了”还是“注入被系统改写”。 */
@@ -657,17 +641,37 @@ class ScreenMirrorManager(
             DLog.i(context, "control stream accepted but not injected peer=${session.peerId}")
             session.streams.put(kind, remote)?.let { stale -> if (stale !== remote) runCatching { stale.close() } }
             scope.launch {
+                var local: LocalSocket? = null
                 try {
+                    // 关键：控制流必须照样接上 scrcpy 的本地 socket。
+                    // scrcpy 服务端是按 video → audio → control 的顺序 accept 的，
+                    // 第三条没连进来它会一直卡在 accept，视频帧根本不会开始发，
+                    // 用户看到的就是「只查看不给控制 → 全黑」。
+                    awaitLocalTurn(session, 2)
+                    local = connectLocal(session.scid).also { session.locals += it }
+                    session.sockets += remote
                     remote.soTimeout = 0
                     remote.getOutputStream().write("DEMU_STREAM_OK\n".toByteArray())
                     remote.getOutputStream().flush()
+                    // 不注入：两个方向都只读不写，把字节丢掉。
                     val sink = ByteArray(4096)
-                    val input = remote.getInputStream()
-                    while (source == session && input.read(sink) >= 0) Unit
-                } catch (_: Throwable) {
+                    val localIn = local!!.inputStream
+                    val remoteIn = remote.getInputStream()
+                    val drainLocal = Thread {
+                        runCatching { while (source == session && localIn.read(sink) >= 0) Unit }
+                    }.apply { isDaemon = true; name = "demu-control-drain-local"; start() }
+                    while (source == session && remoteIn.read(sink) >= 0) Unit
+                    drainLocal.interrupt()
+                } catch (t: Throwable) {
+                    DLog.i(context, "control stream (view only) failed: ${t.message}")
                 } finally {
                     session.streams.remove(kind, remote)
+                    session.pending.remove(kind)
                     session.sockets.remove(remote)
+                    local?.let {
+                        session.locals.remove(it)
+                        runCatching { it.close() }
+                    }
                     runCatching { remote.close() }
                 }
             }
@@ -739,7 +743,8 @@ class ScreenMirrorManager(
         while (session.localNext < order && System.currentTimeMillis() < deadline) {
             kotlinx.coroutines.delay(40)
         }
-        if (session.localNext == order) session.localNext = order + 1
+        // 超时也要往前走：否则前一条流没来，后面的每条都要再等 4 秒，越等越久。
+        if (session.localNext <= order) session.localNext = order + 1
     }
 
     private fun connectLocal(scid: Int): LocalSocket {
@@ -829,7 +834,8 @@ class ScreenMirrorManager(
                 it.copy(
                     preparing = false,
                     connected = true,
-                    audioEnabled = session.supportsAudio,
+                    // 用户之前手动静音的选择要延续，不能被重连时的默认值覆盖回「有声」。
+                    audioEnabled = session.supportsAudio && !desiredMuted,
                     canControl = session.allowControl,
                     message = when {
                         !session.allowControl && session.supportsAudio -> "画面已连接，正在接通声音 · 对方未允许控制"
