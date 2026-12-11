@@ -10,6 +10,7 @@ import com.handemu.connect.pairing.LinkMode
 import com.handemu.connect.pairing.PairingManager
 import com.handemu.connect.pairing.PeerPermission
 import com.handemu.connect.privilege.PrivilegeChannel
+import com.handemu.connect.privilege.PrivilegedProcess
 import com.handemu.connect.privilege.PrivilegeManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -636,12 +637,31 @@ class ScreenMirrorManager(
         // 以前这里优先 Shizuku，导致「明明有 Root」却仍以 shell 身份跑服务端，
         // Shizuku 一授权反而把能用的通道换成了不能用的那条。
         val rootReady = privilege.state.value.rootAvailable
-        val privilegedProcess = when {
+        var privilegedProcess: PrivilegedProcess = when {
             rootReady -> privilege.openProcessAs(PrivilegeChannel.Root, command)
                 ?: privilege.openProcessAsShell(command)
                 ?: privilege.openProcess(command)
             audio -> privilege.openProcessAsShell(command) ?: privilege.openProcess(command)
             else -> privilege.openProcess(command)
+        }
+        // 临时 root 常常「su 能返回 uid=0，但起不了 app_process」——进程起来就死，
+        // 表现就是被控端一点反应都没有、对端只看到“服务未启用”。
+        // 这里给 Root 通道一次存活检查，死了就换 Shizuku 重起，别让用户去猜。
+        if (privilegedProcess.channel == PrivilegeChannel.Root) {
+            delay(1_200)
+            if (!privilegedProcess.process.isAlive) {
+                val died = runCatching { privilegedProcess.process.exitValue() }.getOrDefault(-1)
+                DLog.i(context, "root-launched server died (code=$died), retry via shizuku")
+                if (source == session) {
+                    val shellProcess = privilege.openProcessAsShell(command)
+                    if (shellProcess != null) {
+                        privilegedProcess = shellProcess
+                        _state.update {
+                            it.copy(sharingMessage = "Root 启动失败（退出码 $died），已改用 Shizuku 启动")
+                        }
+                    }
+                }
+            }
         }
         session.process = privilegedProcess.process
         session.channel = privilegedProcess.channel.label
