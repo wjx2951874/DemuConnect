@@ -670,6 +670,7 @@ class ScreenMirrorManager(
                 if (pairing.linkModeOf(session.peerId) == null) {
                     session.sockets.forEach { runCatching { it.close() } }
                     session.locals.forEach { runCatching { it.close() } }
+                    runCatching { session.relay?.destroy() }
                     session.sockets.clear()
                     session.locals.clear()
                     session.pending.clear()
@@ -742,24 +743,24 @@ class ScreenMirrorManager(
             DLog.i(context, "control stream accepted but not injected peer=${session.peerId}")
             session.streams.put(kind, remote)?.let { stale -> if (stale !== remote) runCatching { stale.close() } }
             scope.launch {
-                var local: LocalSocket? = null
+                var local: java.io.Closeable? = null
                 try {
                     // 关键：控制流必须照样接上 scrcpy 的本地 socket。
                     // scrcpy 服务端是按 video → audio → control 的顺序 accept 的，
                     // 第三条没连进来它会一直卡在 accept，视频帧根本不会开始发，
                     // 用户看到的就是「只查看不给控制 → 全黑」。
                     awaitLocalTurn(session, 2)
-                    local = connectLocal(session.scid).also { session.locals += it }
+                    local = connectScrcpy(session, 2).also { session.locals += it }
                     session.sockets += remote
                     remote.soTimeout = 0
                     remote.getOutputStream().write("DEMU_STREAM_OK\n".toByteArray())
                     remote.getOutputStream().flush()
                     // 不注入：两个方向都只读不写，把字节丢掉。
                     val sink = ByteArray(4096)
-                    val localIn = local!!.inputStream
+                    val localStream = localIn(local!!)
                     val remoteIn = remote.getInputStream()
                     val drainLocal = Thread {
-                        runCatching { while (source == session && localIn.read(sink) >= 0) Unit }
+                        runCatching { while (source == session && localStream.read(sink) >= 0) Unit }
                     }.apply { isDaemon = true; name = "demu-control-drain-local"; start() }
                     while (source == session && remoteIn.read(sink) >= 0) Unit
                     drainLocal.interrupt()
@@ -792,7 +793,7 @@ class ScreenMirrorManager(
                     else -> 2
                 }
                 awaitLocalTurn(session, order)
-                val local = connectLocal(session.scid)
+                val local = connectScrcpy(session, order)
                 session.sockets += remote
                 session.locals += local
                 remote.soTimeout = 0
@@ -853,6 +854,80 @@ class ScreenMirrorManager(
         if (session.localNext <= order) session.localNext = order + 1
     }
 
+    /**
+     * 连 scrcpy 服务端的本地 socket。
+     * 正常情况直连抽象命名空间；只有 Shizuku（shell 身份）通道下会被 SELinux 拦成
+     * 「Permission denied」，此时改用本机回环中转，一条会话只切一次。
+     */
+    private fun connectScrcpy(session: SourceSession, order: Int): java.io.Closeable {
+        if (session.relayError == null) {
+            try {
+                return connectLocal(session.scid)
+            } catch (t: Throwable) {
+                val denied = t is SecurityException ||
+                    (t.message?.lowercase()?.contains("permission denied") == true)
+                if (!denied) throw t
+                DLog.i(context, "scrcpy socket denied, fallback to loopback relay: ${t.message}")
+                session.relayError = t.message ?: "Permission denied"
+            }
+        }
+        return connectViaRelay(session, order)
+    }
+
+    private fun connectViaRelay(session: SourceSession, order: Int): Socket {
+        val ports = ensureRelay(session)
+        val port = ports.getOrNull(order) ?: throw IllegalStateException("中转端口不足")
+        val socket = Socket()
+        socket.tcpNoDelay = true
+        socket.receiveBufferSize = 1 shl 20
+        socket.connect(java.net.InetSocketAddress(java.net.InetAddress.getByName("127.0.0.1"), port), 3_000)
+        return socket
+    }
+
+    @Synchronized
+    private fun ensureRelay(session: SourceSession): List<Int> {
+        session.relayPorts?.let { return it }
+        val name = "scrcpy_" + String.format("%08x", session.scid)
+        val command = "CLASSPATH='${context.packageCodePath}' app_process " +
+            "-Djava.io.tmpdir=/data/local/tmp /system/bin " +
+            "com.handemu.connect.screen.ScrcpyRelay '$name' 3 2>&1"
+        val privileged = privilege.openProcessAsShell(command) ?: privilege.openProcess(command)
+        val process = privileged.process
+        session.relay = process
+        val deadline = System.currentTimeMillis() + 8_000
+        val line = StringBuilder()
+        var parsed: List<Int>? = null
+        val input = process.inputStream
+        while (System.currentTimeMillis() < deadline && parsed == null) {
+            while (input.available() > 0) {
+                val b = input.read()
+                if (b < 0) break
+                if (b == '\n'.code) {
+                    val ports = line.toString().trim().split(" ").mapNotNull { it.toIntOrNull() }
+                    if (ports.size >= 3) parsed = ports
+                    line.setLength(0)
+                } else if (b != '\r'.code) {
+                    line.append(b.toChar())
+                }
+            }
+            if (parsed == null) Thread.sleep(40)
+        }
+        if (parsed == null) {
+            runCatching { process.destroy() }
+            session.relay = null
+            throw IllegalStateException("中转通道启动失败（服务端不允许本机回环）")
+        }
+        session.relayPorts = parsed
+        DLog.i(context, "scrcpy relay ready ports=$parsed")
+        return parsed!!
+    }
+
+    private fun localIn(handle: java.io.Closeable): java.io.InputStream =
+        if (handle is LocalSocket) handle.inputStream else (handle as Socket).getInputStream()
+
+    private fun localOut(handle: java.io.Closeable): java.io.OutputStream =
+        if (handle is LocalSocket) handle.outputStream else (handle as Socket).getOutputStream()
+
     private fun connectLocal(scid: Int): LocalSocket {
         var last: Throwable? = null
         repeat(40) {
@@ -863,13 +938,15 @@ class ScreenMirrorManager(
             } catch (t: Throwable) {
                 last = t
                 runCatching { local.close() }
+                // EACCES 是权限问题，重试 40 次也不会变好，直接交给回环中转。
+                if (t.message?.lowercase()?.contains("permission denied") == true) break
                 Thread.sleep(150)
             }
         }
         throw IllegalStateException("屏幕服务未就绪：${last?.message}")
     }
 
-    private fun bridge(remote: Socket, local: LocalSocket, session: SourceSession, kind: String) {
+    private fun bridge(remote: Socket, local: java.io.Closeable, session: SourceSession, kind: String) {
         val alive = AtomicBoolean(true)
         fun closeBoth() {
             if (alive.compareAndSet(true, false)) {
@@ -894,9 +971,9 @@ class ScreenMirrorManager(
             } catch (_: Throwable) {
             } finally { closeBoth() }
         }
-        Thread { pump(local.inputStream, remote.getOutputStream()) }
+        Thread { pump(localIn(local), remote.getOutputStream()) }
             .apply { isDaemon = true; name = "demu-screen-out"; start() }
-        Thread { pump(remote.getInputStream(), local.outputStream) }
+        Thread { pump(remote.getInputStream(), localOut(local)) }
             .apply { isDaemon = true; name = "demu-screen-in"; start() }
     }
 
@@ -1064,6 +1141,8 @@ class ScreenMirrorManager(
         session.sockets.forEach { runCatching { it.close() } }
         session.locals.forEach { runCatching { it.close() } }
         runCatching { session.process?.destroy() }
+        runCatching { session.relay?.destroy() }
+        runCatching { session.relay?.destroy() }
         if (notify) {
             pairing.sendToPeer(session.peerId, JSONObject().put("type", "SCREEN_STOP").put("id", session.id).put("message", message))
         }
@@ -1141,8 +1220,13 @@ class ScreenMirrorManager(
         /** 每类流（video/audio/control）当前占用的远端 socket，重连时就地替换。 */
         val streams = java.util.concurrent.ConcurrentHashMap<String, Socket>()
         val sockets = Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
-        val locals = Collections.newSetFromMap(ConcurrentHashMap<LocalSocket, Boolean>())
+        val locals = Collections.newSetFromMap(ConcurrentHashMap<java.io.Closeable, Boolean>())
         @Volatile var process: Process? = null
+        /** Shizuku 通道下 SELinux 不让应用直连抽象 socket 时的中转进程与端口。 */
+        @Volatile var relay: Process? = null
+        @Volatile var relayPorts: List<Int>? = null
+        /** 直连被拒的原因；非空表示本次会话改走回环中转。 */
+        @Volatile var relayError: String? = null
         @Volatile var channel: String = ""
         @Volatile var serverLog: String = ""
         /** 本次会话是否真的抓了声音；就绪消息必须和这个一致，否则观看端会去接不存在的音频流。 */
