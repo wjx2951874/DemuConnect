@@ -269,6 +269,7 @@ async def pipe_loop(conn, peer_getter, tag="?", log_key=None):
     frames = 0
     bytes_in = 0
     reported = False
+    last_stat = time.time()
     while True:
         opcode, payload = await read_frame(conn)
         if opcode is None:
@@ -280,6 +281,8 @@ async def pipe_loop(conn, peer_getter, tag="?", log_key=None):
                 head = payload.decode("utf-8", "ignore")[:140]
             except Exception:
                 head = "?"
+            if '"ping"' in head:
+                continue  # 心跳只用来养连接，不刷日志
             log("json", tag, head)
             if log_key and tag == "device":
                 try:
@@ -297,20 +300,38 @@ async def pipe_loop(conn, peer_getter, tag="?", log_key=None):
         peer = peer_getter()
         if peer and not peer.closed:
             await peer.send(payload, opcode=opcode)
+            if log_key and tag == "device" and time.time() - last_stat >= 5:
+                last_stat = time.time()
+                record_log(log_key[0], log_key[1], f"中继已转发 {frames} 帧 {bytes_in} 字节")
 
 
 KEEP_OFFLINE_SECONDS = 600
 
 async def serve_device_token(conn, owner, device, name):
     key = (owner, device)
-    entry = {"conn": conn, "peer": None, "name": name, "seen": time.time()}
-    devices[key] = entry
-    log("device online", owner[:8], device[:8], name)
-    record_log(owner, device, f"设备上线 name={name}")
+    old = devices.get(key)
+    # 手机掉线重连时不能换一张新会话表：网页端还挂在旧表上，画面会发到没人看的地方。
+    # 只要旧会话里还有浏览器在看，就沿用同一条会话，只把设备这一头换成新连接。
+    if old is not None and old.get("peer") is not None and not old["peer"].closed:
+        entry = old
+        entry["conn"] = conn
+        entry["name"] = name
+        entry["seen"] = time.time()
+        entry.pop("stale", None)
+        log("device reconnected", owner[:8], device[:8])
+        record_log(owner, device, "设备重连，沿用当前会话")
+    else:
+        entry = {"conn": conn, "peer": None, "name": name, "seen": time.time()}
+        devices[key] = entry
+        log("device online", owner[:8], device[:8], name)
+        record_log(owner, device, f"设备上线 name={name}")
     try:
-        await pipe_loop(conn, lambda: entry["peer"] if entry["conn"] is not None else None, "device", key)
+        await pipe_loop(conn, lambda: entry["peer"] if entry["conn"] is conn else None, "device", key)
     finally:
-        entry["conn"] = None
+        if devices.get(key) is not entry:
+            return
+        if entry["conn"] is conn:
+            entry["conn"] = None
         entry["seen"] = time.time()
         # 条目保留一段时间：网页端能看到「最后在线」，而不是设备凭空消失
         if devices.get(key) is entry:

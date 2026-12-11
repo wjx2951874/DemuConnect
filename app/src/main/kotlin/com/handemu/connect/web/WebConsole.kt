@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -199,11 +200,31 @@ class WebConsole(
         attachSocket(url)
     }
 
+    private var pingJob: Job? = null
+
+    /** 平时没有画面时链路上什么都不走，中间层会按空闲超时断开；每 20 秒发个心跳把连接养住。 */
+    private fun startPing() {
+        pingJob?.cancel()
+        pingJob = scope.launch {
+            while (isActive) {
+                delay(20_000)
+                val ws = socket ?: continue
+                runCatching { ws.send("""{"t":"ping"}""") }
+            }
+        }
+    }
+
     private fun attachSocket(url: String) {
         val prepared = url.replace("https://", "wss://").replace("http://", "ws://")
         val request = Request.Builder().url(prepared).build()
+        // 换新连接前先把旧连接关掉：两条连接同时在线时，服务器只认最后一条，
+        // 浏览器可能还挂在旧的上面，结果就是「手机在发、网页一帧没有」。
+        val previous = socket
+        socket = null
+        if (previous != null) runCatching { previous.close(1000, "replaced") }
         socket = http.newWebSocket(request, object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (socket !== webSocket) return
                 val type = runCatching { JSONObject(text).optString("t") }.getOrDefault("")
                 when (type) {
                     "ready" -> beginSession()
@@ -238,6 +259,7 @@ class WebConsole(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (socket !== webSocket) return
                 DLog.i(context, "web console ws failed: ${t.message} / ${response?.code}")
                 socket = null
                 if (response?.code == 401) {
@@ -253,12 +275,14 @@ class WebConsole(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (socket !== webSocket) return
                 socket = null
                 teardown()
                 _state.update { UiState(message = "已停止") }
                 retryAccount()
             }
         })
+        startPing()
     }
 
     // ---------------------------------------------------------------- 起 scrcpy
