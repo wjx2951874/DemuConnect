@@ -263,9 +263,12 @@ class WebConsole(
                     while (sessionActive) {
                         delay(30_000)
                         if (!sessionActive) break
+                        val link = rtc
                         trace(
-                            "心跳 transport=$transport p2p=${rtc?.isOpen == true} " +
-                                "已发=" + sentBytes.get() + "B 观看端=" + _state.value.viewers,
+                            "心跳 transport=$transport p2p=${link?.isOpen == true} " +
+                                "管道已发=" + (link?.sentBytes ?: 0L) + "B " +
+                                "丢弃=" + (link?.droppedChunks ?: 0L) + " " +
+                                "总发=" + sentBytes.get() + "B 观看端=" + _state.value.viewers,
                         )
                     }
                 }

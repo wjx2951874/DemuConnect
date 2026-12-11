@@ -1342,6 +1342,10 @@
         for (i = 0; i < total; i++) size += entry.parts[i].length;
         var merged = new Uint8Array(size), off = 0;
         for (i = 0; i < total; i++){ merged.set(entry.parts[i], off); off += entry.parts[i].length; }
+        if (!window.__firstP2PFrame){
+          window.__firstP2PFrame = true;
+          logEvent("ok", "P2P 收到第一帧 " + size + " 字节");
+        }
         onBinary(merged.buffer);
       }
     };
