@@ -179,7 +179,12 @@ class ScreenMirrorManager(
                 return@launch
             }
             val sent = pairing.sendToPeer(peerId, JSONObject()
-                .put("type", "SCREEN_OFFER").put("id", id).put("version", SERVER_VERSION))
+                .put("type", "SCREEN_OFFER").put("id", id).put("version", SERVER_VERSION)
+                // 声音开关由观看端决定：不然被控机自己上次静音过，就永远抓不到声音，
+                // 观看端还只会看到“对端系统不支持音频捕获”，怎么点都没用。
+                .put("audio", !desiredMuted && !audioCaptureSuppressed)
+                // 编码偏好由观看端带过去：Opus 解不开就换成 PCM，不必让用户去猜。
+                .put("audio_codec", audioCodecPref()))
             if (!sent && viewer === session) {
                 failViewer(gen, "对方不在线，无法发起屏幕控制")
             }
@@ -451,6 +456,7 @@ class ScreenMirrorManager(
                 if (message.optString("id") != current.id || peerId != current.peerId) return
                 current.token = message.optString("token")
                 current.supportsAudio = message.optBoolean("audio", false)
+                current.audioNote = message.optString("audioNote")
                 current.allowControl = message.optBoolean("control", true)
                 if (current.token.isBlank()) {
                     failViewer(current.generation, "对方未返回有效的连接凭证")
@@ -527,6 +533,8 @@ class ScreenMirrorManager(
         }
         val id = message.optString("id")
         val newSource = SourceSession(id, peerId, (System.nanoTime() and 0x7fffffff).toInt())
+        newSource.peerWantsAudio = message.optBoolean("audio", true)
+        newSource.peerAudioCodec = message.optString("audio_codec", "opus").ifBlank { "opus" }
         source = newSource
         _state.update {
             it.copy(sharingPeerId = peerId, sharingActive = true, sharingMessage = "正在启动屏幕共享…")
@@ -537,6 +545,7 @@ class ScreenMirrorManager(
             pairing.sendToPeer(peerId, JSONObject().put("type", "SCREEN_READY").put("id", id)
                 .put("token", newSource.token)
                 .put("version", SERVER_VERSION).put("audio", newSource.audioEnabled)
+                .put("audioNote", newSource.audioNote)
                 .put("control", pairing.isAllowed(peerId, PeerPermission.Control)))
             _state.update { it.copy(sharingMessage = "对方正在查看和控制本机屏幕") }
         } catch (t: Throwable) {
@@ -594,13 +603,21 @@ class ScreenMirrorManager(
         // 系统播放声音只有 shell(uid 2000) 能抓：CAPTURE_AUDIO_OUTPUT 是签名权限，
         // Root(uid 0) 即使能切 shell 域也拿不到，AudioRecord 会被拒——这就是
         // 「点声音重连后仍然流转不了」的真正原因。只有 Shizuku 是真正的 shell 进程。
-        val audioWanted = Build.VERSION.SDK_INT >= 30 && audioRequested() && !audioCaptureSuppressed
-        val shellReady = privilege.shizukuReady()
-        val audio = audioWanted && shellReady
-        if (audioWanted && !shellReady) {
+        // 只看对方这次要不要声音：本机自己上次当观看端时的静音/失败状态不参与判断，
+        // 否则一台设备只要静过一次，之后当被控机就再也传不出声音。
+        val audioWanted = Build.VERSION.SDK_INT >= 30 && session.peerWantsAudio
+        // 早期版本用 Root 通道就能抓到声音，后来加了“必须 Shizuku”的硬门槛，
+        // 等于把本来就正常的手机一刀切成没声音。这里恢复成两条通道都能用。
+        val audio = audioWanted
+        if (Build.VERSION.SDK_INT < 30) {
+            DLog.i(context, "audio skipped: sdk=" + Build.VERSION.SDK_INT)
+            newSource.audioNote = "被控机是 Android 10 及以下，系统不支持共享内部声音"
+            _state.update { it.copy(message = "这台设备是 Android 10 及以下，系统不支持共享内部声音") }
+        } else if (audioWanted && !shellReady) {
             DLog.i(context, "audio skipped: shizuku not ready, id=" + identity.output.take(60))
+            newSource.audioNote = "被控机没跑 Shizuku，抓系统声音要用 shell 身份启动，Root 不够"
             _state.update {
-                it.copy(message = "声音留在被控机：抓系统声音需要 Shizuku（shell 身份），当前只有 Root")
+                it.copy(message = "声音留在被控机：抓系统声音要用 Shizuku（shell 身份）启动，当前只有 Root")
             }
         }
         session.audioEnabled = audio
@@ -608,8 +625,13 @@ class ScreenMirrorManager(
             // Opus 只要 64 kbps；原来的 raw PCM 是 1.5 Mbps，会把视频码率挤没。
             // send_stream_meta/send_frame_meta 必须显式开：接收端靠 4 字节 codec id 和
             // 12 字节包头（含 config 标志）来解流，服务端默认值一变就全错位。
-            "audio=true audio_codec=opus audio_bit_rate=64000 audio_source=output audio_dup=true " +
-                "send_stream_meta=true send_frame_meta=true"
+            if (session.peerAudioCodec == "raw") {
+                // PCM 直通：带宽 1.5 Mbps，但兼容性最好，Opus 解不开时退回这里。
+                "audio=true audio_source=output audio_dup=true send_stream_meta=true send_frame_meta=true"
+            } else {
+                "audio=true audio_codec=opus audio_bit_rate=64000 audio_source=output audio_dup=true " +
+                    "send_stream_meta=true send_frame_meta=true"
+            }
         } else "audio=false"
 
         // 中继链路要绕一圈公网，12 Mbps 根本喂不动，还会在 TCP 里堆出几秒延迟。
@@ -917,7 +939,8 @@ class ScreenMirrorManager(
                         !session.allowControl && session.supportsAudio -> "画面已连接，正在接通声音 · 对方未允许控制"
                         !session.allowControl -> "画面已连接 · 对方未允许远程控制"
                         session.supportsAudio -> "画面已连接，正在接通声音…"
-                        else -> "画面已连接 · 对端系统不支持音频捕获"
+                        session.audioNote.isNotBlank() -> "画面已连接 · ${session.audioNote}"
+                        else -> "画面已连接 · 对端没有声音可转发"
                     },
                 )
             }
@@ -932,7 +955,16 @@ class ScreenMirrorManager(
                         DLog.i(context, "screen audio stopped: $error")
                         val now = System.currentTimeMillis()
                         val canFallback = viewer == session && now - lastAudioFallbackAt > 15_000
-                        if (canFallback) {
+                        if (canFallback && audioCodecPref() != "raw") {
+                            lastAudioFallbackAt = now
+                            setAudioCodec("raw")
+                            _state.update { it.copy(message = "声音编码不兼容，改用 PCM 重连…") }
+                            DLog.i(context, "audio fallback to raw pcm, reason=$error")
+                            val peer = session.peerId.ifBlank { _state.value.peerId }
+                            if (peer.isNotBlank()) {
+                                scope.launch { reconnectViewer(peer, _state.value.deviceName, notifyPeer = false) }
+                            }
+                        } else if (canFallback) {
                             lastAudioFallbackAt = now
                             audioCaptureSuppressed = true
                             val peer = session.peerId.ifBlank { _state.value.peerId }
@@ -1087,6 +1119,19 @@ class ScreenMirrorManager(
             prefs.getBoolean("audio_requested", true)
         }.getOrDefault(true)
 
+    /** 音频编码偏好：opus 省带宽，raw 兼容优先；解码失败自动降级一次。 */
+    private fun audioCodecPref(): String = runCatching {
+        context.getSharedPreferences("demu_screen", Context.MODE_PRIVATE)
+            .getString("audio_codec", "opus") ?: "opus"
+    }.getOrDefault("opus")
+
+    private fun setAudioCodec(value: String) {
+        runCatching {
+            context.getSharedPreferences("demu_screen", Context.MODE_PRIVATE)
+                .edit().putString("audio_codec", value).apply()
+        }
+    }
+
     private fun setAudioRequested(value: Boolean) {
         runCatching {
             context.getSharedPreferences("demu_screen", Context.MODE_PRIVATE)
@@ -1097,6 +1142,7 @@ class ScreenMirrorManager(
     private class ViewerSession(val id: String, val peerId: String, val generation: Long) {
         var token = UUID.randomUUID().toString()
         var supportsAudio = true
+        var audioNote = ""
         val accepted = CompletableDeferred<Boolean>()
         val running = AtomicBoolean(true)
         val firstFrame = AtomicBoolean(false)
@@ -1137,6 +1183,12 @@ class ScreenMirrorManager(
         @Volatile var serverLog: String = ""
         /** 本次会话是否真的抓了声音；就绪消息必须和这个一致，否则观看端会去接不存在的音频流。 */
         @Volatile var audioEnabled: Boolean = false
+        /** 观看端这一次明确要声音；老版本不带这个字段，按要处理。 */
+        @Volatile var peerWantsAudio: Boolean = true
+        /** 观看端希望的音频编码：opus / raw。raw 是早期版本能出声的那套。 */
+        @Volatile var peerAudioCodec: String = "opus"
+        /** 没抓声音时给观看端的明确原因，别让它干猜。 */
+        @Volatile var audioNote: String = ""
         @Volatile var inputPermissionReported: Boolean = false
     }
 
