@@ -343,7 +343,11 @@ class ScreenMirrorManager(
         }
         // 控制通道还没接通时退回系统注入，至少能把屏点亮。
         scope.launch {
-            val result = runCatching { privilege.exec("input keyevent 224", 4_000) }.getOrNull()
+            val result = try {
+                privilege.exec("input keyevent 224", 4_000)
+            } catch (t: Throwable) {
+                null
+            }
             _state.update {
                 it.copy(message = if (result?.ok == true) "已点亮屏幕" else "点亮失败，请稍后再试")
             }
