@@ -19,6 +19,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import android.net.LocalSocket
@@ -300,7 +301,7 @@ class WebConsole(
         payload[3] = ((length ushr 8) and 0xFF).toByte()
         payload[4] = (length and 0xFF).toByte()
         System.arraycopy(data, 0, payload, 5, length)
-        return webSocket.send(okio.ByteString.of(payload))
+        return webSocket.send(payload.toByteString())
     }
 
     private fun sendJson(json: JSONObject) {
