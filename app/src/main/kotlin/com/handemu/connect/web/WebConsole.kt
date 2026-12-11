@@ -8,6 +8,7 @@ import com.handemu.connect.pairing.DeviceIdentity
 import com.handemu.connect.privilege.PrivilegeManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -73,6 +74,7 @@ class WebConsole(
     @Volatile private var audioLocal: LocalSocket? = null
     @Volatile private var controlLocal: LocalSocket? = null
     @Volatile private var hasAudio = false
+    @Volatile private var audioRequested = false
     @Volatile private var sessionActive = false
     private val scid = (System.nanoTime() and 0x7fffffff).toInt()
 
@@ -80,6 +82,11 @@ class WebConsole(
     private var retryJob: Job? = null
     private var stopped = false
     private var rtc: WebRtcLink? = null
+
+    /** 一条会话只走一条通道：rtc（P2P）或 relay（中继）。中途换通道必须重启会话。 */
+    @Volatile
+    private var transport = "relay"
+    private var rtcOpened: CompletableDeferred<Boolean>? = null
 
     /**
      * 账号模式掉线后一直重试：3s 起步、逐次翻倍、封顶 60s。
@@ -199,11 +206,10 @@ class WebConsole(
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val type = runCatching { JSONObject(text).optString("t") }.getOrDefault("")
                 when (type) {
-                    "ready" -> {
-                        startSession()
-                        startWebRtc()
-                    }
+                    "ready" -> beginSession()
                     "sig" -> onSignal(JSONObject(text))
+                    "frames" -> lastAck = System.currentTimeMillis()
+                    "audio-on" -> requestAudio()
                     "peer-gone" -> {
                         teardown()
                         _state.update { it.copy(viewers = 0, message = "浏览器已断开，等待重新连接…") }
@@ -252,6 +258,17 @@ class WebConsole(
                 deployServer()
                 launchServer()
                 connectStreams()
+                trace("scrcpy 已启动，通道已连 transport=$transport 音频=$hasAudio")
+                scope.launch {
+                    while (sessionActive) {
+                        delay(30_000)
+                        if (!sessionActive) break
+                        trace(
+                            "心跳 transport=$transport p2p=${rtc?.isOpen == true} " +
+                                "已发=" + sentBytes.get() + "B 观看端=" + _state.value.viewers,
+                        )
+                    }
+                }
                 _state.update { it.copy(message = "正在传输画面") }
             } catch (t: Throwable) {
                 DLog.i(context, "web console session failed: ${t.message}")
@@ -292,7 +309,9 @@ class WebConsole(
             val probe = privilege.exec("runcon u:r:shell:s0 id", 5_000)
             if (probe.ok && probe.output.contains("u:r:shell:s0")) runner = "runcon u:r:shell:s0 env "
         }
-        val audio = Build.VERSION.SDK_INT >= 30
+        // 默认不抓音频：scrcpy 抓 output 会接管手机扬声器，表现就是「手机没声了」。
+        // 网页上点「开启声音」再重启一次带音频的会话。
+        val audio = audioRequested && Build.VERSION.SDK_INT >= 30
         // Opus 64 kbps 足够听个响，也不至于把视频码率挤掉。
         val audioParams = if (audio)
             "audio=true audio_codec=opus audio_bit_rate=64000 audio_source=output audio_dup=true"
@@ -311,7 +330,10 @@ class WebConsole(
         Thread {
             runCatching {
                 proc?.inputStream?.bufferedReader()?.useLines { lines ->
-                    lines.forEach { line -> DLog.i(context, "web scrcpy: $line") }
+                    lines.forEach { line ->
+                        DLog.i(context, "web scrcpy: $line")
+                        trace("scrcpy: " + line.take(160))
+                    }
                 }
             }
         }.apply { isDaemon = true; name = "demu-web-scrcpy-log"; start() }
@@ -356,6 +378,7 @@ class WebConsole(
 
     private fun pumpVideo(local: LocalSocket) {
         Thread {
+            var firstFrame = true
             val buffer = ByteArray(64 * 1024)
             try {
                 local.inputStream.use { input ->
@@ -363,6 +386,10 @@ class WebConsole(
                         val count = input.read(buffer)
                         if (count < 0) break
                         if (count == 0) continue
+                        if (firstFrame) {
+                            firstFrame = false
+                            trace("收到第一块画面数据 " + count + " 字节")
+                        }
                         if (!sendFrame(CH_VIDEO, buffer, count)) break
                         sentBytes.addAndGet(count.toLong())
                     }
@@ -433,11 +460,13 @@ class WebConsole(
         payload[3] = ((length ushr 8) and 0xFF).toByte()
         payload[4] = (length and 0xFF).toByte()
         System.arraycopy(data, 0, payload, 5, length)
-        // 画面/声音能走 P2P 就走 P2P（浏览器直连，不过服务器）；控制仍走 WebSocket，稳一点
+        // 本次会话选定哪条通道就只走哪条，避免两条流混在一起错位。控制帧永远走 WebSocket。
         if (channel != CH_CONTROL) {
             val link = rtc
-            if (link != null && link.isOpen) {
-                link.send(payload)
+            if (transport == "rtc") {
+                if (link != null && link.isOpen) {
+                    link.send(payload)
+                }
                 return true
             }
         }
@@ -446,6 +475,12 @@ class WebConsole(
 
     private fun sendJson(json: JSONObject) {
         socket?.send(json.toString())
+    }
+
+    /** 把手机端的关键状态推给网页，再由桥接日志留痕——出问题时能直接看出卡在哪一步。 */
+    private fun trace(step: String) {
+        DLog.i(context, "web trace: $step")
+        sendJson(JSONObject().put("t", "log").put("msg", step))
     }
 
     // ---------------------------------------------------------------- 收包
@@ -468,23 +503,84 @@ class WebConsole(
 
     // ---------------------------------------------------------------- WebRTC
 
-    private fun startWebRtc() {
+    @Volatile private var lastAck = 0L
+
+    /**
+     * 先试着把 P2P 打通（最多 4 秒），打通就全程走 P2P，打不通就全程中继。
+     * 之所以不能边跑边切：视频是按 64KB 块从 scrcpy 读出来的，切换点会落在一帧中间，
+     * 两边的解析器各拿到半帧，之后整条流就永久错位（表现为「视频编码 241」这种鬼值）。
+     */
+    private fun beginSession() {
+        if (sessionActive) {
+            teardown()
+            sessionActive = false
+        }
+        scope.launch {
+            val deferred = CompletableDeferred<Boolean>()
+            rtcOpened = deferred
+            val link = buildRtc(deferred)
+            transport = "relay"
+            if (link != null) {
+                _state.update { it.copy(message = "正在尝试 P2P 直连…") }
+                val ok = runCatching { withTimeout(4_500) { deferred.await() } }.getOrDefault(false)
+                if (ok) {
+                    transport = "rtc"
+                    trace("P2P 已就绪，本次会话全程走 P2P")
+                } else {
+                    trace("P2P 没打通，本次会话走中继")
+                    rtc?.close()
+                    rtc = null
+                }
+            }
+            startSession()
+        }
+    }
+
+    private suspend fun <T> withTimeout(ms: Long, block: suspend () -> T): T =
+        kotlinx.coroutines.withTimeout(ms) { block() }
+
+    private fun buildRtc(ready: CompletableDeferred<Boolean>): WebRtcLink? {
         rtc?.close()
         val link = WebRtcLink(
             context = context,
             emit = { json -> sendJson(json) },
             onOpened = {
+                if (!ready.isCompleted) ready.complete(true)
+                lastAck = System.currentTimeMillis()
                 sendJson(JSONObject().put("t", "webrtc-up"))
-                _state.update { it.copy(message = "画面走 P2P 直连") }
+                trace("P2P 数据通道已开")
             },
             onClosed = {
-                DLog.i(context, "webrtc channel closed, fallback to relay")
-                _state.update { it.copy(message = "P2P 断开，回退中继") }
+                DLog.i(context, "webrtc channel closed")
+                if (!ready.isCompleted) ready.complete(false)
+                if (transport == "rtc") {
+                    // P2P 断了就整体重启一次会话，改走中继，而不是在一帧中间换道
+                    trace("P2P 断开，重启会话并回退中继")
+                    transport = "relay"
+                    sendJson(JSONObject().put("t", "restart"))
+                    teardown()
+                    sessionActive = false
+                    startSession()
+                }
             },
         )
         rtc = link
-        runCatching { link.start() }
-            .onFailure { DLog.i(context, "webrtc start failed: ${it.message}") }
+        runCatching { link.start() }.onFailure {
+            DLog.i(context, "webrtc start failed: ${it.message}")
+            if (!ready.isCompleted) ready.complete(false)
+        }
+        return link
+    }
+
+    private fun requestAudio() {
+        if (audioRequested) return
+        audioRequested = true
+        _state.update { it.copy(message = "正在开启声音…") }
+        scope.launch {
+            teardown()
+            sessionActive = false
+            startSession()
+        }
     }
 
     private fun onSignal(json: JSONObject) {
@@ -493,8 +589,10 @@ class WebConsole(
             "answer" -> link.onAnswer(json.optString("sdp"))
             "ice" -> runCatching { link.onRemoteCandidate(json) }
             "abort" -> {
+                rtcOpened?.let { if (!it.isCompleted) it.complete(false) }
                 link.close()
                 rtc = null
+                transport = "relay"
                 _state.update { it.copy(message = "浏览器不支持 P2P，走中继") }
             }
         }

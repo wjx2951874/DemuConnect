@@ -141,6 +141,11 @@
   .devname{font-weight:600;font-size:13.5px}
   .devsub{font-size:11.5px;color:var(--ink-3);margin-top:2px}
   .empty{padding:26px 15px;text-align:center;color:var(--ink-3);font-size:12.5px;line-height:1.8}
+  .logbar{display:flex;align-items:center;justify-content:space-between;margin:14px 0 8px;font-size:12px;
+    font-weight:600;color:var(--ink-2)}
+  .devlog{margin:0;padding:11px 12px;border-radius:8px;background:#0f1117;color:#c8d1dc;font-size:11.5px;
+    line-height:1.75;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;max-height:260px;overflow:auto;
+    white-space:pre-wrap;word-break:break-all}
   .notice{display:flex;gap:9px;align-items:flex-start;margin:0 0 12px;padding:11px 13px;border-radius:8px;
     background:#f8fafc;border:1px solid var(--line);font-size:12px;color:var(--ink-2);line-height:1.7}
   .notice b{color:var(--ink);font-weight:600}
@@ -244,7 +249,12 @@
     table.list td:nth-child(3){display:inline-block;width:auto;vertical-align:middle}
     table.list td:last-child{text-align:left!important;margin-top:11px}
     table.list td:last-child .btn{width:100%;padding:9px;font-size:13px;border-radius:8px}
-    .notice{margin:0;font-size:11.5px}
+    .logbar{display:flex;align-items:center;justify-content:space-between;margin:14px 0 8px;font-size:12px;
+    font-weight:600;color:var(--ink-2)}
+  .devlog{margin:0;padding:11px 12px;border-radius:8px;background:#0f1117;color:#c8d1dc;font-size:11.5px;
+    line-height:1.75;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;max-height:260px;overflow:auto;
+    white-space:pre-wrap;word-break:break-all}
+  .notice{margin:0;font-size:11.5px}
 
     .devhead{flex-direction:column;align-items:flex-start;gap:10px}
     .devhead .sp{margin-left:0;width:100%;flex-wrap:wrap}
@@ -440,6 +450,12 @@
                 <div class="k">音频编码</div><div class="v" id="inAcodec">—</div>
               </div>
               <p class="hint">编码格式由手机端 scrcpy 决定，网页端固定只解 H.264 与 Opus。</p>
+
+              <div class="logbar">
+                <span>设备端日志</span>
+                <button class="btn sm" id="btnDevLog">刷新</button>
+              </div>
+              <pre class="devlog" id="devLog">点「刷新」拉取手机上传的日志（含 scrcpy 输出、P2P 状态、心跳）。</pre>
             </div>
           </div>
         </div>
@@ -657,6 +673,19 @@
     $("setMail").textContent = mail || "—";
     $("setId").textContent = id || "—";
     $("setState").textContent = me ? "已登录" : "未登录";
+  }
+
+  function loadDeviceLog(){
+    if (!current) return;
+    var box = $("devLog");
+    box.textContent = "加载中…";
+    api("/api/logs?device=" + encodeURIComponent(current.device_id))
+      .then(function(json){
+        var lines = json.lines || [];
+        box.textContent = lines.length ? lines.join("\n") : "还没有日志。手机连上来后会自动上传。";
+        box.scrollTop = box.scrollHeight;
+      })
+      .catch(function(err){ box.textContent = "拉取失败：" + err.message; });
   }
 
   function logout(){
@@ -944,7 +973,7 @@
 
   /* ---- 音频 ---- */
   var audioCtx = null, audioDecoder = null, audioGain = null, opusHead = null;
-  var nextPlayTime = 0, audioOn = true;
+  var nextPlayTime = 0, audioOn = true, audioEnabled = false;
 
   function ensureAudio(){
     if (audioCtx){ if (audioCtx.state === "suspended") audioCtx.resume(); return; }
@@ -1141,6 +1170,15 @@
     var msg;
     try { msg = JSON.parse(text); } catch(e){ return; }
     if (msg.t === "sig"){ onSignal(msg); return; }
+    if (msg.t === "log"){ logEvent("", msg.msg || ""); return; }
+    if (msg.t === "restart"){
+      // 手机端换通道会重启屏幕服务，解码器必须跟着重置，否则新流会错位
+      logEvent("warn", "设备重启了屏幕服务，正在重置解码器");
+      resetPipeline();
+      $("screenwrap").classList.remove("ready");
+      $("splash").innerHTML = "<div><b>等待画面</b>正在重新建立通道…</div>";
+      return;
+    }
     if (msg.t === "webrtc-up"){ setConn("已连接 · P2P", "on"); return; }
     if (msg.t === "waiting"){ setConn("等待设备…", "wait"); }
     else if (msg.t === "ready"){
@@ -1519,7 +1557,9 @@
       Array.prototype.forEach.call(document.querySelectorAll(".sidetabs button"), function(x){ x.classList.remove("on"); });
       Array.prototype.forEach.call(document.querySelectorAll(".sidepane"), function(x){ x.classList.remove("on"); });
       b.classList.add("on");
-      $("pane-" + b.getAttribute("data-tab")).classList.add("on");
+      var tab = b.getAttribute("data-tab");
+      $("pane-" + tab).classList.add("on");
+      if (tab === "info" && current && session) loadDeviceLog();
     });
   });
 
@@ -1532,7 +1572,19 @@
     reconnectAttempt = 0;
     connect();
   });
+  $("btnDevLog").addEventListener("click", loadDeviceLog);
   $("btnAudio").addEventListener("click", function(){
+    // 默认不抓手机音频（会掐掉手机自己的声音），第一次点才让手机开启音频通道
+    if (!audioEnabled){
+      audioEnabled = true;
+      if (session && session.ws && session.ws.readyState === 1){
+        session.ws.send(JSON.stringify({t: "audio-on"}));
+        logEvent("", "已请求设备开启声音，屏幕服务会重启一次");
+      }
+      this.textContent = "静音";
+      audioOn = true;
+      return;
+    }
     audioOn = !audioOn;
     ensureAudio();
     if (audioGain) audioGain.gain.value = audioOn ? 1 : 0;
