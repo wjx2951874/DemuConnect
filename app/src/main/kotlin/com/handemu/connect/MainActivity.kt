@@ -8,6 +8,9 @@ import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -117,6 +120,53 @@ import com.handemu.connect.ui.SystemControlSheet
 class MainActivity : ComponentActivity() {
     /** 从系统通知点进来的 intent。点通知时 App 通常已在后台，只会走 onNewIntent。 */
     private val launchIntent = kotlinx.coroutines.flow.MutableStateFlow<Intent?>(null)
+
+    /**
+     * 远控页的返回键路由。非空表示当前在远控页：
+     * 短按把「返回」发给被控机（退的是它的上一级），长按 650ms 才退回本机页面。
+     */
+    @Volatile private var screenBackRoute: ((Boolean) -> Unit)? = null
+    private val keyHandler = Handler(Looper.getMainLooper())
+    private var backLongPress: Runnable? = null
+    /** 长按已经生效：这一次按键的 UP 要吞掉，否则退出页面后松手会再退一层甚至退出 App。 */
+    private var backConsumed: Boolean = false
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (backConsumed) {
+                if (event.action == KeyEvent.ACTION_UP) backConsumed = false
+                return true
+            }
+            val route = screenBackRoute
+            if (route != null) {
+                when (event.action) {
+                    KeyEvent.ACTION_DOWN -> {
+                        if (event.repeatCount == 0) {
+                            backLongPress?.let { keyHandler.removeCallbacks(it) }
+                            val hold = Runnable {
+                                backLongPress = null
+                                backConsumed = true
+                                route(true)
+                            }
+                            backLongPress = hold
+                            keyHandler.postDelayed(hold, 650)
+                        }
+                        return true
+                    }
+                    KeyEvent.ACTION_UP -> {
+                        val hold = backLongPress
+                        backLongPress = null
+                        if (hold != null) {
+                            keyHandler.removeCallbacks(hold)
+                            route(false)
+                        }
+                        return true
+                    }
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
 
     private fun startKeepAliveService() = DemuKeepAliveService.start(this)
 
@@ -418,7 +468,8 @@ private fun DemuConnectApp(
         }
     }
     // 二级页系统返回：优先回上级页面，不再直接 finish 整个 Activity。
-    BackHandler(enabled = detail != null) { goBack() }
+    val inScreenControl = detail?.startsWith(SCREEN_PREFIX) == true
+    BackHandler(enabled = detail != null && !inScreenControl) { goBack() }
 
     Scaffold(
         containerColor = MiuixTheme.colorScheme.surface,
@@ -511,6 +562,16 @@ private fun DemuConnectApp(
                     val peerId = detail!!.removePrefix(SCREEN_PREFIX)
                     val peerName = visiblePeers.firstOrNull { it.id == peerId }?.name ?: "Android 设备"
                     LaunchedEffect(peerId) { app.screen.openViewer(peerId, peerName) }
+                    DisposableEffect(screenState.peerId) {
+                        screenBackRoute = { isLong ->
+                            if (isLong) goBack() else app.screen.sendKey(4)
+                        }
+                        onDispose {
+                            screenBackRoute = null
+                            backLongPress?.let { keyHandler.removeCallbacks(it) }
+                            backLongPress = null
+                        }
+                    }
                     ScreenControlScreen(
                         state = screenState,
                         onSurface = { app.screen.attachSurface(it) },

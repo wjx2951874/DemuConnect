@@ -19,9 +19,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,14 +44,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.handemu.connect.pairing.LinkMode
 import com.handemu.connect.screen.ScreenUiState
-import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.ListPopupColumn
-import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 
 /** 近全屏远程画面。显示与触摸共用同一区域，操作收入 Miuix 原生弹出菜单。 */
 @Composable
@@ -275,50 +275,86 @@ fun ScreenControlScreen(
             }
         }
 
-        Row(
-            Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.size(40.dp).background(Color.Black.copy(alpha = 0.36f), CircleShape)) {
-                IconButton(onClick = onBack, modifier = Modifier.align(Alignment.Center)) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回设备", tint = Color.White)
-                }
+        // 极简悬浮状态条：只有一个很小的胶囊，点它才弹出操作面板。
+        // 不再占顶部一条工具栏，也不挡被控机顶部的手势区。
+        if (!showMenu) {
+            Row(
+                Modifier.align(Alignment.TopStart).statusBarsPadding()
+                    .padding(start = 10.dp, top = 6.dp)
+                    .background(Color.Black.copy(alpha = 0.42f), RoundedCornerShape(50))
+                    .clickable { showMenu = true }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(6.dp).background(
+                        if (state.connected) Color(0xFF34C759) else Color(0xFFFF9F0A),
+                        CircleShape,
+                    ),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    state.deviceName.ifBlank { if (state.connected) "已连接" else "连接中" }.take(10),
+                    color = Color.White.copy(alpha = 0.92f),
+                    fontSize = 11.sp,
+                )
             }
-            Box {
-                Box(Modifier.size(40.dp).background(Color.Black.copy(alpha = 0.36f), CircleShape)) {
-                    IconButton(onClick = { showMenu = true }, modifier = Modifier.align(Alignment.Center)) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "更多操作", tint = Color.White)
-                    }
+        }
+
+        AnimatedVisibility(
+            visible = showMenu,
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            Box(
+                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.30f))
+                    .pointerInput(Unit) { detectTapGestures { showMenu = false } },
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showMenu,
+            enter = fadeIn() + slideInHorizontally(initialOffsetX = { -it }),
+            exit = fadeOut() + slideOutHorizontally(targetOffsetX = { -it }),
+            modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(start = 10.dp, top = 6.dp),
+        ) {
+            Column(
+                Modifier.width(228.dp)
+                    .background(Color.Black.copy(alpha = 0.88f), RoundedCornerShape(26.dp))
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
+            ) {
+                SheetItem("远程主页") { showMenu = false; onKey(3) }
+                SheetItem("最近任务") { showMenu = false; onKey(187) }
+                SheetItem("远程解锁") { showMenu = false; pin = ""; showUnlock = true }
+                SheetItem(
+                    if (state.audioEnabled) "静音（声音还给被控机）" else "开启声音",
+                ) { showMenu = false; onMute(state.audioEnabled) }
+                SheetItem("重新连接") { showMenu = false; onRetry() }
+                SheetItem(if (debugTouch) "隐藏触摸坐标" else "显示触摸坐标") {
+                    showMenu = false
+                    debugTouch = !debugTouch
                 }
-                OverlayListPopup(
-                    show = showMenu,
-                    alignment = PopupPositionProvider.Align.End,
-                    onDismissRequest = { showMenu = false },
-                    minWidth = 196.dp,
-                ) {
-                    ListPopupColumn {
-                        BasicComponent(title = "远程返回", onClick = { showMenu = false; onKey(4) })
-                        BasicComponent(title = "远程主页", onClick = { showMenu = false; onKey(3) })
-                        BasicComponent(title = "最近任务", onClick = { showMenu = false; onKey(187) })
-                        BasicComponent(
-                            title = "远程解锁",
-                            onClick = { showMenu = false; pin = ""; showUnlock = true },
-                        )
-                        BasicComponent(
-                            title = if (state.audioEnabled) "静音" else "开启声音",
-                            onClick = { showMenu = false; onMute(state.audioEnabled) },
-                        )
-                        BasicComponent(title = "重新连接", onClick = { showMenu = false; onRetry() })
-                        BasicComponent(
-                            title = if (debugTouch) "隐藏触摸坐标" else "显示触摸坐标",
-                            onClick = { showMenu = false; debugTouch = !debugTouch },
-                        )
-                        BasicComponent(title = "方向自检", onClick = { showMenu = false; onSwipeTest() })
-                        BasicComponent(title = "结束屏幕控制", onClick = { showMenu = false; onStop() })
-                    }
-                }
+                SheetItem("方向自检") { showMenu = false; onSwipeTest() }
+                Box(
+                    Modifier.padding(horizontal = 14.dp, vertical = 4.dp).fillMaxWidth()
+                        .height(1.dp).background(Color.White.copy(alpha = 0.10f)),
+                )
+                SheetItem("退出远控（长按返回）", danger = true) { showMenu = false; onBack() }
             }
         }
     }
+}
+
+/** 侧滑面板里的一行：不做图标，只留文字，避免再出现一排花花绿绿的小按钮。 */
+@Composable
+private fun SheetItem(title: String, danger: Boolean = false, onClick: () -> Unit) {
+    Text(
+        title,
+        color = if (danger) Color(0xFFFF6B6B) else Color.White,
+        fontSize = 15.sp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+    )
 }
