@@ -23,13 +23,35 @@ class SmsNotificationListener : NotificationListenerService() {
         "com.miui.packageinstaller",
     )
 
+    /**
+     * 不流转的通知类别。
+     * 媒体播放、传输控制、前台服务、下载进度、系统提示、导航这类都是「状态」，不是「消息」：
+     * 复制过去既不能读也不能回，只会把对方通知栏刷满。
+     */
+    private val blockedCategories = setOf(
+        Notification.CATEGORY_MEDIA,
+        Notification.CATEGORY_TRANSPORT,
+        Notification.CATEGORY_SERVICE,
+        Notification.CATEGORY_PROGRESS,
+        Notification.CATEGORY_SYSTEM,
+        Notification.CATEGORY_NAVIGATION,
+        Notification.CATEGORY_RECOMMENDATION,
+    )
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val current = sbn ?: return
         if (current.packageName == packageName) return
         if (current.packageName in ignoredPackages) return
-        // 系统“某某共 3 条新消息”这类汇总条目没有正文，跳过避免占位。
-        if (current.notification?.flags?.and(Notification.FLAG_GROUP_SUMMARY) != 0) return
         val notification = current.notification ?: return
+        // 只流转「用户能划掉的一次性消息」。常驻通知（音乐播放器、剪贴板服务、
+        // 「XX 正在运行」）和前台服务通知全部排除，它们是状态不是消息。
+        if (!current.isClearable) return
+        val flags = notification.flags
+        if (flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        if (flags and Notification.FLAG_ONGOING_EVENT != 0) return
+        if (flags and Notification.FLAG_NO_CLEAR != 0) return
+        if (flags and Notification.FLAG_FOREGROUND_SERVICE != 0) return
+        notification.category?.let { if (it in blockedCategories) return }
         val extras = notification.extras ?: return
         val title = sequenceOf(
             extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE),
