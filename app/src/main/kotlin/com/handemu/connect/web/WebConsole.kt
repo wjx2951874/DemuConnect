@@ -8,7 +8,9 @@ import com.handemu.connect.pairing.DeviceIdentity
 import com.handemu.connect.privilege.PrivilegeManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -75,8 +77,32 @@ class WebConsole(
     private val scid = (System.nanoTime() and 0x7fffffff).toInt()
 
     private val identity by lazy { DeviceIdentity(context) }
+    private var retryJob: Job? = null
+    private var stopped = false
+
+    /** 账号模式掉线后按 10s / 30s / 60s 重试，最多三次，避免手机一直挂着空连接。 */
+    private fun retryAccount() {
+        if (stopped) return
+        if (account.token().isBlank()) return
+        if (retryJob?.isActive == true) return
+        retryJob = scope.launch {
+            val delays = longArrayOf(10_000, 30_000, 60_000)
+            for (delay in delays) {
+                if (stopped) return@launch
+                delay(delay)
+                if (stopped) return@launch
+                val token = account.token()
+                if (token.isBlank()) return@launch
+                _state.update { it.copy(running = true, accountMode = true, message = "正在重新上线…") }
+                openAccountSocket(token)
+                delay(8_000)
+                if (_state.value.running) return@launch   // 连上了就停
+            }
+        }
+    }
 
     fun start() {
+        stopped = false
         if (_state.value.running) return
         val token = account.token()
         if (token.isNotBlank()) {
@@ -105,6 +131,8 @@ class WebConsole(
     }
 
     fun stop() {
+        stopped = true
+        retryJob?.cancel()
         sessionActive = false
         runCatching { socket?.close(1000, "bye") }
         socket = null
@@ -165,11 +193,14 @@ class WebConsole(
                 DLog.i(context, "web console ws failed: ${t.message}")
                 _state.update { it.copy(running = false, message = "连接服务器失败：${t.message?.take(60)}") }
                 teardown()
+                // 账号模式掉线大多只是网络切换，自动再连，别让网页端看起来「设备离线」
+                retryAccount()
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 teardown()
                 _state.update { UiState(message = "已停止") }
+                retryAccount()
             }
         })
     }

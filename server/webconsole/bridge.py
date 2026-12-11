@@ -63,13 +63,17 @@ document.getElementById('f').addEventListener('load', function(){
       ['Redmi Note 12 Turbo','a0c1:6dff:fe7b:ab36',1],
       ['Xiaomi 15','785b:71ff:fe46:a13d',0]
     ];
+    var PHONE = '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M5 1h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2Zm0 1.5a.5.5 0 0 0-.5.5v10a.5.5 0 0 0 .5.5h6a.5.5 0 0 0 .5-.5V3a.5.5 0 0 0-.5-.5H5ZM7 12h2v1H7v-1Z"/></svg>';
     d.getElementById('devBody').innerHTML = rows.map(function(r){
-      return '<tr class="row"><td><div class="devname">' + r[0] + '</div><div class="devsub mono">' + r[1] + '</div></td>' +
+      return '<tr class="row"><td><div class="devcell"><span class="devicon">' + PHONE + '</span>' +
+        '<div style="min-width:0"><div class="devname">' + r[0] + '</div>' +
+        '<div class="devsub mono">' + r[1] + '</div></div></div></td>' +
         '<td><span class="pill ' + (r[2] ? 'on' : '') + '"><i></i><span>' + (r[2] ? '在线' : '离线') + '</span></span></td>' +
-        '<td><div class="devsub">' + (r[2] ? '可直接连接' : '设备未上线') + '</div></td>' +
+        '<td><div class="devsub">' + (r[2] ? '可直接连接' : '最后在线 12:41') + '</div></td>' +
         '<td style="text-align:right"><button class="btn sm ' + (r[2] ? 'primary' : '') + '"' + (r[2] ? '' : ' disabled') + '>' +
         (r[2] ? '连接' : '未上线') + '</button></td></tr>';
     }).join('');
+    d.getElementById('devCountPill').innerHTML = '<i></i><span>2 台</span>';
     d.getElementById('stOnline').textContent = '1';
     d.getElementById('stTotal').textContent = '2';
     d.getElementById('stUptime').textContent = '0:42';
@@ -245,17 +249,21 @@ async def pipe_loop(conn, peer_getter):
             await peer.send(payload, opcode=opcode)
 
 
+KEEP_OFFLINE_SECONDS = 600
+
 async def serve_device_token(conn, owner, device, name):
     key = (owner, device)
-    entry = {"conn": conn, "peer": None, "name": name}
+    entry = {"conn": conn, "peer": None, "name": name, "seen": time.time()}
     devices[key] = entry
     log("device online", owner[:8], device[:8], name)
     try:
         await pipe_loop(conn, lambda: entry["peer"] if entry["conn"] is not None else None)
     finally:
         entry["conn"] = None
+        entry["seen"] = time.time()
+        # 条目保留一段时间：网页端能看到「最后在线」，而不是设备凭空消失
         if devices.get(key) is entry:
-            devices.pop(key, None)
+            entry["stale"] = time.time()
         peer = entry["peer"]
         entry["peer"] = None
         if peer and not peer.closed:
@@ -357,11 +365,22 @@ async def handle(request_line, headers, reader, writer):
                           "application/json; charset=utf-8")
             writer.close()
             return
-        items = [
-            {"device_id": device, "name": entry["name"], "busy": entry["peer"] is not None}
-            for (own, device), entry in devices.items()
-            if own == owner and entry["conn"] is not None
-        ]
+        now_ts = time.time()
+        items = []
+        for (own, device), entry in list(devices.items()):
+            if own != owner:
+                continue
+            live = entry["conn"] is not None and not entry["conn"].closed
+            if not live and now_ts - entry.get("seen", 0) > KEEP_OFFLINE_SECONDS:
+                devices.pop((own, device), None)
+                continue
+            items.append({
+                "device_id": device,
+                "name": entry["name"],
+                "online": live,
+                "busy": live and entry["peer"] is not None,
+                "last_seen": int(entry.get("seen", 0)),
+            })
         http_response(writer, "200 OK", json.dumps({"devices": items}).encode(),
                       "application/json; charset=utf-8")
         writer.close()
@@ -407,12 +426,19 @@ async def handle(request_line, headers, reader, writer):
         # ---- 账号直连：手机带着 token 上线，浏览器带着同一个账号的 token 来接 ----
         token_q = (query.get("token") or [""])[0]
         device_q = (query.get("device") or [""])[0]
+        log(
+            "ws open",
+            role or "?",
+            ("token" if token_q else ("code:" + code if code else "anon")),
+            (device_q[:8] if device_q else "-"),
+        )
         if token_q and device_q and role in ("device", "client"):
             owner = owner_of(token_q)
             accept = base64.b64encode(
                 hashlib.sha1((key + WS_GUID).encode()).digest()
             ).decode()
             if not owner:
+                log("token rejected", role, device_q[:8])
                 http_response(writer, "401 Unauthorized", b"bad token")
                 writer.close()
                 return

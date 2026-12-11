@@ -126,9 +126,17 @@
   table.list td{padding:11px 15px;border-bottom:1px solid var(--line-2);vertical-align:middle}
   table.list tr:last-child td{border-bottom:0}
   table.list tr.row:hover td{background:#fafbfc}
-  .devname{font-weight:550}
+  .devcell{display:flex;align-items:center;gap:10px}
+  .devicon{flex:0 0 auto;width:34px;height:34px;border-radius:9px;background:#eef2fb;color:#3d6fd6;
+    display:grid;place-items:center}
+  .devicon svg{width:17px;height:17px}
+  .devname{font-weight:600;font-size:13.5px}
   .devsub{font-size:11.5px;color:var(--ink-3);margin-top:2px}
   .empty{padding:26px 15px;text-align:center;color:var(--ink-3);font-size:12.5px;line-height:1.8}
+  .notice{display:flex;gap:9px;align-items:flex-start;margin:0 0 12px;padding:11px 13px;border-radius:8px;
+    background:#f8fafc;border:1px solid var(--line);font-size:12px;color:var(--ink-2);line-height:1.7}
+  .notice b{color:var(--ink);font-weight:600}
+  .notice .ic{flex:0 0 auto;width:16px;height:16px;margin-top:1px;color:#8b929e}
 
   .eventbox{max-height:280px;overflow:auto;padding:6px 0}
   .ev{display:flex;gap:10px;padding:6px 15px;font-size:12px;line-height:1.6;border-bottom:1px solid #f6f7f9}
@@ -175,8 +183,11 @@
   .kv .v{color:var(--ink);word-break:break-all}
 
   #toasts{position:fixed;right:18px;bottom:18px;display:flex;flex-direction:column;gap:8px;z-index:60}
-  .toast{background:#111827;color:#e5e7eb;padding:9px 13px;border-radius:7px;font-size:12.5px;
-    box-shadow:0 8px 24px rgba(0,0,0,.18);max-width:340px;line-height:1.6}
+  .toast{display:flex;align-items:center;gap:8px;background:rgba(17,24,39,.94);color:#e8ecf3;
+    padding:9px 13px;border-radius:9px;font-size:12.5px;line-height:1.5;max-width:340px;
+    box-shadow:0 10px 30px rgba(15,23,42,.24);backdrop-filter:blur(6px)}
+  .toast:before{content:"";width:6px;height:6px;border-radius:50%;background:#4ade80;flex:0 0 auto}
+  .toast.err:before{background:#f87171}
   .toast.err{background:#7f1d1d}
   .toast.ok{background:#14532d}
 
@@ -217,11 +228,15 @@
     table.list tr.row{border-bottom:1px solid var(--line-2);padding:12px}
     table.list tr.row:last-child{border-bottom:0}
     table.list td{border:0;padding:0}
-    table.list td:first-child{margin-bottom:8px}
+    table.list td:first-child{margin-bottom:9px}
+    .devicon{width:36px;height:36px;border-radius:10px}
+    .devname{font-size:14.5px}
+    .devsub{font-size:11px}
     table.list td:nth-child(2){display:inline-block;width:auto;margin-right:8px;vertical-align:middle}
     table.list td:nth-child(3){display:inline-block;width:auto;vertical-align:middle}
-    table.list td:last-child{text-align:left!important;margin-top:10px}
-    table.list td:last-child .btn{width:100%;padding:9px;font-size:13px}
+    table.list td:last-child{text-align:left!important;margin-top:11px}
+    table.list td:last-child .btn{width:100%;padding:9px;font-size:13px;border-radius:8px}
+    .notice{margin:0;font-size:11.5px}
 
     .devhead{flex-direction:column;align-items:flex-start;gap:10px}
     .devhead .sp{margin-left:0;width:100%;flex-wrap:wrap}
@@ -339,6 +354,12 @@
             <div class="sp">
               <span class="pill" id="devCountPill"><i></i><span>0 台</span></span>
               <button class="btn sm" id="btnRefresh2">刷新</button>
+            </div>
+          </div>
+          <div id="devNotice" style="display:none;padding:12px 15px 0">
+            <div class="notice">
+              <svg class="ic" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm0 1.5A5.5 5.5 0 1 1 8 13.5 5.5 5.5 0 0 1 8 2.5ZM7.25 4.5h1.5v5h-1.5v-5Zm0 6h1.5v1.5h-1.5v-1.5Z"/></svg>
+              <div><b>设备显示离线</b> 代表手机没有连到控制台。需要在手机上打开 DemuConnect（登录同一账号），并在「更多 → 网页控制台」里保持上线；App 被系统清理后连接会断开。</div>
             </div>
           </div>
           <table class="list" id="devTable">
@@ -629,13 +650,19 @@
         var id = d.device_id || d.id;
         if (!id || seen[id]) return;
         seen[id] = 1;
-        var l = live[id];
-        out.push({ device_id: id, name: d.name || id, online: !!l, busy: !!(l && l.busy) });
+        var l = live[id] || {};
+        out.push({
+          device_id: id,
+          name: d.name || id,
+          online: !!l.online,
+          busy: !!l.busy,
+          lastSeen: l.last_seen || 0
+        });
       });
       online.forEach(function(d){
         if (!seen[d.device_id]){
           seen[d.device_id] = 1;
-          out.push({ device_id: d.device_id, name: d.name || d.device_id, online: true, busy: !!d.busy });
+          out.push({ device_id: d.device_id, name: d.name || d.device_id, online: !!d.online, busy: !!d.busy, lastSeen: d.last_seen || 0 });
         }
       });
       devices = out;
@@ -645,10 +672,21 @@
     });
   }
 
+  var PHONE_ICON = '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M5 1h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2Zm0 1.5a.5.5 0 0 0-.5.5v10a.5.5 0 0 0 .5.5h6a.5.5 0 0 0 .5-.5V3a.5.5 0 0 0-.5-.5H5ZM7 12h2v1H7v-1Z"/></svg>';
+
   function statusOf(d){
     if (!d.online) return { cls: "", text: "离线" };
     if (d.busy) return { cls: "wait", text: "占用中" };
     return { cls: "on", text: "在线" };
+  }
+
+  function seenText(ts){
+    if (!ts) return "";
+    var d = new Date(ts * 1000);
+    var hh = String(d.getHours()).padStart(2, "0");
+    var mm = String(d.getMinutes()).padStart(2, "0");
+    var today = new Date().toDateString() === d.toDateString();
+    return (today ? "" : (d.getMonth() + 1) + "月" + d.getDate() + "日 ") + hh + ":" + mm;
   }
 
   function renderDevices(){
@@ -666,9 +704,13 @@
       var s = statusOf(d);
       var isCur = current && current.device_id === d.device_id;
       return '<tr class="row">' +
-        '<td><div class="devname">' + esc(d.name) + '</div><div class="devsub mono">' + esc(d.device_id).slice(0, 18) + '</div></td>' +
+        '<td><div class="devcell"><span class="devicon">' + PHONE_ICON + '</span>' +
+          '<div style="min-width:0"><div class="devname">' + esc(d.name) + '</div>' +
+          '<div class="devsub mono">' + esc(d.device_id).slice(0, 18) + '</div></div></div></td>' +
         '<td><span class="pill ' + s.cls + '"><i></i><span>' + s.text + '</span></span></td>' +
-        '<td><div class="devsub">' + (d.online ? (d.busy ? "已有会话在使用" : "可直接连接") : "设备未上线") + '</div></td>' +
+        '<td><div class="devsub">' + (d.online
+            ? (d.busy ? "已有会话在使用" : "可直接连接")
+            : (d.lastSeen ? "最后在线 " + seenText(d.lastSeen) : "从未上线")) + '</div></td>' +
         '<td style="text-align:right">' +
           (d.online
             ? '<button class="btn sm ' + (isCur ? "" : "primary") + '" data-connect="' + esc(d.device_id) + '">' + (isCur ? "打开" : "连接") + '</button>'
@@ -678,6 +720,9 @@
     Array.prototype.forEach.call(body.querySelectorAll("[data-connect]"), function(btn){
       btn.addEventListener("click", function(){ openDevice(btn.getAttribute("data-connect")); });
     });
+    var anyOnline = devices.some(function(d){ return d.online; });
+    var notice = $("devNotice");
+    if (notice) notice.style.display = (devices.length && !anyOnline) ? "block" : "none";
     $("devCountPill").innerHTML = '<i></i><span>' + devices.length + ' 台</span>';
     $("devCountPill").className = "pill" + (devices.some(function(d){ return d.online; }) ? " on" : "");
   }
