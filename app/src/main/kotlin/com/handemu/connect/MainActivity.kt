@@ -703,16 +703,16 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
             Spacer(Modifier.height(14.dp))
             if (!webConsole.running) {
                 MoreSheetRow(if (loggedIn) "上线（网页可见）" else "生成配对码并开始") {
-                    app.web.setManualOffline(false)
+                    app.web.manualOffline = false
                     app.web.start()
                 }
             } else {
                 MoreSheetRow("下线（网页端将看不到这台设备）") {
-                    app.web.setManualOffline(true)
+                    app.web.manualOffline = true
                     app.web.stop()
                 }
                 MoreSheetRow(if (loggedIn) "重新上线" else "换一个配对码") {
-                    app.web.setManualOffline(false)
+                    app.web.manualOffline = false
                     app.web.stop()
                     app.web.start()
                 }
