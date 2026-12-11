@@ -461,7 +461,18 @@ class PrivilegeManager(private val context: Context) {
 
     private fun execArgv(argv: List<String>, timeoutMs: Long, channel: PrivilegeChannel): ExecResult {
         val process = runCatching { ProcessBuilder(argv).redirectErrorStream(true).start() }
-            .getOrElse { return ExecResult(-1, "启动失败：${it.message}", channel) }
+            .getOrElse { error ->
+                val raw = error.message ?: ""
+                // error=13 是 exec 被拒：su 文件在，但系统不让本应用执行它——
+                // 通常是 Root 管理器没给 Demu 授权，或临时 root 已经失效。
+                val friendly = when {
+                    raw.contains("error=13") || raw.contains("Permission denied", true) ->
+                        "su 拒绝执行（Root 管理器没给 Demu 授权，或临时 root 已失效）"
+                    raw.contains("error=2") || raw.contains("No such file", true) -> "没有这个路径"
+                    else -> raw
+                }
+                return ExecResult(-1, "启动失败：$friendly", channel)
+            }
         return awaitProcess(process, timeoutMs, channel)
     }
 

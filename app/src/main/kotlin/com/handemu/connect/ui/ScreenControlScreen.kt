@@ -45,6 +45,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.handemu.connect.pairing.LinkMode
 import com.handemu.connect.screen.ScreenUiState
 import top.yukonga.miuix.kmp.basic.Text
+import androidx.compose.ui.platform.LocalContext
 import top.yukonga.miuix.kmp.basic.TextButton
 
 /** 近全屏远程画面。显示与触摸共用同一区域，操作收入 Miuix 原生弹出菜单。 */
@@ -209,6 +210,23 @@ fun ScreenControlScreen(
                     fontSize = 15.sp,
                     textAlign = TextAlign.Center,
                 )
+                // 两条提权通道都没起来时，光有“重新连接”没用：用户不知道该去开哪个 App。
+                val context = LocalContext.current
+                val needsShizuku = (state.error + state.message).contains("Shizuku")
+                if (needsShizuku) {
+                    Spacer(Modifier.height(6.dp))
+                    TextButton(
+                        text = "打开 Shizuku",
+                        onClick = {
+                            runCatching {
+                                val intent = context.packageManager
+                                    .getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                                    ?.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                if (intent != null) context.startActivity(intent)
+                            }
+                        },
+                    )
+                }
                 Spacer(Modifier.height(16.dp))
                 TextButton(text = "重新连接", onClick = onRetry)
             }
