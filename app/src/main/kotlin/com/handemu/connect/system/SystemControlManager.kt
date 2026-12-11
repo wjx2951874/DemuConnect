@@ -294,6 +294,25 @@ class SystemControlManager(
     fun appStart(pkg: String) = sendArg("app_start", pkg, "正在启动 $pkg")
 
     /**
+     * 让对方执行一次「点击那条通知」。
+     * 点击动作只存在对方内存里，这里只回传 key；对方查不到就退回打开应用首页。
+     */
+    fun notificationClickOn(peerId: String, notificationKey: String, packageName: String) {
+        if (peerId.isBlank() || notificationKey.isBlank()) return
+        scope.launch {
+            val ok = pairing.sendToPeer(
+                peerId,
+                JSONObject().put("type", "SYS_SET")
+                    .put("key", "notification_click")
+                    .put("arg", notificationKey)
+                    .put("pkg", packageName)
+                    .put("value", 1),
+            )
+            if (!ok) DLog.i(context, "notification_click 下发失败：对方不在线 peer=$peerId")
+        }
+    }
+
+    /**
      * 让指定设备打开某个应用，不要求先打开控制面板。
      * 通知上的「打开对方 App」走这里：用户点一下，对方屏幕直接切到那个应用。
      */
@@ -747,6 +766,29 @@ class SystemControlManager(
         fun pkgArg(msg: JSONObject): String? = msg.optString("arg")
             .filter { it.isLetterOrDigit() || it == '.' || it == '_' }
             .takeIf { it.isNotBlank() }
+
+        // 点通知不是 shell 能干的活：要在本机把那条通知自己的 PendingIntent 发出去，
+        // 系统才会带着原始参数打开对应会话页。缓存里没有（进程重启/通知已撤销）就退回开首页。
+        if (key == "notification_click") {
+            val clickKey = message.optString("arg")
+            val fallbackPkg = message.optString("pkg")
+            val clicked = com.handemu.connect.messages.NotificationClickBridge.click(clickKey)
+            var note = if (clicked) "已在对方设备点开该通知" else "通知入口已失效"
+            if (!clicked && fallbackPkg.isNotBlank()) {
+                privilege.exec("monkey -p $fallbackPkg -c android.intent.category.LAUNCHER 1", 8_000)
+                note = "通知入口已失效，已改为打开应用首页"
+            }
+            DLog.i(context, "notification_click key=${clickKey.take(40)} ok=$clicked")
+            pairing.sendToPeer(
+                peerId,
+                JSONObject().put("type", "SYS_STATE")
+                    .put("echo", key)
+                    .put("echoOn", 1)
+                    .put("note", note),
+            )
+            replyState(peerId, note, readState())
+            return
+        }
 
         var note = ""
         // 手势要按对方当前分辨率换算，这条前缀在每次命令执行时现场取一次尺寸。

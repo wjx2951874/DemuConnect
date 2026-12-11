@@ -204,11 +204,17 @@ private fun DemuConnectApp(
         val peer = value.getStringExtra(com.handemu.connect.messages.FlowNotifier.EXTRA_MIRROR_PEER)
         val flowId = value.getStringExtra(com.handemu.connect.messages.FlowNotifier.EXTRA_OPEN_FLOW)
         val openApp = value.getStringExtra(com.handemu.connect.messages.FlowNotifier.EXTRA_OPEN_APP_PKG)
+        val clickKey = value.getStringExtra(com.handemu.connect.messages.FlowNotifier.EXTRA_CLICK_KEY)
         when {
             !openApp.isNullOrBlank() && !peer.isNullOrBlank() -> {
-                // 通知上的「打开对方 App」：不拉屏幕，只让对方切到那个应用。
-                app.system.appStartOn(peer, openApp)
-                Toast.makeText(context, "已让对方打开该应用", Toast.LENGTH_SHORT).show()
+                // 有通知 key 就走精确路径：让对方自己点开那条通知，直接进对应会话。
+                if (!clickKey.isNullOrBlank()) {
+                    app.system.notificationClickOn(peer, clickKey, openApp)
+                    Toast.makeText(context, "已让对方点开那条通知", Toast.LENGTH_SHORT).show()
+                } else {
+                    app.system.appStartOn(peer, openApp)
+                    Toast.makeText(context, "已让对方打开该应用", Toast.LENGTH_SHORT).show()
+                }
             }
             !peer.isNullOrBlank() -> {
                 // 通知上的「镜像对方」：直接进那台设备的屏幕控制页。

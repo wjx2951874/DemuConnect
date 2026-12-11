@@ -49,6 +49,12 @@ data class FlowMessage(
     val appPackage: String = "",
     /** 来源设备随消息一起加密传输的 48px 图标（base64 PNG），接收端没装该应用也能显示。 */
     val icon: String = "",
+    /**
+     * 来源设备上这条通知的系统 key。
+     * 收端点「打开对方 App」时把它回传，对方靠它找到自己缓存的 PendingIntent，
+     * 执行一次真正的「点击通知」，从而进到对应会话而不是首页。
+     */
+    val notificationKey: String = "",
     val own: Boolean = false,
 )
 
@@ -168,6 +174,7 @@ class MessageCenter(
                 .put("appName", appName.take(100))
                 .put("title", title.take(1_000))
                 .put("body", text.take(16_000))
+                .put("notificationKey", notificationKey.take(200))
                 .also { if (icon.isNotBlank()) it.put("icon", icon.take(24_000)) },
         )
         requestSync()
@@ -428,6 +435,7 @@ class MessageCenter(
             address = payload.optString("address"),
             appPackage = payload.optString("packageName"),
             icon = payload.optString("icon"),
+            notificationKey = payload.optString("notificationKey"),
             own = own,
         )
         var updated = _messages.value.filterNot { it.id == id } + item
@@ -542,6 +550,7 @@ class MessageCenter(
                 occurredAt = json.getLong("occurredAt"), title = json.optString("title"),
                 body = json.optString("body"), address = json.optString("address"),
                 appPackage = json.optString("appPackage"), icon = json.optString("icon"),
+                notificationKey = json.optString("notificationKey"),
                 own = json.optBoolean("own"),
             )
         }.getOrNull()
@@ -568,6 +577,7 @@ class MessageCenter(
                 .put("occurredAt", item.occurredAt).put("title", item.title)
                 .put("body", item.body).put("address", item.address)
                 .put("appPackage", item.appPackage).put("own", item.own)
+                .put("notificationKey", item.notificationKey)
                 .put("icon", item.icon))
         }
         prefs.edit().putString("messages", array.toString()).apply()

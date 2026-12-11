@@ -100,6 +100,12 @@ class SmsNotificationListener : NotificationListenerService() {
         // 先登记再判断开关：被用户关掉的应用也要留在列表里，否则关一次就再也找不回来了。
         app.notifyApps.record(current.packageName, appName)
         if (!app.notifyApps.isEnabled(current.packageName)) return
+        // 扣住这条通知自己的点击动作：对方点「打开对方 App」时 aim 到这里，
+        // 才能在对方手机上精确进到那条消息的会话页，而不是只开个应用首页。
+        com.handemu.connect.messages.NotificationClickBridge.remember(
+            current.key,
+            notification.contentIntent,
+        )
         app.messageCenter.publishNotification(
             notificationKey = current.key,
             packageName = current.packageName,

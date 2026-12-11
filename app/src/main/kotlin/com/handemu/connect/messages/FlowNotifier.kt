@@ -31,6 +31,9 @@ object FlowNotifier {
     /** 点通知上的「打开对方 App」时带的包名。 */
     const val EXTRA_OPEN_APP_PKG = "demu.open_app_pkg"
 
+    /** 来源设备上这条通知的 key，用来让对方执行那次真正的点击。 */
+    const val EXTRA_CLICK_KEY = "demu.click_key"
+
     private const val CHANNEL_ID = "demu_flow_v2"
 
     /** 0.1.121 建过的旧通道，重要性改不了只能删掉重建。 */
@@ -115,6 +118,7 @@ object FlowNotifier {
             if (message.appPackage.isNotBlank()) {
                 val openApp = baseIntent(context)
                     .putExtra(EXTRA_OPEN_APP_PKG, message.appPackage)
+                    .putExtra(EXTRA_CLICK_KEY, message.notificationKey)
                     .putExtra(EXTRA_MIRROR_PEER, message.sourceDeviceId)
                     .putExtra(EXTRA_MIRROR_NAME, message.sourceName)
                 val openAppPending = PendingIntent.getActivity(
