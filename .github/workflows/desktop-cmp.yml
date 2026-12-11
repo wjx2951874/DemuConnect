@@ -75,13 +75,12 @@ jobs:
         run: |
           choco install innosetup --no-progress -y
           (Get-ChildItem 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe').FullName
-      - name: 下载官方简体中文安装界面
+      - name: 校验中文安装界面（语言文件随仓库走，不联网）
         shell: pwsh
-        continue-on-error: true
         run: |
-          $u = 'https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/Unofficial/ChineseSimplified.isl'
-          Invoke-WebRequest $u -OutFile desktop-cmp/installer/ChineseSimplified.isl
-          (Get-Item desktop-cmp/installer/ChineseSimplified.isl).Length
+          $p = 'desktop-cmp/installer/ChineseSimplified.isl'
+          if (!(Test-Path $p)) { throw "缺少中文语言文件：$p" }
+          Get-Item $p | Select-Object FullName, Length
       - name: 编译安装程序（带桌面快捷方式 / 开机自启勾选）
         shell: pwsh
         run: |
