@@ -65,6 +65,7 @@ private fun runApp() = application {
     val holder = remember { arrayOfNulls<AppUiState>(1) }
     val engine = remember { Engine(store) { holder[0]?.bump() } }
     val account = remember { Account(store) { holder[0]?.bump() } }
+    val messages = remember { core.MessageCenter(store, account) { holder[0]?.bump() } }
 
     // 登录态下把同账号设备拉下来并入本地（云端有公钥，进来就能直接连，不用再配对）
     fun pullAccountDevices() {
@@ -75,9 +76,9 @@ private fun runApp() = application {
             holder[0]?.bump()
         }
     }
-    account.onLoggedIn = { pullAccountDevices() }
+    account.onLoggedIn = { pullAccountDevices(); messages.refresh() }
     val ui = remember {
-        AppUiState(engine, account, store.name, store.id).also {
+        AppUiState(engine, account, messages, store.name, store.id).also {
             holder[0] = it
             System.getenv("DEMU_SHOT_PAGE")?.toIntOrNull()?.let { p -> it.page = p }
             if (System.getenv("DEMU_SHOT_NEARBY") == "1") it.showNearby = true
@@ -95,9 +96,14 @@ private fun runApp() = application {
             holder[0]?.bump()
         }
         engine.start()
+        // 屏幕会话的 SCREEN_READY / SCREEN_STOP 走这条拦截器，不再落到通用消息分支。
+        engine.messageTap = { _, message -> ui.screen?.onMessage(message) ?: false }
         startClipboardSync(engine)
+        // 已登录（读到了本地 token）就直接开消息同步，不必等用户再点一次。
+        if (account.loggedIn) messages.start()
         pullAccountDevices()
         onDispose {
+            messages.stop()
             engine.stop()
         }
     }

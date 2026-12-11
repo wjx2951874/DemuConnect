@@ -95,6 +95,10 @@ object Crypto {
         return digest.take(8).joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
     }
 
+    /** 与手机端 PairCrypto.deriveSecret 同一套 HKDF：salt/info 用 UTF-8 字节参与。 */
+    fun deriveSecret(ikm: ByteArray, salt: String, info: String, length: Int = 32): ByteArray =
+        hkdf(ikm, salt.toByteArray(Charsets.UTF_8), info.toByteArray(Charsets.UTF_8), length)
+
     private fun hkdf(ikm: ByteArray, salt: ByteArray, info: ByteArray, length: Int): ByteArray {
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(salt, "HmacSHA256"))

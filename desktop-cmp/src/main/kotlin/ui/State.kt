@@ -4,6 +4,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import core.Account
 import core.Engine
 import core.PeerView
@@ -28,6 +30,7 @@ enum class TransferState { Running, Done, Failed }
 class AppUiState(
     val engine: Engine,
     val account: Account,
+    val messages: core.MessageCenter,
     val localName: String,
     val localId: String,
 ) {
@@ -51,6 +54,60 @@ class AppUiState(
 
     val onlineCount: Int get() = peers.count { it.online }
     val loggedIn get() = account.loggedIn
+
+    // ---------------- 屏幕控制 ----------------
+    var screenPeerId by mutableStateOf("")
+        private set
+    var screenPeerName by mutableStateOf("")
+        private set
+    var screenFrame by mutableStateOf<ImageBitmap?>(null)
+    var screenAspect by mutableStateOf(0f)
+    var screenMessage by mutableStateOf("")
+    var screenError by mutableStateOf("")
+    var screenCanControl by mutableStateOf(false)
+    /** 正在控制的会话，非空才允许进控制页。 */
+    var screen by mutableStateOf<core.ScreenSession?>(null)
+
+    fun openScreen(peerId: String, name: String, session: core.ScreenSession) {
+        screenPeerId = peerId
+        screenPeerName = name
+        screen = session
+        screenFrame = null
+        screenMessage = "正在连接画面…"
+        screenError = ""
+        page = 4
+    }
+
+    fun closeScreen() {
+        screen?.stop()
+        screen = null
+        screenFrame = null
+        screenMessage = ""
+        screenError = ""
+    }
+
+    /** 点「控制」：开一个屏幕会话，把解码帧直接喂给界面。 */
+    fun startScreen(peer: PeerView) {
+        if (screen?.peerId == peer.id && screen?.running == true) {
+            page = 4
+            return
+        }
+        closeScreen()
+        val session = core.ScreenSession(engine, peer.id, peer.name)
+        session.onStatus = { text, isError ->
+            screenMessage = text
+            screenError = if (isError) text else ""
+            bump()
+        }
+        session.onSize = { w, h ->
+            if (h > 0) screenAspect = w.toFloat() / h.toFloat()
+        }
+        session.onFrame = { image ->
+            runCatching { image.toComposeImageBitmap() }.getOrNull()?.let { screenFrame = it }
+        }
+        openScreen(peer.id, peer.name, session)
+        session.start()
+    }
 
     fun bump() { revision++ }
 

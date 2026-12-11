@@ -23,6 +23,10 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-icons-symbol:$miuixVersion")
     // 与 Android 端共用同一套 JSON 语义（org.json），端口协议代码时字段名零改动
     implementation("org.json:json:20240303")
+    // 纯 Java 的 H.264 解码：手机端推的是 scrcpy 的裸 H.264，
+    // 不引 FFmpeg 原生库，安装包不会平白多两百多兆
+    implementation("org.jcodec:jcodec:0.2.5")
+    implementation("org.jcodec:jcodec-javase:0.2.5")
 }
 
 compose.desktop {

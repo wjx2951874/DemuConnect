@@ -355,6 +355,12 @@ class Account(private val store: Store, private val onChange: () -> Unit) {
 
     private data class Resp(val code: Int, val body: String, val cookie: String)
 
+    /** 给消息同步复用的带鉴权请求：返回 HTTP 状态码与响应体。 */
+    fun api(path: String, method: String = "GET", body: String? = null): Pair<Int, String> {
+        val resp = request(path, method, body, authorized = true)
+        return resp.code to resp.body
+    }
+
     private fun request(path: String, method: String, body: String?, authorized: Boolean): Resp {
         val connection = (URL(BASE + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method

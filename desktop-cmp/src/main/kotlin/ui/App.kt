@@ -50,7 +50,7 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-private val PageTitles = listOf("设备", "传输", "账户", "设置")
+private val PageTitles = listOf("设备", "传输", "账户", "设置", "控制", "消息")
 
 @Composable
 fun App(state: AppUiState) {
@@ -88,11 +88,26 @@ fun App(state: AppUiState) {
                 icon = MiuixIcons.Symbol.AccountsSync.toImageVector(),
                 label = "账户",
             )
+            // 控制页只在有会话时出现：没连设备时不占导航位。
+            if (state.screen != null) {
+                NavigationRailItem(
+                    selected = state.page == 4,
+                    onClick = { state.page = 4 },
+                    icon = MiuixIcons.Symbol.Computer.toImageVector(),
+                    label = "控制",
+                )
+            }
             NavigationRailItem(
                 selected = state.page == 3,
                 onClick = { state.page = 3 },
                 icon = MiuixIcons.Symbol.AppSettings.toImageVector(),
                 label = "设置",
+            )
+            NavigationRailItem(
+                selected = state.page == 5,
+                onClick = { state.page = 5 },
+                icon = MiuixIcons.Symbol.Send.toImageVector(),
+                label = "消息",
             )
         }
 
@@ -106,6 +121,8 @@ fun App(state: AppUiState) {
                         0 -> "已连接 ${state.onlineCount} 台设备"
                         1 -> "局域网直连，走你的 Wi-Fi"
                         2 -> "设备跟账号走，换电脑不用重配"
+                        4 -> state.screenPeerName.ifBlank { "远程控制" }
+                        5 -> "短信与通知，端到端加密"
                         else -> "接收、权限与外观"
                     },
                     expandable = true,
@@ -114,21 +131,34 @@ fun App(state: AppUiState) {
                 )
             },
         ) { padding ->
-            val listState = rememberLazyListState()
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .nestedScroll(behavior.nestedScrollConnection),
-                contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                when (state.page) {
-                    0 -> devicesPage(state)
-                    1 -> transfersPage(state)
-                    2 -> accountPage(state)
-                    else -> settingsPage(state)
+            if (state.page == 4) {
+                // 控制页要撑满剩余高度，不能塞进 LazyColumn（纵向无约束会让 fillMaxSize 失效）。
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .padding(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 20.dp),
+                ) {
+                    ScreenPage(state)
+                }
+            } else {
+                val listState = rememberLazyListState()
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .nestedScroll(behavior.nestedScrollConnection),
+                    contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    when (state.page) {
+                        0 -> devicesPage(state)
+                        1 -> transfersPage(state)
+                        2 -> accountPage(state)
+                        5 -> messagesPage(state)
+                        else -> settingsPage(state)
+                    }
                 }
             }
         }
@@ -146,7 +176,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.devicesPage(state: Ap
     if (state.peers.isEmpty()) {
         item { EmptyCard("还没有配对设备", "让手机打开 Demu 互联，会自动出现在下面") }
     } else {
-        items(state.peers) { peer -> PeerRow(peer) }
+        items(state.peers) { peer -> PeerRow(peer, state) }
     }
     item {
         Button(
@@ -207,7 +237,7 @@ private fun SectionLabel(text: String) {
 }
 
 @Composable
-private fun PeerRow(peer: core.PeerView) {
+private fun PeerRow(peer: core.PeerView, state: AppUiState) {
     Card(insideMargin = PaddingValues(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -267,6 +297,13 @@ private fun PeerRow(peer: core.PeerView) {
                 )
                 Spacer(Modifier.width(10.dp))
             }
+            if (peer.online) {
+                TextButton(
+                    text = if (state.screenPeerId == peer.id && state.screen != null) "控制中" else "控制",
+                    onClick = { if (peer.online) state.startScreen(peer) },
+                )
+                Spacer(Modifier.width(10.dp))
+            }
             Box(
                 modifier = Modifier
                     .size(8.dp)
@@ -278,7 +315,7 @@ private fun PeerRow(peer: core.PeerView) {
 }
 
 @Composable
-private fun EmptyCard(title: String, summary: String) {
+internal fun EmptyCard(title: String, summary: String) {
     Card(insideMargin = PaddingValues(24.dp)) {
         Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(title, style = MiuixTheme.textStyles.body1)

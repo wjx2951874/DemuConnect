@@ -106,6 +106,22 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
     val port: Int get() = localPort
 
     private val links = ConcurrentHashMap<String, LinkSession>()
+    /** 对端数据端口：屏幕/文件这类裸数据流要另开一条 TCP 回到对方监听端口。 */
+    private val linkAddr = ConcurrentHashMap<String, InetSocketAddress>()
+
+    /** 数据流认领器：收到 SCREEN_DATA_CONNECT / FILE_* 这类首行 JSON 时交给业务侧。 */
+    @Volatile
+    var dataStreamHandler: ((Socket, JSONObject) -> Boolean)? = null
+
+    /** 链路消息拦截器：屏幕会话用它收 SCREEN_READY / SCREEN_STOP 这类专属消息。 */
+    @Volatile
+    var messageTap: ((String, JSONObject) -> Boolean)? = null
+
+    /** 给指定设备发一条 JSON；设备不在线返回 false。 */
+    fun sendToPeer(peerId: String, json: JSONObject): Boolean =
+        links[peerId]?.send(json) ?: false
+
+    fun isLinked(peerId: String): Boolean = links[peerId]?.alive == true
     /** 正在拨号的设备，避免每轮广播都叠一个几十秒的 iroh 拨号。 */
     private val dialing = ConcurrentHashMap.newKeySet<String>()
     private val discovered = ConcurrentHashMap<String, DiscoveredPeer>()
@@ -173,17 +189,34 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
                 thread(isDaemon = true) {
                     runCatching {
                         socket.soTimeout = 30_000
-                        val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
-                        val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
-                        val first = reader.readLine()
-                        if (first == null) {
+                        socket.tcpNoDelay = true
+                        // 首行必须无缓冲逐字节读：BufferedReader 会预读 8KB，
+                        // 把紧跟在握手行后面的二进制帧头一起吞掉，画面就会「连上但全黑」。
+                        val input = socket.getInputStream()
+                        val first = readAsciiLine(input) ?: run {
                             socket.close()
                             return@runCatching
                         }
                         val message = JSONObject(first)
-                        val closer: () -> Unit = { runCatching { socket.close() } }
                         val peerIp = socket.inetAddress?.hostAddress ?: ""
-                        when (message.optString("type")) {
+                        val type = message.optString("type")
+                        if (type == "SCREEN_DATA_CONNECT" || type == "FILE_OFFER" || type == "FILE_STREAM_REQ") {
+                            // 数据流不走 JSON 行协议：交给认领方，之后这条 socket 就是裸字节管。
+                            val handler = dataStreamHandler
+                            val claimed = handler != null && handler.invoke(socket, message)
+                            if (!claimed) {
+                                runCatching {
+                                    socket.getOutputStream().write("DEMU_STREAM_DENY\n".toByteArray())
+                                    socket.getOutputStream().flush()
+                                }
+                                socket.close()
+                            }
+                            return@runCatching
+                        }
+                        val reader = BufferedReader(InputStreamReader(input, Charsets.UTF_8))
+                        val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
+                        val closer: () -> Unit = { runCatching { socket.close() } }
+                        when (type) {
                             "PAIR_REQ" -> acceptPairing(reader, writer, message, peerIp, closer)
                             "LINK_HELLO" -> acceptLink(reader, writer, message, peerIp, closer, "局域网")
                             else -> socket.close()
@@ -289,7 +322,7 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
         if (peerIp.isNotBlank() && peerIp != updated.lastIp) updated = updated.copy(lastIp = peerIp)
         if (updated != stored) store.upsert(updated)
 
-        adoption(updated, reader, writer, closer, kind)
+        adoption(updated, reader, writer, closer, kind, peerIp, hello.optInt("port"))
     }
 
     /** 先登记再启动读线程，否则握手后第一批消息会丢（Node 版踩过这个坑）。 */
@@ -299,6 +332,8 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
         writer: BufferedWriter,
         closer: () -> Unit,
         kind: String,
+        dataHost: String = "",
+        dataPort: Int = 0,
     ) {
         val session = LinkSession(
             peerId = peer.id,
@@ -309,11 +344,15 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
             onMessage = { s, m -> onLinkMessage(s, m) },
             onClose = { s ->
                 links.remove(s.peerId, s)
+                linkAddr.remove(s.peerId)
                 refreshPeers()
             },
         )
         links[peer.id]?.close()
         links[peer.id] = session
+        if (dataHost.isNotBlank() && dataPort > 0) {
+            linkAddr[peer.id] = InetSocketAddress(dataHost, dataPort)
+        }
         refreshPeers()
         session.start()
         session.send(JSONObject().put("type", "INFO_REQ"))
@@ -436,6 +475,51 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
         onChange()
     }
 
+    // ---------------- 数据流（屏幕/文件） ----------------
+
+    /**
+     * 开一条裸数据流：重新连到对方监听端口，先写一行 JSON 认领，再等对方回 `DEMU_STREAM_OK`。
+     * 返回的 socket 后续是纯字节管，绝不能再套行读取器。
+     */
+    fun openDataStream(peerId: String, handshake: JSONObject, timeoutMs: Int = 8_000): Socket {
+        val stored = store.peer(peerId) ?: throw IllegalStateException("设备未配对")
+        val known = linkAddr[peerId]
+        val host = known?.hostString?.takeIf { it.isNotBlank() } ?: stored.lastIp
+        val port = known?.port?.takeIf { it > 0 } ?: stored.lastPort
+        if (host.isBlank() || port <= 0) {
+            throw IllegalStateException("对方没有局域网地址（host=$host port=$port），跨网 iroh 链路暂不支持画面")
+        }
+        val socket = Socket()
+        try {
+            socket.tcpNoDelay = true
+            socket.sendBufferSize = 1 shl 20
+            socket.receiveBufferSize = 1 shl 20
+            socket.connect(InetSocketAddress(host, port), 6_000)
+            socket.soTimeout = timeoutMs
+            socket.getOutputStream().write((handshake.toString() + "\n").toByteArray())
+            socket.getOutputStream().flush()
+            return socket
+        } catch (t: Throwable) {
+            runCatching { socket.close() }
+            throw t
+        }
+    }
+
+    /** 读一行 ASCII，不用缓冲流，保证二进制数据一个字节都不丢。 */
+    private fun readAsciiLine(input: InputStream): String? {
+        val out = java.io.ByteArrayOutputStream(128)
+        while (true) {
+            val value = input.read()
+            if (value < 0) return if (out.size() == 0) null else out.toString("UTF-8").trim()
+            if (value == '\n'.code) return out.toString("UTF-8").trim()
+            out.write(value)
+            if (out.size() > 64 * 1024) return null
+        }
+    }
+
+    /** 读一行 ASCII，超时/断流抛异常。 */
+    fun readStreamAck(socket: Socket): String = readAsciiLine(socket.getInputStream()) ?: ""
+
     /** 连一台已配对设备：先局域网 TCP，不通再 iroh。同一台设备同时只允许一个拨号在飞。 */
     fun connect(peerId: String) {
         val stored = store.peer(peerId) ?: return
@@ -463,7 +547,7 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
         return runCatching {
             handshakeAsClient(stored, reader, writer)
             socket.soTimeout = 0
-            adoption(stored, reader, writer, closer, "局域网")
+            adoption(stored, reader, writer, closer, "局域网", stored.lastIp, stored.lastPort)
             true
         }.getOrElse {
             closer()
@@ -530,16 +614,21 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
     // ---------------- 链路消息 ----------------
 
     private fun onLinkMessage(session: LinkSession, message: JSONObject) {
+        // 业务侧（屏幕会话等）先认领；返回 true 表示这条消息不该再走通用处理。
+        if (messageTap?.invoke(session.peerId, message) == true) return
         when (message.optString("type")) {
             "PING" -> session.send(JSONObject().put("type", "PONG"))
             "INFO_REQ" -> session.send(infoPayload())
             "INFO_RES" -> {
                 val peer = store.peer(session.peerId) ?: return
                 val node = message.optString("node")
+                // 对端自报的 IP 可能是它自己视角的地址（NAT/多网卡下未必可达），
+                // 只在本地还没有地址时才用它，别把发现/链路上拿到的可用地址洗掉。
+                val reportedIp = message.optString("ip")
                 store.upsert(
                     peer.copy(
                         name = message.optString("model", peer.name),
-                        lastIp = message.optString("ip", peer.lastIp),
+                        lastIp = if (reportedIp.isNotBlank() && peer.lastIp.isBlank()) reportedIp else peer.lastIp,
                         node = if (node.isNotBlank()) node else peer.node,
                     ),
                 )

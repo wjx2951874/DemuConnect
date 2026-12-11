@@ -124,10 +124,76 @@ fun main() {
     }
     check("账号互认后无需配对即建立链路", onlineByCloud)
 
+    // ---- 数据流：屏幕/文件走的那条裸字节管 ----
+    // 这里真正踩的是「首行 JSON 握手之后必须一个字节都不丢」，缓冲流一预读画面就全黑。
+    engineB.dataStreamHandler = { socket, message ->
+        if (message.optString("type") == "SCREEN_DATA_CONNECT") {
+            kotlin.concurrent.thread(isDaemon = true) {
+                runCatching {
+                    socket.getOutputStream().write("DEMU_STREAM_OK\n".toByteArray())
+                    socket.getOutputStream().write("BINARY-PAYLOAD".toByteArray())
+                    socket.getOutputStream().flush()
+                    Thread.sleep(400)
+                    socket.close()
+                }
+            }
+            true
+        } else {
+            false
+        }
+    }
+    val streamResult = runCatching {
+        val stream = engineA.openDataStream(
+            storeB.id,
+            org.json.JSONObject()
+                .put("type", "SCREEN_DATA_CONNECT")
+                .put("id", "probe")
+                .put("kind", "video"),
+        )
+        val ack = engineA.readStreamAck(stream)
+        val buffer = ByteArray(14)
+        var read = 0
+        while (read < buffer.size) {
+            val count = stream.getInputStream().read(buffer, read, buffer.size - read)
+            if (count < 0) break
+            read += count
+        }
+        stream.close()
+        ack to String(buffer, 0, read)
+    }
+    val streamOk = streamResult.getOrNull()
+    check(
+        "数据流握手后二进制原样透传",
+        streamOk != null && streamOk.first == "DEMU_STREAM_OK" && streamOk.second == "BINARY-PAYLOAD",
+        streamOk?.toString() ?: streamResult.exceptionOrNull()?.message.orEmpty(),
+    )
+
     engineD.stop()
     engineA.stop()
     engineB.stop()
     engineC.stop()
+
+    // ---- 消息加解密：A 加密、B 解密，等价于手机↔桌面 ----
+    // 两端算法必须逐字节对齐，否则手机上发出的消息桌面永远解不开。
+    val mcA = MessageCenter(storeA, Account(storeA) {}, {})
+    val mcB = MessageCenter(storeB, Account(storeB) {}, {})
+    val selfA = mcA.testPrepareKey()
+    val selfB = mcB.testDevice()
+    val envelope = mcA.testWrapFor(selfB)
+    check("群钥可为同账户设备封装", mcB.testUnwrap(selfA, envelope))
+
+    val sealed = mcA.testSeal(
+        org.json.JSONObject().put("type", "USER_TEXT").put("text", "跨端向量 12 月 11 日"),
+    )
+    val opened = runCatching { mcB.testOpen(sealed, selfA) }
+    check(
+        "消息密文可被对端解开",
+        opened.getOrNull()?.optString("text") == "跨端向量 12 月 11 日",
+        opened.exceptionOrNull()?.message.orEmpty(),
+    )
+
+    val tampered = sealed.copy(ciphertext = sealed.ciphertext.dropLast(4) + "AAAA")
+    check("篡改密文被签名拦住", runCatching { mcB.testOpen(tampered, selfA) }.isFailure)
 
     // 账号中心是外部依赖，默认不跑；设 DEMU_ONLINE_TEST=1 时验证错误分支
     if (System.getenv("DEMU_ONLINE_TEST") == "1") {
