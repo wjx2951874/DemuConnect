@@ -53,6 +53,12 @@ class SystemControlManager(
         val wifiList: List<WifiNet> = emptyList(),
         /** 移动数据的原始读数，只用来排查 ROM 差异。 */
         val dataDebug: String = "",
+        /** 数据漫游开关。 */
+        val roaming: Boolean? = null,
+        /** 当前峰值刷新率，单位 Hz；读不到就是 null。 */
+        val refreshRate: Float? = null,
+        /** 前台应用的包名，用来精确强停，避免误杀。 */
+        val fgPkg: String? = null,
         /** 对方设备当前真正用的提权通道（Root / Shizuku），决定哪些项能用。 */
         val channel: String = "",
         /** 对方是否有 Root：只有 Root 才能做移动数据、飞行模式这类被 shell 拦住的操作。 */
@@ -72,6 +78,10 @@ class SystemControlManager(
         val state: SysState? = null,
         val busy: Boolean = false,
         val message: String = "",
+        /** Wi-Fi 扫描进行中。 */
+        val scanning: Boolean = false,
+        /** 上次拿到真实状态的时间戳，界面用来显示「更新于」。 */
+        val updatedAt: Long = 0L,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -85,6 +95,19 @@ class SystemControlManager(
             when (message.optString("type")) {
                 "SYS_REQ" -> scope.launch { replyState(peerId) }
                 "SYS_SET" -> scope.launch { applyRemote(peerId, message) }
+                "SYS_SCAN" -> scope.launch { replyWifi(peerId) }
+                "SYS_WIFI" -> {
+                    if (peerId == _ui.value.peerId) {
+                        val list = parseWifiList(message.optJSONArray("list"))
+                        _ui.update {
+                            it.copy(
+                                state = it.state?.copy(wifiList = list),
+                                scanning = false,
+                                message = if (list.isEmpty()) "没扫到网络：对方 Wi-Fi 可能关着，或系统拒绝扫描" else "",
+                            )
+                        }
+                    }
+                }
                 "SYS_STATE" -> {
                     if (peerId == _ui.value.peerId) {
                         val echoKey = message.optString("echo")
@@ -99,10 +122,18 @@ class SystemControlManager(
                                 )
                             }
                         } else {
+                            val parsed = parseState(message)
                             _ui.update {
+                                // 完整状态不带 Wi-Fi 列表，别把刚扫到的结果冲掉。
+                                val merged = if (parsed.wifiList.isEmpty()) {
+                                    parsed.copy(wifiList = it.state?.wifiList ?: emptyList())
+                                } else {
+                                    parsed
+                                }
                                 it.copy(
-                                    state = parseState(message),
+                                    state = merged,
                                     busy = false,
+                                    updatedAt = System.currentTimeMillis(),
                                     message = message.optString("note"),
                                 )
                             }
@@ -114,8 +145,15 @@ class SystemControlManager(
     }
 
     fun open(peerId: String, peerName: String) {
-        _ui.value = UiState(peerId = peerId, peerName = peerName, busy = true, message = "正在读取对方状态…")
+        _ui.value = UiState(
+            peerId = peerId,
+            peerName = peerName,
+            busy = true,
+            message = "正在读取对方状态…",
+            scanning = true,
+        )
         request(peerId)
+        rescanWifi()
         startPolling(peerId)
     }
 
@@ -136,13 +174,35 @@ class SystemControlManager(
     private fun startPolling(peerId: String) {
         pollJob?.cancel()
         pollJob = scope.launch {
+            var tick = 0
             while (true) {
-                delay(3_000)
+                // 1.5 秒一次全量对表，比原来 3 秒明显跟手；执行命令期间跳过，避免闪回旧值。
+                delay(1_500)
                 if (_ui.value.peerId != peerId) return@launch
-                // 正在执行命令时不要抢读，否则界面会闪回旧状态。
-                if (_ui.value.busy) continue
-                pairing.sendToPeer(peerId, JSONObject().put("type", "SYS_REQ"))
+                if (!_ui.value.busy) {
+                    pairing.sendToPeer(peerId, JSONObject().put("type", "SYS_REQ"))
+                }
+                // Wi-Fi 扫描结果变化慢，6 秒补一次就够，太频繁会被系统限流。
+                tick++
+                if (tick % 4 == 0 && !_ui.value.busy) {
+                    pairing.sendToPeer(peerId, JSONObject().put("type", "SYS_SCAN"))
+                }
             }
+        }
+    }
+
+    /** 主动重扫 Wi-Fi：对方执行 `cmd wifi start-scan` 后再取扫描结果。 */
+    fun rescanWifi() {
+        val peerId = _ui.value.peerId ?: return
+        _ui.update { it.copy(scanning = true, message = "") }
+        scope.launch {
+            if (!pairing.sendToPeer(peerId, JSONObject().put("type", "SYS_SCAN"))) {
+                _ui.update { it.copy(scanning = false, message = "对方不在线") }
+                return@launch
+            }
+            // 对方不回应时不要永远转圈。
+            delay(8_000)
+            if (_ui.value.scanning) _ui.update { it.copy(scanning = false) }
         }
     }
 
@@ -164,6 +224,18 @@ class SystemControlManager(
     fun setBluetooth(value: Boolean) = send("bt", if (value) 1 else 0)
     fun setAirplane(value: Boolean) = send("airplane", if (value) 1 else 0)
     fun setLocation(value: Boolean) = send("location", if (value) 1 else 0)
+    fun setRoaming(value: Boolean) = send("roam", if (value) 1 else 0)
+
+    /** 峰值刷新率，单位 Hz；部分机型还要求同时设 min_refresh_rate 才真的锁住。 */
+    fun setRefreshRate(hz: Int) = send("rr", hz)
+
+    /** 录 15 秒屏幕，存对方相册。 */
+    fun recordScreen() = send("cap15", 1)
+
+    /** 强停对方当前前台应用（按包名，不猜）。 */
+    fun killForeground() = send("killfg", 1)
+
+    fun rebootRecovery() = send("reboot_recovery", 1)
 
     fun setDarkMode(value: Boolean) = send("night", if (value) 1 else 0)
     fun setPowerSave(value: Boolean) = send("powersave", if (value) 1 else 0)
@@ -264,6 +336,9 @@ class SystemControlManager(
             "echo '#night'; cmd uimode night 2>/dev/null || echo unknown",
             "echo '#lowpower'; settings get global low_power",
             "echo '#location'; settings get secure location_mode",
+            "echo '#roam'; settings get global data_roaming",
+            "echo '#rr'; settings get system peak_refresh_rate",
+            "echo '#fgpkg'; dumpsys window 2>/dev/null | grep -m1 -o 'u0 [a-zA-Z0-9_.]*/' | head -1",
             "echo '#volume'; cmd media_session volume --stream 3 --get 2>/dev/null || echo unknown",
             "echo '#ssid'; cmd wifi status 2>/dev/null | grep -m1 -o 'SSID: .*' || echo -",
             "echo '#ip'; ip -4 addr show wlan0 2>/dev/null | grep -m1 'inet ' || echo -",
@@ -367,8 +442,11 @@ class SystemControlManager(
             powerSave = flag("lowpower"),
             wifiEnabled = wifiEnabled,
             dataActive = dataActive,
-            wifiList = readWifiList(),
+            wifiList = emptyList(),
             dataDebug = dataDebug,
+            roaming = flag("roam"),
+            refreshRate = section("rr")?.toFloatOrNull(),
+            fgPkg = section("fgpkg")?.substringAfter(" ", "")?.trimEnd('/')?.takeIf { it.isNotBlank() },
             location = section("location")?.toIntOrNull()?.let { it != 0 },
             volume = volumeMatch?.groupValues?.get(1)?.toIntOrNull(),
             volumeMax = volumeMatch?.groupValues?.get(3)?.toIntOrNull(),
@@ -378,10 +456,24 @@ class SystemControlManager(
         )
     }
 
+    /** 被控端：先让系统真的扫一次，再回传扫描结果，避免只读到几十分钟前的缓存。 */
+    private suspend fun replyWifi(peerId: String) {
+        if (!pairing.isAllowed(peerId, PeerPermission.SystemControl)) return
+        val list = readWifiList()
+        val array = org.json.JSONArray()
+        list.forEach {
+            array.put(
+                JSONObject().put("ssid", it.ssid).put("saved", it.saved).put("secured", it.secured),
+            )
+        }
+        pairing.sendToPeer(peerId, JSONObject().put("type", "SYS_WIFI").put("list", array))
+    }
+
     /** 扫描结果 + 已保存网络。列表只用来点选，不参与任何自动连接。 */
     private suspend fun readWifiList(): List<WifiNet> {
         val result = privilege.exec(
-            "cmd wifi list-scan-results 2>/dev/null | grep -m 20 'SSID:' ; " +
+            "cmd wifi start-scan >/dev/null 2>&1 ; sleep 1.2 ; " +
+                "cmd wifi list-scan-results 2>/dev/null | grep -m 20 'SSID:' ; " +
                 "echo '##saved' ; " +
                 "cmd wifi list-networks 2>/dev/null | grep -m 20 'SSID:'",
             8_000,
@@ -439,6 +531,9 @@ class SystemControlManager(
             wifiEnabled = optFlag("wifien"),
             dataActive = optFlag("dataActive"),
             dataDebug = message.optString("dataDebug"),
+            roaming = optFlag("roam"),
+            refreshRate = if (message.has("rr") && !message.isNull("rr")) message.optDouble("rr").toFloat() else null,
+            fgPkg = optText("fgpkg"),
             channel = message.optString("channel"),
             rootReady = message.optBoolean("root"),
             wifiList = parseWifiList(message.optJSONArray("wifiList")),
@@ -496,6 +591,9 @@ class SystemControlManager(
                 .put("wifien", state.wifiEnabled ?: JSONObject.NULL)
                 .put("dataActive", state.dataActive ?: JSONObject.NULL)
                 .put("dataDebug", state.dataDebug)
+                .put("roam", state.roaming ?: JSONObject.NULL)
+                .put("rr", state.refreshRate ?: JSONObject.NULL)
+                .put("fgpkg", state.fgPkg ?: JSONObject.NULL)
                 .put("channel", privilege.state.value.active?.label ?: "未提权")
                 .put("root", privilege.state.value.rootAvailable)
                 .put("wifiList", org.json.JSONArray().also { array ->
@@ -545,6 +643,15 @@ class SystemControlManager(
             "powersave" -> "cmd power set-mode ${if (on) 1 else 0} || " +
                 "settings put global low_power ${if (on) 1 else 0}"
             "stayon" -> "svc power stayon ${if (on) "true" else "false"}"
+            "roam" -> "settings put global data_roaming $value"
+            "rr" -> "settings put system min_refresh_rate $value; settings put system peak_refresh_rate $value"
+            "cap15" -> "mkdir -p /sdcard/Pictures/Demu; " +
+                "shot=/sdcard/Pictures/Demu/\$(date +%Y%m%d_%H%M%S).mp4; " +
+                "(screenrecord --time-limit 15 \"\$shot\" >/dev/null 2>&1 &) ; " +
+                "(sleep 16; am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d \"file://\$shot\" >/dev/null 2>&1 &)"
+            "killfg" -> "pkg=\$(dumpsys window 2>/dev/null | grep -m1 -o 'u0 [a-zA-Z0-9_.]*/' | sed 's/^u0 //; s#/\$##'); " +
+                "[ -n \"\$pkg\" ] && am force-stop \"\$pkg\""
+            "reboot_recovery" -> "svc power reboot recovery || reboot recovery"
             // 音量没有稳定读回接口，用按键事件做相对调整，绝不猜一个绝对值写进去。
             "vol_up" -> "input keyevent 24"
             "vol_down" -> "input keyevent 25"
@@ -583,6 +690,9 @@ class SystemControlManager(
         val netKey = key in setOf("wifi", "data", "wifi_connect", "airplane", "bt")
         when (key) {
             "screenshot" -> note = "已在对方相册保存截图"
+            "cap15" -> note = "正在录 15 秒，结束后存进对方相册"
+            "killfg" -> note = "已强停对方前台应用"
+            "reboot_recovery" -> note = "已发送重启到 Recovery 指令"
             "kill_bg" -> note = "已清理对方后台进程"
             "reboot" -> note = "已发送重启指令"
             "shutdown" -> note = "已发送关机指令"

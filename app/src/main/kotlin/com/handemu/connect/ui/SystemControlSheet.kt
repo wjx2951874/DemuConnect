@@ -40,6 +40,9 @@ import androidx.compose.ui.unit.sp
 import com.handemu.connect.system.SystemControlManager
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private enum class PanelTab(val label: String) {
@@ -52,7 +55,7 @@ private enum class PanelTab(val label: String) {
  * 控制面板：远程改对方设备的系统状态。
  *
  * 原则：显示的每一项都来自对方回报；读不到就写「读不到」而不是编一个值。
- * 面板开着时对方每 3 秒回一次状态，操作后也会立刻补读，不需要手动刷新。
+ * 面板开着时对方每 1.5 秒回一次状态，操作后也会立刻补读，不需要手动刷新。
  */
 @Composable
 fun SystemControlSheet(
@@ -87,6 +90,12 @@ fun SystemControlSheet(
     onConnectWifi: (SystemControlManager.WifiNet, String) -> Unit,
     onForgetWifi: (SystemControlManager.WifiNet) -> Unit,
     onRefresh: () -> Unit,
+    onRoaming: (Boolean) -> Unit = {},
+    onRescan: () -> Unit = {},
+    onRefreshRate: (Int) -> Unit = {},
+    onRecord: () -> Unit = {},
+    onKillForeground: () -> Unit = {},
+    onRebootRecovery: () -> Unit = {},
 ) {
     var tab by remember { mutableStateOf(PanelTab.Network) }
     val surface = MiuixTheme.colorScheme.onSurface
@@ -133,6 +142,12 @@ fun SystemControlSheet(
                     listOfNotNull(
                         state.peerName.ifBlank { "对方的设备" },
                         state.state?.foreground?.substringBefore("/")?.let { "前台 $it" },
+                        if (state.updatedAt > 0L) {
+                            "更新于 " + SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+                                .format(Date(state.updatedAt))
+                        } else {
+                            null
+                        },
                     ).joinToString(" · "),
                     fontSize = 11.sp,
                     maxLines = 1,
@@ -206,6 +221,9 @@ fun SystemControlSheet(
                     onLocation = onLocation,
                     onConnectWifi = onConnectWifi,
                     onForgetWifi = onForgetWifi,
+                    scanning = state.scanning,
+                    onRoaming = onRoaming,
+                    onRescan = onRescan,
                 )
 
                 PanelTab.Display -> DisplayTab(
@@ -221,6 +239,8 @@ fun SystemControlSheet(
                     onVolumeDown = onVolumeDown,
                     onVolumeUp = onVolumeUp,
                     onMute = onMute,
+                    refreshRate = current.refreshRate,
+                    onRefreshRate = onRefreshRate,
                 )
 
                 PanelTab.Action -> ActionTab(
@@ -234,6 +254,9 @@ fun SystemControlSheet(
                     onKillBackground = onKillBackground,
                     onReboot = onReboot,
                     onShutdown = onShutdown,
+                    onRecord = onRecord,
+                    onKillForeground = onKillForeground,
+                    onRebootRecovery = onRebootRecovery,
                 )
             }
             Spacer(Modifier.height(10.dp))
@@ -258,6 +281,9 @@ private fun NetworkTab(
     onLocation: (Boolean) -> Unit,
     onConnectWifi: (SystemControlManager.WifiNet, String) -> Unit,
     onForgetWifi: (SystemControlManager.WifiNet) -> Unit,
+    scanning: Boolean = false,
+    onRoaming: (Boolean) -> Unit = {},
+    onRescan: () -> Unit = {},
 ) {
     GroupCard {
         SwitchRow("Wi-Fi", current.wifi?.let { if (it) "已开启" else "已关闭" } ?: "读不到", current.wifi == true, onWifi)
@@ -286,6 +312,13 @@ private fun NetworkTab(
             )
         }
         Divider()
+        SwitchRow(
+            "数据漫游",
+            current.roaming?.let { if (it) "已开启" else "已关闭" } ?: "读不到",
+            current.roaming == true,
+            onRoaming,
+        )
+        Divider()
         SwitchRow("蓝牙", current.bluetooth?.let { if (it) "已开启" else "已关闭" } ?: "读不到", current.bluetooth == true, onBluetooth)
         Divider()
         SwitchRow("飞行模式", current.airplane?.let { if (it) "已开启" else "已关闭" } ?: "读不到", current.airplane == true, onAirplane)
@@ -304,6 +337,29 @@ private fun NetworkTab(
     Spacer(Modifier.height(12.dp))
 
     GroupCard(title = "附近的 Wi-Fi") {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 12.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                if (scanning) "正在扫描…" else "共 ${current.wifiList.size} 个网络",
+                fontSize = 11.sp,
+                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                "重新扫描",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = MiuixTheme.colorScheme.primary.copy(alpha = if (scanning) 0.4f else 1f),
+                modifier = Modifier
+                    .clickable(enabled = !scanning, onClick = onRescan)
+                    .padding(vertical = 6.dp, horizontal = 6.dp),
+            )
+        }
+        Divider()
         var passwordFor by remember { mutableStateOf<SystemControlManager.WifiNet?>(null) }
         var password by remember { mutableStateOf("") }
 
@@ -457,6 +513,8 @@ private fun DisplayTab(
     onVolumeDown: () -> Unit,
     onVolumeUp: () -> Unit,
     onMute: () -> Unit,
+    refreshRate: Float? = null,
+    onRefreshRate: (Int) -> Unit = {},
 ) {
     GroupCard(title = "亮度") {
         Row(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -467,6 +525,23 @@ private fun DisplayTab(
         }
         Divider()
         SwitchRow("自动亮度", "由对方的光线传感器决定", current.brightnessAuto, onBrightnessAuto)
+    }
+
+    Spacer(Modifier.height(12.dp))
+
+    GroupCard(title = "刷新率") {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(60, 90, 120).forEach { hz ->
+                val active = refreshRate != null && kotlin.math.abs(refreshRate - hz) < 5f
+                Chip("${hz}Hz", active) { onRefreshRate(hz) }
+            }
+        }
+        Text(
+            if (refreshRate != null) "当前峰值约 ${refreshRate.toInt()}Hz" else "读不到刷新率，部分 ROM 不写这个键",
+            fontSize = 11.sp,
+            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+            modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
+        )
     }
 
     Spacer(Modifier.height(12.dp))
@@ -534,6 +609,9 @@ private fun ActionTab(
     onKillBackground: () -> Unit,
     onReboot: () -> Unit,
     onShutdown: () -> Unit,
+    onRecord: () -> Unit = {},
+    onKillForeground: () -> Unit = {},
+    onRebootRecovery: () -> Unit = {},
 ) {
     GroupCard(title = "导航键") {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -554,22 +632,38 @@ private fun ActionTab(
         Divider()
         Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PanelButton("清空后台") { onKillBackground() }
+            PanelButton("强停前台") { onKillForeground() }
+        }
+        Divider()
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PanelButton("录屏 15 秒") { onRecord() }
         }
     }
 
     Spacer(Modifier.height(12.dp))
 
-    DangerCard(rootReady = rootReady, onReboot = onReboot, onShutdown = onShutdown)
+    DangerCard(
+        rootReady = rootReady,
+        onReboot = onReboot,
+        onShutdown = onShutdown,
+        onRecovery = onRebootRecovery,
+    )
 }
 
 @Composable
-private fun DangerCard(rootReady: Boolean, onReboot: () -> Unit, onShutdown: () -> Unit) {
+private fun DangerCard(
+    rootReady: Boolean,
+    onReboot: () -> Unit,
+    onShutdown: () -> Unit,
+    onRecovery: () -> Unit = {},
+) {
     var confirm by remember { mutableStateOf<String?>(null) }
     GroupCard(title = "危险操作") {
         if (confirm == null) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DangerButton("重启对方", enabled = rootReady) { confirm = "reboot" }
                 DangerButton("关机对方", enabled = rootReady) { confirm = "shutdown" }
+                DangerButton("进 Recovery", enabled = rootReady) { confirm = "recovery" }
                 if (!rootReady) {
                     Text(
                         "需 Root",
@@ -580,7 +674,11 @@ private fun DangerCard(rootReady: Boolean, onReboot: () -> Unit, onShutdown: () 
                 }
             }
         } else {
-            val label = if (confirm == "reboot") "重启" else "关机"
+            val label = when (confirm) {
+                "reboot" -> "重启"
+                "shutdown" -> "关机"
+                else -> "重启到 Recovery"
+            }
             Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Text(
                     "$label 会立刻中断对方正在做的事，这里无法撤销。",
@@ -591,7 +689,11 @@ private fun DangerCard(rootReady: Boolean, onReboot: () -> Unit, onShutdown: () 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PanelButton("取消") { confirm = null }
                     DangerButton("确定$label") {
-                        if (confirm == "reboot") onReboot() else onShutdown()
+                        when (confirm) {
+                            "reboot" -> onReboot()
+                            "shutdown" -> onShutdown()
+                            else -> onRecovery()
+                        }
                         confirm = null
                     }
                 }
