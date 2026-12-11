@@ -167,7 +167,6 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     // 设备详情页和底部面板都在这个作用域内用它。
     var moreFor by remember { mutableStateOf<PairedPeer?>(null) }
     var webConsoleOpen by remember { mutableStateOf(false) }
-    var webManualOffline by remember { mutableStateOf(false) }
     // Android 13 以下没有“柔光玻璃”选项，默认走“默认”导航。
     var barMode by remember { mutableIntStateOf(if (Build.VERSION.SDK_INT >= 33) BAR_GLASS else BAR_DEFAULT) }
     val context = LocalContext.current.applicationContext
@@ -282,8 +281,8 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     // 登录后默认就把这台机器挂到网页控制台上线，用户在网页端直接能看到，
     // 不需要再进「网页控制台」手动点一次上线。手动下线后本次运行不再自动拉起。
     LaunchedEffect(accountState.loggedIn, accountState.accountId) {
-        if (accountState.loggedIn && accountState.accountId.isNotBlank() && !webManualOffline) {
-            if (!app.web.state.value.running) app.web.start()
+        if (accountState.loggedIn && accountState.accountId.isNotBlank()) {
+            app.web.autoStart()
         }
     }
     LaunchedEffect(accountState.loggedIn, accountState.accountId) {
@@ -704,12 +703,16 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
             Spacer(Modifier.height(14.dp))
             if (!webConsole.running) {
                 MoreSheetRow(if (loggedIn) "上线（网页可见）" else "生成配对码并开始") {
-                    webManualOffline = false
+                    app.web.setManualOffline(false)
                     app.web.start()
                 }
             } else {
-                MoreSheetRow("下线") { webManualOffline = true; app.web.stop() }
+                MoreSheetRow("下线（网页端将看不到这台设备）") {
+                    app.web.setManualOffline(true)
+                    app.web.stop()
+                }
                 MoreSheetRow(if (loggedIn) "重新上线" else "换一个配对码") {
+                    app.web.setManualOffline(false)
                     app.web.stop()
                     app.web.start()
                 }
