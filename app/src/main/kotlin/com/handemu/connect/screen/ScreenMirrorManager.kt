@@ -528,7 +528,7 @@ class ScreenMirrorManager(
             if (source != newSource) return
             pairing.sendToPeer(peerId, JSONObject().put("type", "SCREEN_READY").put("id", id)
                 .put("token", newSource.token)
-                .put("version", SERVER_VERSION).put("audio", Build.VERSION.SDK_INT >= 30)
+                .put("version", SERVER_VERSION).put("audio", newSource.audioEnabled)
                 .put("control", pairing.isAllowed(peerId, PeerPermission.Control)))
             _state.update { it.copy(sharingMessage = "对方正在查看和控制本机屏幕") }
         } catch (t: Throwable) {
@@ -594,6 +594,7 @@ class ScreenMirrorManager(
                 it.copy(message = "当前提权方式不允许抓声音，已改为仅画面（点声音可再试）")
             }
         }
+        session.audioEnabled = audio
         val audioParams = if (audio) {
             // Opus 只要 64 kbps；原来的 raw PCM 是 1.5 Mbps，会把视频码率挤没。
             "audio=true audio_codec=opus audio_bit_rate=64000 audio_source=output audio_dup=true"
@@ -759,7 +760,12 @@ class ScreenMirrorManager(
                 DLog.i(context, "screen stream $kind failed: ${t.message}")
                 session.streams.remove(kind, remote)
                 session.pending.remove(kind)
-                if (source == session) closeSource(session, "视频/声音连接失败：${t.message?.take(80)}")
+                if (source == session) {
+                    val tail = session.serverLog.lines().filter { it.isNotBlank() }.takeLast(4)
+                        .joinToString(" · ").take(220)
+                    val reason = "${t.message?.take(80)}" + if (tail.isBlank()) "" else "｜服务端：$tail"
+                    closeSource(session, "视频/声音连接失败：$reason")
+                }
             }
         }
         return true
@@ -1071,6 +1077,8 @@ class ScreenMirrorManager(
         @Volatile var process: Process? = null
         @Volatile var channel: String = ""
         @Volatile var serverLog: String = ""
+        /** 本次会话是否真的抓了声音；就绪消息必须和这个一致，否则观看端会去接不存在的音频流。 */
+        @Volatile var audioEnabled: Boolean = false
         @Volatile var inputPermissionReported: Boolean = false
     }
 
