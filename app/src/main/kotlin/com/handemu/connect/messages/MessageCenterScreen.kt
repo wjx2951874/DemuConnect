@@ -3,7 +3,24 @@ package com.handemu.connect.messages
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Photo
+import com.handemu.connect.transfer.FileTransferState
+import com.handemu.connect.transfer.TransferDirection
+import com.handemu.connect.transfer.TransferStatus
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -46,7 +63,7 @@ import java.util.Locale
 private val NavBarReserved = 92.dp
 
 private enum class MessageFilter(val label: String) {
-    ALL("全部"), SMS("短信"), NOTIFICATION("通知"), CLIPBOARD("剪贴板")
+    ALL("全部"), FILE("文件"), SMS("短信"), NOTIFICATION("通知"), CLIPBOARD("剪贴板")
 }
 
 /** 顶部设备条的一项：谁在线、走哪条链路。 */
@@ -57,6 +74,22 @@ data class DeviceBadge(
     val link: String,
 )
 
+/** 时间线上的一行：要么是同步来的消息，要么是本机/对端的文件传输记录。 */
+private sealed interface FeedEntry {
+    val key: String
+    val at: Long
+
+    data class Msg(val msg: FlowMessage) : FeedEntry {
+        override val key get() = "m:${msg.id}"
+        override val at get() = msg.occurredAt
+    }
+
+    data class File(val transfer: FileTransferState) : FeedEntry {
+        override val key get() = "f:${transfer.id}"
+        override val at get() = transfer.startedAt
+    }
+}
+
 /** 群聊式消息流：一行一条，图标带设备色点，自己的内容靠右。 */
 @Composable
 fun MessageCenterScreen(
@@ -64,8 +97,11 @@ fun MessageCenterScreen(
     state: MessageCenterState,
     devices: List<DeviceBadge> = emptyList(),
     highlightId: String? = null,
+    transfers: List<FileTransferState> = emptyList(),
     onLogin: () -> Unit,
     onSend: (String) -> Unit,
+    onSendFile: (peerId: String, uri: Uri) -> Unit = { _, _ -> },
+    onOpenFile: (path: String) -> Unit = {},
     onRefresh: () -> Unit,
 ) {
     val scrollScope = rememberCoroutineScope()
@@ -76,29 +112,37 @@ fun MessageCenterScreen(
     // 验证码短信默认藏原文，点一下才展开；按消息 id 记，滚动回来还保持。
     val revealed = remember { mutableStateMapOf<String, Boolean>() }
     var draft by remember { mutableStateOf("") }
-    val filtered = remember(messages, filter, deviceFilter) {
-        val base = messages.filter {
+    // 消息和文件传输合成一条时间线：传过的文件也要像聊天记录一样留在消息页里。
+    val filtered = remember(messages, transfers, filter, deviceFilter) {
+        val msgBase = messages.filter {
             deviceFilter == null || it.sourceDeviceId == deviceFilter
         }.filter {
             when (filter) {
                 MessageFilter.ALL -> true
+                MessageFilter.FILE -> false
                 MessageFilter.SMS -> it.kind == FlowKind.SMS
                 MessageFilter.NOTIFICATION -> it.kind == FlowKind.APP_NOTIFICATION
                 MessageFilter.CLIPBOARD -> it.kind == FlowKind.CLIPBOARD
             }
         }
         // 剪贴板是“当前剪贴板是什么”，不是聊天记录：全部里只占一行，翻历史去剪贴板页签。
-        if (filter == MessageFilter.ALL) {
-            val latest = base.lastOrNull { it.kind == FlowKind.CLIPBOARD }
-            base.filter { it.kind != FlowKind.CLIPBOARD || it.id == latest?.id }
-        } else base
+        val trimmed = if (filter == MessageFilter.ALL) {
+            val latest = msgBase.lastOrNull { it.kind == FlowKind.CLIPBOARD }
+            msgBase.filter { it.kind != FlowKind.CLIPBOARD || it.id == latest?.id }
+        } else msgBase
+
+        val fileEntries = if (filter == MessageFilter.ALL || filter == MessageFilter.FILE) {
+            transfers.filter { deviceFilter == null || it.peerId == deviceFilter }
+                .map { FeedEntry.File(it) }
+        } else emptyList()
+        (trimmed.map { FeedEntry.Msg(it) } + fileEntries).sortedBy { it.at }
     }
     val listState = rememberLazyListState()
     // 从系统通知点进来时，滚到那一条并高亮，省得用户自己在 500 条里翻。
     // key 只用「高亮 id」和「列表是否为空」：新消息进来不该把用户从当前位置拽回去。
     LaunchedEffect(highlightId, filtered.isEmpty()) {
         if (highlightId == null || filtered.isEmpty()) return@LaunchedEffect
-        val target = filtered.indexOfFirst { it.id == highlightId }
+        val target = filtered.indexOfFirst { it is FeedEntry.Msg && it.msg.id == highlightId }
         if (target >= 0) listState.animateScrollToItem(target)
     }
     val nearBottom by remember {
@@ -140,21 +184,29 @@ fun MessageCenterScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                 ) {
-                    itemsIndexed(filtered, key = { _, item -> item.id }) { index, item ->
-                        val previous = filtered.getOrNull(index - 1)
-                        if (previous == null || !isSameDay(previous.occurredAt, item.occurredAt)) {
-                            DateDivider(item.occurredAt)
+                    itemsIndexed(filtered, key = { _, entry -> entry.key }) { index, entry ->
+                        val previousAt = filtered.getOrNull(index - 1)?.at
+                        if (previousAt == null || !isSameDay(previousAt, entry.at)) {
+                            DateDivider(entry.at)
                         }
-                        when {
-                            item.kind == FlowKind.CLIPBOARD -> ClipboardLine(item, copyText)
-                            item.kind == FlowKind.USER_TEXT && item.own -> OwnBubble(item, copyText)
-                            else -> MessageRow(
-                                item = item,
-                                revealed = revealed[item.id] == true,
-                                onToggleReveal = { revealed[item.id] = revealed[item.id] != true },
-                                onCopy = copyText,
-                                highlighted = item.id == highlightId,
+                        when (entry) {
+                            is FeedEntry.File -> TransferRow(
+                                transfer = entry.transfer,
+                                peerName = devices.firstOrNull { it.id == entry.transfer.peerId }?.name
+                                    ?: "同账户设备",
+                                onOpen = onOpenFile,
                             )
+                            is FeedEntry.Msg -> when {
+                                entry.msg.kind == FlowKind.CLIPBOARD -> ClipboardLine(entry.msg, copyText)
+                                entry.msg.kind == FlowKind.USER_TEXT && entry.msg.own -> OwnBubble(entry.msg, copyText)
+                                else -> MessageRow(
+                                    item = entry.msg,
+                                    revealed = revealed[entry.msg.id] == true,
+                                    onToggleReveal = { revealed[entry.msg.id] = revealed[entry.msg.id] != true },
+                                    onCopy = copyText,
+                                    highlighted = entry.msg.id == highlightId,
+                                )
+                            }
                         }
                     }
                 }
@@ -174,12 +226,24 @@ fun MessageCenterScreen(
                 }
             }
         }
-        if (state.loggedIn && !state.authStale) Composer(draft, state.needsKey, onChange = { draft = it }) {
-            if (draft.isNotBlank()) {
-                onSend(draft)
-                draft = ""
-                scrollScope.launch { listState.scrollToLatest(animate = true) }
-            }
+        if (state.loggedIn && !state.authStale) {
+            Composer(
+                draft = draft,
+                needsKey = state.needsKey,
+                devices = devices,
+                onChange = { draft = it },
+                onSendText = {
+                    if (draft.isNotBlank()) {
+                        onSend(draft)
+                        draft = ""
+                        scrollScope.launch { listState.scrollToLatest(animate = true) }
+                    }
+                },
+                onSendFile = { peerId, uri ->
+                    onSendFile(peerId, uri)
+                    scrollScope.launch { listState.scrollToLatest(animate = true) }
+                },
+            )
         }
     }
 }
@@ -585,24 +649,235 @@ private fun deviceColor(deviceId: String): Color {
 }
 
 @Composable
-private fun Composer(draft: String, needsKey: Boolean, onChange: (String) -> Unit, onSend: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        TextField(
-            value = draft,
-            onValueChange = onChange,
-            modifier = Modifier.weight(1f),
-            label = if (needsKey) "等待加密授权" else "发到同账户设备",
-            enabled = !needsKey,
-            singleLine = false,
-        )
-        Spacer(Modifier.width(6.dp))
-        IconButton(onClick = onSend, enabled = draft.isNotBlank() && !needsKey) {
-            Icon(Icons.AutoMirrored.Filled.Send, "发送", tint = MiuixTheme.colorScheme.primary)
+private fun Composer(
+    draft: String,
+    needsKey: Boolean,
+    devices: List<DeviceBadge>,
+    onChange: (String) -> Unit,
+    onSendText: () -> Unit,
+    onSendFile: (peerId: String, uri: Uri) -> Unit,
+) {
+    val appContext = LocalContext.current.applicationContext
+    var expanded by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<Uri?>(null) }
+    val online = remember(devices) { devices.filter { it.online } }
+    val targets = if (online.isNotEmpty()) online else devices
+
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            if (targets.size <= 1) {
+                val id = targets.firstOrNull()?.id
+                if (id.isNullOrBlank()) Toast.makeText(appContext, "没有在线的设备", Toast.LENGTH_SHORT).show()
+                else onSendFile(id, uri)
+            } else pending = uri
         }
     }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            if (targets.size <= 1) {
+                val id = targets.firstOrNull()?.id
+                if (id.isNullOrBlank()) Toast.makeText(appContext, "没有在线的设备", Toast.LENGTH_SHORT).show()
+                else onSendFile(id, uri)
+            } else pending = uri
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
+        // 选好文件但有多台设备时，就地挑一个，不再弹大对话框
+        pending?.let { uri ->
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("发送到", fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                Spacer(Modifier.width(8.dp))
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    targets.forEach { device ->
+                        Box(
+                            Modifier.clip(RoundedCornerShape(10.dp))
+                                .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                .clickable {
+                                    onSendFile(device.id, uri)
+                                    pending = null
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Text(device.name, fontSize = 12.sp, color = MiuixTheme.colorScheme.primary, maxLines = 1)
+                        }
+                    }
+                }
+                Box(
+                    Modifier.size(26.dp).clip(CircleShape)
+                        .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+                        .clickable { pending = null },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Close, "取消", Modifier.size(15.dp),
+                        tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                }
+            }
+        }
+
+        if (expanded) {
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AttachChip("图片", Icons.Filled.Photo) { expanded = false; imagePicker.launch("image/*") }
+                AttachChip("文件", Icons.Filled.AttachFile) { expanded = false; filePicker.launch(arrayOf("*/*")) }
+            }
+        }
+
+        Row(verticalAlignment = Alignment.Bottom) {
+            Box(
+                Modifier.size(40.dp).clip(CircleShape)
+                    .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+                    .clickable(enabled = !needsKey && targets.isNotEmpty()) { expanded = !expanded },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (expanded) Icons.Filled.Close else Icons.Filled.Add,
+                    "附件",
+                    Modifier.size(20.dp),
+                    tint = MiuixTheme.colorScheme.onSurface.copy(alpha = if (needsKey) 0.25f else 0.65f),
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier.weight(1f)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(MiuixTheme.colorScheme.surfaceContainer)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                if (draft.isEmpty()) {
+                    Text(
+                        if (needsKey) "等待另一台设备交换密钥" else "发到同账户设备",
+                        fontSize = 14.sp,
+                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.32f),
+                    )
+                }
+                BasicTextField(
+                    value = draft,
+                    onValueChange = { if (it.length <= 8000) onChange(it) },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !needsKey,
+                    textStyle = TextStyle(fontSize = 14.sp, color = MiuixTheme.colorScheme.onSurface),
+                    maxLines = 4,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            val canSend = draft.isNotBlank() && !needsKey
+            Box(
+                Modifier.size(40.dp).clip(CircleShape)
+                    .background(
+                        if (canSend) MiuixTheme.colorScheme.primary
+                        else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+                    )
+                    .clickable(enabled = canSend) { onSendText() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.Send, "发送", Modifier.size(19.dp),
+                    tint = if (canSend) Color.White else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.3f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachChip(label: String, icon: ImageVector, onClick: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(12.dp))
+            .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.10f))
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(16.dp), tint = MiuixTheme.colorScheme.primary)
+        Spacer(Modifier.width(6.dp))
+        Text(label, fontSize = 12.5.sp, color = MiuixTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
+    }
+}
+
+/** 文件传输记录：和消息混在一起，图片/文件用不同图标，传完能直接点开。 */
+@Composable
+private fun TransferRow(transfer: FileTransferState, peerName: String, onOpen: (String) -> Unit) {
+    val name = transfer.name
+    val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+    val isImage = ext in setOf("jpg", "jpeg", "png", "gif", "webp", "heic", "bmp", "avif")
+    val info = when (transfer.direction) {
+        TransferDirection.Send -> "发给 $peerName"
+        TransferDirection.Receive -> "来自 $peerName"
+    }
+    val status = when (transfer.status) {
+        TransferStatus.Waiting -> "等待传输"
+        TransferStatus.Transferring ->
+            "${(transfer.progress * 100).toInt()}% · ${formatBytes(transfer.sentBytes)} / ${formatBytes(transfer.totalBytes)}"
+        TransferStatus.Done -> "已完成 · ${formatBytes(transfer.totalBytes)}"
+        TransferStatus.Failed -> transfer.message.ifBlank { "传输失败" }
+        TransferStatus.Rejected -> transfer.message.ifBlank { "已拒绝" }
+    }
+    val active = transfer.status == TransferStatus.Transferring || transfer.status == TransferStatus.Waiting
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f))
+            .clickable(enabled = transfer.savedPath.isNotBlank()) { onOpen(transfer.savedPath) }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
+                .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (isImage) Icons.Filled.Image else Icons.Filled.InsertDriveFile,
+                null, Modifier.size(20.dp), tint = MiuixTheme.colorScheme.primary,
+            )
+        }
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(3.dp))
+            Text(
+                "$info · $status", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+            )
+            if (active) {
+                Spacer(Modifier.height(7.dp))
+                Box(
+                    Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp))
+                        .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+                ) {
+                    Box(
+                        Modifier.fillMaxHeight().fillMaxWidth(transfer.progress.coerceIn(0.02f, 1f))
+                            .background(MiuixTheme.colorScheme.primary),
+                    )
+                }
+            }
+        }
+        if (transfer.savedPath.isNotBlank()) {
+            Spacer(Modifier.width(8.dp))
+            Icon(Icons.Filled.FolderOpen, "打开", Modifier.size(18.dp),
+                tint = MiuixTheme.colorScheme.primary.copy(alpha = 0.8f))
+        }
+    }
+}
+
+private fun formatBytes(bytes: Long): String {
+    if (bytes <= 0) return "0 B"
+    if (bytes < 1024) return "$bytes B"
+    val units = arrayOf("KB", "MB", "GB", "TB")
+    var value = bytes / 1024.0
+    var index = 0
+    while (value >= 1024 && index < units.lastIndex) {
+        value /= 1024
+        index++
+    }
+    return String.format(Locale.US, "%.1f %s", value, units[index])
 }
 
 private fun copyToClipboard(context: Context, text: String) {

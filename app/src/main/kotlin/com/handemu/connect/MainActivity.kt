@@ -701,8 +701,11 @@ private fun DemuConnectApp(
                                 )
                             }
                         },
+                        transfers = fileTransfers,
                         onLogin = { detail = "账户登录" },
                         onSend = app.messageCenter::sendText,
+                        onSendFile = { peerId, uri -> app.transfers.sendFile(peerId, uri) },
+                        onOpenFile = { path -> app.transfers.openSaved(path) },
                         onRefresh = app.messageCenter::refresh,
                     )
                     1 -> DevicesPage(

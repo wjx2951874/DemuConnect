@@ -60,6 +60,8 @@ data class FileTransferState(
     val status: TransferStatus = TransferStatus.Waiting,
     val message: String = "",
     val savedPath: String = "",
+    /** 开始时间：消息页的时间线要按它排序，和短信/通知混在一起。 */
+    val startedAt: Long = System.currentTimeMillis(),
 ) {
     val progress: Float
         get() = if (totalBytes <= 0) 0f else (sentBytes.toFloat() / totalBytes).coerceIn(0f, 1f)
@@ -216,7 +218,9 @@ class FileTransferManager(
                     )
                     return
                 }
-                _incoming.value = offer
+                // 同账户设备已经给过文件传输权限，就直接收：不再弹「对方想发文件，是否接收」。
+                // 想拦的时候在设备权限里关掉「文件」，这条路会被上面的分支直接回绝。
+                accept(offer)
             }
             "FILE_ACCEPT" -> pendingAccept.remove(message.optString("id"))?.complete(true)
             "FILE_REJECT" -> {
