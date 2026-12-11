@@ -242,12 +242,29 @@ def owner_of(token):
     return str(raw) if raw is not None else None
 
 
-async def pipe_loop(conn, peer_getter):
-    """把一端收到的帧原样丢给另一端。"""
+async def pipe_loop(conn, peer_getter, tag="?"):
+    """把一端收到的帧原样丢给另一端。顺带记一笔，方便判断「没画面」到底卡在哪一段。"""
+    frames = 0
+    bytes_in = 0
+    reported = False
     while True:
         opcode, payload = await read_frame(conn)
         if opcode is None:
+            if frames:
+                log("pipe end", tag, "frames", frames, "bytes", bytes_in)
             return
+        if opcode == 0x1:
+            try:
+                head = payload.decode("utf-8", "ignore")[:140]
+            except Exception:
+                head = "?"
+            log("json", tag, head)
+        else:
+            frames += 1
+            bytes_in += len(payload)
+            if not reported:
+                reported = True
+                log("first binary", tag, len(payload))
         peer = peer_getter()
         if peer and not peer.closed:
             await peer.send(payload, opcode=opcode)
@@ -261,7 +278,7 @@ async def serve_device_token(conn, owner, device, name):
     devices[key] = entry
     log("device online", owner[:8], device[:8], name)
     try:
-        await pipe_loop(conn, lambda: entry["peer"] if entry["conn"] is not None else None)
+        await pipe_loop(conn, lambda: entry["peer"] if entry["conn"] is not None else None, "device")
     finally:
         entry["conn"] = None
         entry["seen"] = time.time()
@@ -286,7 +303,7 @@ async def serve_client_token(conn, owner, device):
     await dev.send_text(json.dumps({"t": "ready", "name": entry["name"]}))
     log("paired by account", device[:8])
     try:
-        await pipe_loop(conn, lambda: entry["conn"] if entry["peer"] is conn else None)
+        await pipe_loop(conn, lambda: entry["conn"] if entry["peer"] is conn else None, "client")
     finally:
         if entry["peer"] is conn:
             entry["peer"] = None
