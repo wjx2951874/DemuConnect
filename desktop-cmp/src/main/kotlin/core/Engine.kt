@@ -28,6 +28,8 @@ data class PeerView(
     val ip: String = "",
     val link: String = "局域网",
     val model: String = "",
+    /** local=本机配对过；account=从账号同步来的 */
+    val source: String = "local",
 )
 
 /**
@@ -671,6 +673,7 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
                 ip = info?.optString("ip").orEmpty().ifBlank { peer.lastIp },
                 link = session?.kind ?: "离线",
                 model = info?.optString("deviceModel").orEmpty(),
+                source = peer.owner,
             )
         }
         onChange()
@@ -679,6 +682,45 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
     private fun refreshNearby() {
         nearby = discovered.values.sortedBy { it.name }
         onChange()
+    }
+
+    /** 自己在云端的那条记录：别的设备靠它认识我。 */
+    fun selfCloudDevice(): CloudDevice = CloudDevice(
+        id = store.id,
+        name = store.name,
+        publicKey = store.publicKey,
+        lastIp = localAddress(),
+        lastPort = localPort,
+        pairedAt = 0L,
+        node = IrohLink.nodeId().orEmpty(),
+    )
+
+    /**
+     * 把账号下的设备并进本地配对表。
+     * 云端存了公钥，链路握手本来就靠公钥验签，所以拿到公钥就能直接连，不用再扫码配对。
+     */
+    fun importCloud(devices: List<CloudDevice>): Int {
+        var added = 0
+        devices.forEach { device ->
+            if (device.id == store.id || device.publicKey.isBlank()) return@forEach
+            val existing = store.peer(device.id)
+            val peer = PairedPeer(
+                id = device.id,
+                name = device.name.ifBlank { existing?.name ?: "账号设备" },
+                publicKey = Crypto.normalizePublic(device.publicKey),
+                lastIp = device.lastIp.ifBlank { existing?.lastIp ?: "" },
+                lastPort = if (device.lastPort > 0) device.lastPort else existing?.lastPort ?: 0,
+                node = device.node.ifBlank { existing?.node ?: "" },
+                pairedAt = if (device.pairedAt > 0) device.pairedAt else existing?.pairedAt ?: System.currentTimeMillis(),
+                // 本机亲手配对过的保持 local，其余标成来自账号
+                owner = existing?.owner?.takeIf { it != "local" } ?: "account",
+            )
+            if (existing == null) added++
+            if (peer != existing) store.upsert(peer)
+            if (links[device.id]?.alive != true) runCatching { connect(device.id) }
+        }
+        refreshPeers()
+        return added
     }
 
     fun forgetPeer(peerId: String) {

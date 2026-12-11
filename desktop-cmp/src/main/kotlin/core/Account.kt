@@ -25,6 +25,8 @@ data class CloudDevice(
     val lastIp: String,
     val lastPort: Int,
     val pairedAt: Long,
+    /** iroh 节点 id：有它才能跨网直连；老数据里可能为空 */
+    val node: String = "",
 )
 
 /**
@@ -56,6 +58,9 @@ class Account(private val store: Store, private val onChange: () -> Unit) {
         private set
 
     val loggedIn: Boolean get() = token.isNotEmpty() && user != null
+
+    /** 登录成功后触发一次，用来把同账号设备拉下来。 */
+    var onLoggedIn: (() -> Unit)? = null
 
     init {
         load()
@@ -146,6 +151,7 @@ class Account(private val store: Store, private val onChange: () -> Unit) {
             )
             persist()
             lastError = ""
+            onLoggedIn?.invoke()
             return true
         } catch (e: Exception) {
             lastError = e.message ?: "网络异常，登录失败"
@@ -194,7 +200,7 @@ class Account(private val store: Store, private val onChange: () -> Unit) {
     }
 
     /** 把本机已配对设备同步到账号，其它电脑/手机登录同一账号即可看到。 */
-    fun syncDevices(peers: List<PairedPeer>): Boolean {
+    fun syncDevices(peers: List<PairedPeer>, self: CloudDevice? = null): Boolean {
         if (!loggedIn) {
             lastError = "先登录再同步"
             onChange()
@@ -205,6 +211,20 @@ class Account(private val store: Store, private val onChange: () -> Unit) {
         onChange()
         try {
             val array = JSONArray()
+            // 先把自己登记进去：同账号的其它设备拉到这条记录，才认识我，
+            // 否则它们会按“陌生设备”拒绝我，登录即互信就不成立。
+            if (self != null) {
+                array.put(
+                    JSONObject()
+                        .put("device_id", self.id)
+                        .put("name", self.name)
+                        .put("public_key", self.publicKey)
+                        .put("last_ip", self.lastIp)
+                        .put("last_port", self.lastPort)
+                        .put("paired_at", self.pairedAt)
+                        .put("node", self.node),
+                )
+            }
             peers.forEach { peer ->
                 array.put(
                     JSONObject()
@@ -213,7 +233,8 @@ class Account(private val store: Store, private val onChange: () -> Unit) {
                         .put("public_key", peer.publicKey)
                         .put("last_ip", peer.lastIp)
                         .put("last_port", peer.lastPort)
-                        .put("paired_at", peer.pairedAt),
+                        .put("paired_at", peer.pairedAt)
+                        .put("node", peer.node),
                 )
             }
             val (code, text) = request(
@@ -318,6 +339,7 @@ class Account(private val store: Store, private val onChange: () -> Unit) {
                 lastIp = item.optString("last_ip"),
                 lastPort = item.optInt("last_port"),
                 pairedAt = item.optLong("paired_at"),
+                node = item.optString("node"),
             )
         }
         return out

@@ -103,7 +103,7 @@ private fun LoginCard(state: AppUiState) {
                     // 网络请求放后台，登录过程不冻界面
                     kotlin.concurrent.thread(isDaemon = true, name = "demu-login") {
                         if (account.login(id, pwd)) {
-                            account.syncDevices(state.engine.store.peers())
+                            account.syncDevices(state.engine.store.peers(), state.engine.selfCloudDevice())
                         }
                     }
                 },
@@ -213,7 +213,7 @@ private fun SyncCard(state: AppUiState) {
                 onClick = {
                     if (account.busy) return@Button
                     kotlin.concurrent.thread(isDaemon = true, name = "demu-sync") {
-                        account.syncDevices(state.engine.store.peers())
+                        account.syncDevices(state.engine.store.peers(), state.engine.selfCloudDevice())
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),

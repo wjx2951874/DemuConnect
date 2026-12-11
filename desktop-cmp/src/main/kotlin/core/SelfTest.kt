@@ -85,6 +85,46 @@ fun main() {
     Thread.sleep(1200)
     check("陌生设备无法接入 B", engineC.peers.firstOrNull { it.id == storeB.id }?.online != true)
 
+    // ---- 账号同步：拿到云端公钥就能直接连，不用再扫码配对 ----
+    val dirD = File(System.getProperty("java.io.tmpdir"), "demu-selftest-d").apply { deleteRecursively(); mkdirs() }
+    val storeD = Store(dirD)
+    storeD.rename("电脑 D")
+    val engineD = Engine(storeD) {}
+    engineD.start()
+    Thread.sleep(400)
+
+    val cloud = listOf(
+        CloudDevice(
+            id = storeB.id,
+            name = "电脑 B",
+            publicKey = storeB.publicKey,
+            lastIp = "127.0.0.1",
+            lastPort = engineB.port,
+            pairedAt = System.currentTimeMillis(),
+            node = engineB.irohNodeId.orEmpty(),
+        ),
+        // 云端表里可能有自己，必须跳过，否则会自己连自己
+        CloudDevice(storeD.id, "电脑 D", storeD.publicKey, "127.0.0.1", engineD.port, 0, ""),
+    )
+    val added = engineD.importCloud(cloud)
+    check("云端设备并入本地（并跳过自己）", added == 1 && storeD.peer(storeD.id) == null, "added=$added")
+    check("云端设备标记来源为账号", storeD.peer(storeB.id)?.owner == "account")
+
+    // 现实里 B 也会登录同账号并拉到 D 的记录（含 D 自己那条），双向认识才连得上
+    engineB.importCloud(
+        listOf(
+            CloudDevice(storeD.id, "电脑 D", storeD.publicKey, "127.0.0.1", engineD.port, 0, ""),
+        ),
+    )
+
+    var onlineByCloud = false
+    repeat(40) {
+        if (engineD.peers.firstOrNull { it.id == storeB.id }?.online == true) onlineByCloud = true
+        if (!onlineByCloud) Thread.sleep(150)
+    }
+    check("账号互认后无需配对即建立链路", onlineByCloud)
+
+    engineD.stop()
     engineA.stop()
     engineB.stop()
     engineC.stop()

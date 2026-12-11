@@ -65,6 +65,17 @@ private fun runApp() = application {
     val holder = remember { arrayOfNulls<AppUiState>(1) }
     val engine = remember { Engine(store) { holder[0]?.bump() } }
     val account = remember { Account(store) { holder[0]?.bump() } }
+
+    // 登录态下把同账号设备拉下来并入本地（云端有公钥，进来就能直接连，不用再配对）
+    fun pullAccountDevices() {
+        if (!account.loggedIn) return
+        thread(isDaemon = true, name = "demu-cloud-pull") {
+            val list = account.listDevices()
+            if (list.isNotEmpty()) engine.importCloud(list)
+            holder[0]?.bump()
+        }
+    }
+    account.onLoggedIn = { pullAccountDevices() }
     val ui = remember {
         AppUiState(engine, account, store.name, store.id).also {
             holder[0] = it
@@ -78,13 +89,14 @@ private fun runApp() = application {
         engine.onPaired = { peer ->
             if (account.loggedIn) {
                 thread(isDaemon = true, name = "demu-sync-pair") {
-                    account.syncDevices(store.peers())
+                    account.syncDevices(store.peers(), engine.selfCloudDevice())
                 }
             }
             holder[0]?.bump()
         }
         engine.start()
         startClipboardSync(engine)
+        pullAccountDevices()
         onDispose {
             engine.stop()
         }

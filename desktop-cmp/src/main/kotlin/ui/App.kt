@@ -229,7 +229,22 @@ private fun PeerRow(peer: core.PeerView) {
             }
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(peer.name, style = MiuixTheme.textStyles.body1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        peer.name,
+                        style = MiuixTheme.textStyles.body1,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (peer.source == "account") {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "账号",
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.primary,
+                        )
+                    }
+                }
                 Text(
                     buildString {
                         append(if (peer.online) "在线" else "离线")
