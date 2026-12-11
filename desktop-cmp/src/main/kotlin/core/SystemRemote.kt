@@ -35,6 +35,9 @@ object SysKeys {
     const val MEDIA_PREV = "media_prev"
 }
 
+/** 手机扫到的一个 Wi-Fi。 */
+data class WifiNet(val ssid: String, val saved: Boolean, val secured: Boolean)
+
 /** 手机回报的一份状态快照。字段缺失就是这台机不支持/读不到。 */
 data class SysState(
     val brightness: Int? = null,

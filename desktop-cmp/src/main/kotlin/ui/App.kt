@@ -185,6 +185,13 @@ fun App(state: AppUiState) {
     }
 
     if (state.showNearby) NearbyDialog(state)
+    if (state.showSystemPanel) {
+        SystemPanel(
+            state,
+            state.screen?.peerId ?: "preview",
+            state.screen?.peerName ?: "Redmi Note 12 Turbo",
+        )
+    }
     if (state.pairing) PairCodeDialog(state)
 }
 

@@ -158,6 +158,11 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
     private val sysStates = ConcurrentHashMap<String, SysState>()
     @Volatile var sysBusy: Boolean = false
         private set
+    /** 扫到的 Wi-Fi 与已装应用，都是短列表，直接放内存。 */
+    @Volatile var wifiList: List<WifiNet> = emptyList()
+        private set
+    @Volatile var appList: List<String> = emptyList()
+        private set
     @Volatile var sysMessage: String = ""
 
     /** 多台中继的实测延迟（"url 12ms · url 41ms"），给设置页显示用。 */
@@ -700,6 +705,36 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
                 infoCache[session.peerId] = message
                 refreshPeers()
             }
+            "SYS_WIFI" -> {
+                val array = message.optJSONArray("list")
+                val parsed = ArrayList<WifiNet>()
+                if (array != null) {
+                    for (index in 0 until array.length()) {
+                        val item = array.optJSONObject(index) ?: continue
+                        val ssid = item.optString("ssid")
+                        if (ssid.isBlank()) continue
+                        parsed.add(
+                            WifiNet(ssid, item.optBoolean("saved"), item.optBoolean("secured")),
+                        )
+                    }
+                }
+                wifiList = parsed
+                sysBusy = false
+                sysMessage = "扫到 ${parsed.size} 个网络"
+                onChange()
+            }
+            "SYS_APPS_RES" -> {
+                val array = message.optJSONArray("list")
+                val parsed = ArrayList<String>()
+                if (array != null) for (index in 0 until array.length()) {
+                    val pkg = array.optString(index)
+                    if (pkg.isNotBlank()) parsed.add(pkg)
+                }
+                appList = parsed
+                sysBusy = false
+                sysMessage = "共 ${parsed.size} 个第三方应用"
+                onChange()
+            }
             "SYS_STATE" -> {
                 val parsed = SysState.from(message)
                 sysStates[session.peerId] = parsed
@@ -781,6 +816,55 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
     }
 
     fun screenshot(peerId: String) = setSys(peerId, SysKeys.SCREENSHOT, 1)
+
+    /** 开关类统一下发，value 用 0/1，和手机端的布尔约定一致。 */
+    fun setSwitch(peerId: String, key: String, on: Boolean) =
+        setSys(peerId, key, if (on) 1 else 0)
+
+    fun setRefreshRate(peerId: String, hz: Int) = setSys(peerId, SysKeys.REFRESH_RATE, hz)
+
+    /** 向手机当前聚焦的输入框注入文字。中文走剪贴板，不在这里处理。 */
+    fun sendTextToPhone(peerId: String, text: String) {
+        if (text.isBlank()) return
+        val session = links[peerId] ?: run {
+            sysMessage = "设备没连上"
+            onChange()
+            return
+        }
+        sysBusy = true
+        val ok = session.send(
+            JSONObject().put("type", "SYS_SET").put("key", "text").put("arg", text.replace("\n", " ")).put("value", 1),
+        )
+        sysBusy = false
+        sysMessage = if (ok) "已发送 ${text.length} 个字符" else "发送失败，链路已断"
+        onChange()
+    }
+
+    fun scanWifi(peerId: String) {
+        val session = links[peerId] ?: run {
+            sysMessage = "设备没连上"
+            onChange()
+            return
+        }
+        wifiList = emptyList()
+        sysBusy = true
+        sysMessage = "正在扫描附近网络…"
+        session.send(JSONObject().put("type", "SYS_SCAN"))
+        onChange()
+    }
+
+    fun listApps(peerId: String) {
+        val session = links[peerId] ?: run {
+            sysMessage = "设备没连上"
+            onChange()
+            return
+        }
+        appList = emptyList()
+        sysBusy = true
+        sysMessage = "正在读取应用列表…"
+        session.send(JSONObject().put("type", "SYS_APPS"))
+        onChange()
+    }
 
     fun lockScreen(peerId: String) = setSys(peerId, SysKeys.LOCK, 1)
 
