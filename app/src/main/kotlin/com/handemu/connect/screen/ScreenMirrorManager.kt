@@ -345,7 +345,7 @@ class ScreenMirrorManager(
         scope.launch {
             val result = runCatching { privilege.exec("input keyevent 224", 4_000) }.getOrNull()
             _state.update {
-                it.copy(message = if (result?.ok == true) "已点亮屏幕" else "点亮失败，请稍后再试")
+                it.copy(message = if (result.getOrNull()?.ok == true) "已点亮屏幕" else "点亮失败，请稍后再试")
             }
         }
     }
