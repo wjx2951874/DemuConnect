@@ -771,6 +771,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
             onRecord = { app.system.recordScreen() },
             onKillForeground = { app.system.killForeground() },
             onRebootRecovery = { app.system.rebootRecovery() },
+            onRebootFastboot = { app.system.rebootFastboot() },
             onSendText = { app.system.sendText(it) },
             onGesture = { app.system.gesture(it) },
             onMedia = { app.system.media(it) },

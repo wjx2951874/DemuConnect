@@ -98,6 +98,7 @@ fun SystemControlSheet(
     onRecord: () -> Unit = {},
     onKillForeground: () -> Unit = {},
     onRebootRecovery: () -> Unit = {},
+    onRebootFastboot: () -> Unit = {},
     onSendText: (String) -> Unit = {},
     onGesture: (String) -> Unit = {},
     onMedia: (String) -> Unit = {},
@@ -291,6 +292,7 @@ fun SystemControlSheet(
                     onRecord = onRecord,
                     onKillForeground = onKillForeground,
                     onRebootRecovery = onRebootRecovery,
+                    onRebootFastboot = onRebootFastboot,
                     onSendText = onSendText,
                     onGesture = onGesture,
                     onMedia = onMedia,
@@ -791,6 +793,7 @@ private fun ActionTab(
     onRecord: () -> Unit = {},
     onKillForeground: () -> Unit = {},
     onRebootRecovery: () -> Unit = {},
+    onRebootFastboot: () -> Unit = {},
     onSendText: (String) -> Unit = {},
     onGesture: (String) -> Unit = {},
     onMedia: (String) -> Unit = {},
@@ -926,6 +929,7 @@ private fun ActionTab(
         onReboot = onReboot,
         onShutdown = onShutdown,
         onRecovery = onRebootRecovery,
+        onFastboot = onRebootFastboot,
         a11y = a11y,
         onA11y = onA11y,
     )
@@ -937,6 +941,7 @@ private fun DangerCard(
     onReboot: () -> Unit,
     onShutdown: () -> Unit,
     onRecovery: () -> Unit = {},
+    onFastboot: () -> Unit = {},
     a11y: Boolean? = null,
     onA11y: (Boolean) -> Unit = {},
 ) {
@@ -956,6 +961,7 @@ private fun DangerCard(
             }
             Row(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DangerButton("进 Recovery", enabled = rootReady) { confirm = "recovery" }
+                DangerButton("进 Fastboot", enabled = rootReady) { confirm = "fastboot" }
                 if (!rootReady) {
                     Text(
                         "需 Root",
@@ -969,6 +975,7 @@ private fun DangerCard(
             val label = when (confirm) {
                 "reboot" -> "重启"
                 "shutdown" -> "关机"
+                "fastboot" -> "重启到 Fastboot"
                 else -> "重启到 Recovery"
             }
             Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
@@ -984,6 +991,7 @@ private fun DangerCard(
                         when (confirm) {
                             "reboot" -> onReboot()
                             "shutdown" -> onShutdown()
+                            "fastboot" -> onFastboot()
                             else -> onRecovery()
                         }
                         confirm = null
