@@ -72,7 +72,7 @@ private class FrameGeometry(
 fun ScreenPage(state: AppUiState) {
     val session = state.screen
     if (session == null) {
-        Card(insideMargin = PaddingValues(18.dp)) {
+        Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(18.dp)) {
             Column {
                 Text("还没有在控制任何设备", style = MiuixTheme.textStyles.title4)
                 Spacer(Modifier.height(6.dp))
@@ -207,6 +207,37 @@ fun ScreenPage(state: AppUiState) {
                 state.closeScreen()
                 state.page = 0
             })
+        }
+
+        // 第二行：系统控制。这些全走控制总线发消息，不额外开流。
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(text = "音量 −", onClick = { state.engine.volumeStep(session.peerId, false) })
+            TextButton(text = "音量 +", onClick = { state.engine.volumeStep(session.peerId, true) })
+            TextButton(text = "亮 −", onClick = { state.engine.brightnessStep(session.peerId, -20) })
+            TextButton(text = "亮 +", onClick = { state.engine.brightnessStep(session.peerId, 20) })
+            TextButton(text = "截图", onClick = { state.engine.screenshot(session.peerId) })
+            TextButton(text = "锁屏", onClick = { state.engine.lockScreen(session.peerId) })
+            Spacer(Modifier.weight(1f))
+            val sys = state.engine.sysStateOf(session.peerId)
+            val hint = state.engine.sysMessage.ifBlank {
+                when {
+                    sys?.denied == true -> "对方没授权"
+                    sys?.volume != null && sys?.volumeMax != null -> "音量 ${sys.volume}/${sys.volumeMax}"
+                    sys?.brightness != null -> "亮度 ${sys.brightness}/255"
+                    else -> ""
+                }
+            }
+            if (hint.isNotBlank()) {
+                Text(
+                    hint,
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
         }
     }
 

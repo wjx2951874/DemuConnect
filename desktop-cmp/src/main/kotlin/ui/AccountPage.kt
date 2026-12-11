@@ -143,7 +143,7 @@ private fun AccountHintCard() {
 
 @Composable
 private fun ProfileCard(state: AppUiState, user: AccountUser?) {
-    Card(insideMargin = PaddingValues(18.dp)) {
+    Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier.size(52.dp).clip(CircleShape).background(MiuixTheme.colorScheme.primaryContainer),
@@ -186,7 +186,7 @@ private fun SyncCard(state: AppUiState) {
     val account = state.account
     val paired = state.peers.size
 
-    Card(insideMargin = PaddingValues(18.dp)) {
+    Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(18.dp)) {
         Column {
             Text("设备同步", style = MiuixTheme.textStyles.title4)
             Spacer(Modifier.height(6.dp))
@@ -228,7 +228,7 @@ private fun SyncCard(state: AppUiState) {
 @Composable
 private fun LogoutCard(state: AppUiState) {
     val account = state.account
-    Card(insideMargin = PaddingValues(18.dp)) {
+    Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(18.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,

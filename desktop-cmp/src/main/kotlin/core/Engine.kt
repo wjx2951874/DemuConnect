@@ -154,6 +154,12 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
 
     @Volatile var irohReady: Boolean = false
 
+    /** 最近一次系统状态（亮度/音量/网络…），按设备存。控制页读到就回填。 */
+    private val sysStates = ConcurrentHashMap<String, SysState>()
+    @Volatile var sysBusy: Boolean = false
+        private set
+    @Volatile var sysMessage: String = ""
+
     /** 多台中继的实测延迟（"url 12ms · url 41ms"），给设置页显示用。 */
     @Volatile var relayPickInfo: String = ""
         private set
@@ -694,6 +700,17 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
                 infoCache[session.peerId] = message
                 refreshPeers()
             }
+            "SYS_STATE" -> {
+                val parsed = SysState.from(message)
+                sysStates[session.peerId] = parsed
+                sysBusy = false
+                sysMessage = when {
+                    parsed.denied -> "对方没有授予系统控制权限"
+                    parsed.error != null -> parsed.error
+                    else -> ""
+                }
+                onChange()
+            }
             "CLIPBOARD_SET" -> {
                 val text = message.optString("text")
                 if (clipboardSync && text.isNotEmpty()) onClipboardReceived?.invoke(text)
@@ -715,6 +732,57 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
         .put("brand", "Windows")
         .put("sdk", 0)
         .put("node", IrohLink.nodeId().orEmpty())
+
+    // ---------------- 系统控制（走控制流，不开新流） ----------------
+
+    fun sysStateOf(peerId: String): SysState? = sysStates[peerId]
+
+    /** 拉一次完整状态。对方会回 SYS_STATE。 */
+    fun refreshSys(peerId: String) {
+        val session = links[peerId] ?: run {
+            sysMessage = "设备没连上"
+            onChange()
+            return
+        }
+        sysBusy = true
+        sysMessage = "正在读取…"
+        val ok = session.send(JSONObject().put("type", "SYS_REQ"))
+        if (!ok) {
+            sysBusy = false
+            sysMessage = "发送失败，链路已断"
+        }
+        onChange()
+    }
+
+    /** 下发一项设置，格式和手机端 SystemControlManager.send 完全一致。 */
+    fun setSys(peerId: String, key: String, value: Int) {
+        val session = links[peerId] ?: run {
+            sysMessage = "设备没连上"
+            onChange()
+            return
+        }
+        sysBusy = true
+        val ok = session.send(
+            JSONObject().put("type", "SYS_SET").put("key", key).put("value", value),
+        )
+        if (!ok) {
+            sysBusy = false
+            sysMessage = "发送失败，链路已断"
+        }
+        onChange()
+    }
+
+    fun volumeStep(peerId: String, up: Boolean) =
+        setSys(peerId, if (up) SysKeys.VOLUME_UP else SysKeys.VOLUME_DOWN, 1)
+
+    fun brightnessStep(peerId: String, delta: Int) {
+        val current = sysStates[peerId]?.brightness ?: 128
+        setSys(peerId, SysKeys.BRIGHTNESS, (current + delta).coerceIn(1, 255))
+    }
+
+    fun screenshot(peerId: String) = setSys(peerId, SysKeys.SCREENSHOT, 1)
+
+    fun lockScreen(peerId: String) = setSys(peerId, SysKeys.LOCK, 1)
 
     fun sendClipboard(text: String) {
         links.values.forEach {
