@@ -382,6 +382,23 @@ class PrivilegeManager(private val context: Context) {
         throw IllegalStateException(error)
     }
 
+    /** Shizuku 是否可用。它以 shell(uid 2000) 执行，只有这条通道能抓系统播放声音。 */
+    fun shizukuReady(): Boolean {
+        refresh()
+        return _state.value.ready(PrivilegeChannel.Shizuku)
+    }
+
+    /** 强制走 Shizuku；不可用时返回 null，由调用方降级。 */
+    fun openProcessAsShell(command: String): PrivilegedProcess? {
+        if (!shizukuReady()) return null
+        return runCatching {
+            rikka.shizuku.DemuShizukuExec.newProcess(arrayOf("sh", "-c", command)).let { process ->
+                _state.update { it.copy(active = PrivilegeChannel.Shizuku) }
+                PrivilegedProcess(process, PrivilegeChannel.Shizuku)
+            }
+        }.getOrNull()
+    }
+
     fun runCommand(command: String, timeoutMs: Long, channel: PrivilegeChannel): ExecResult {
         val process: Process = runCatching<Process> {
             when (channel) {

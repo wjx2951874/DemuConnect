@@ -583,15 +583,16 @@ class ScreenMirrorManager(
                 DLog.i(context, "ADB shell SELinux probe failed: ${probe.output}")
             }
         }
-        // 抓播放声音只有 shell 身份（uid 2000 / shell 域）被 SELinux 允许。
-        // KernelSU 的 uid 0 域下 AudioRecord 会被直接拒，表现出来就是「声音流转失败」。
-        val shellIdentity = contextRunner.isNotEmpty() || identity.output.contains("uid=2000")
+        // 系统播放声音只有 shell(uid 2000) 能抓：CAPTURE_AUDIO_OUTPUT 是签名权限，
+        // Root(uid 0) 即使能切 shell 域也拿不到，AudioRecord 会被拒——这就是
+        // 「点声音重连后仍然流转不了」的真正原因。只有 Shizuku 是真正的 shell 进程。
         val audioWanted = Build.VERSION.SDK_INT >= 30 && audioRequested()
-        val audio = audioWanted && shellIdentity
-        if (audioWanted && !shellIdentity) {
-            DLog.i(context, "audio skipped: no shell identity, id=" + identity.output.take(60))
+        val shellReady = privilege.shizukuReady()
+        val audio = audioWanted && shellReady
+        if (audioWanted && !shellReady) {
+            DLog.i(context, "audio skipped: shizuku not ready, id=" + identity.output.take(60))
             _state.update {
-                it.copy(message = "当前提权方式不允许抓声音，已改为仅画面（点声音可再试）")
+                it.copy(message = "抓系统声音需要 Shizuku（shell 身份），当前只有 Root，已改为仅画面")
             }
         }
         session.audioEnabled = audio
@@ -613,7 +614,11 @@ class ScreenMirrorManager(
             " control=true tunnel_forward=true cleanup=false power_on=true stay_awake=true " +
             "clipboard_autosync=false 2>&1"
         val command = contextRunner + serverCommand
-        val privilegedProcess = privilege.openProcess(command)
+        val privilegedProcess = if (audio) {
+            privilege.openProcessAsShell(command) ?: privilege.openProcess(command)
+        } else {
+            privilege.openProcess(command)
+        }
         session.process = privilegedProcess.process
         session.channel = privilegedProcess.channel.label
         session.sockets.forEach { runCatching { it.close() } }
