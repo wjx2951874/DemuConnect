@@ -59,11 +59,28 @@ class SystemControlManager(
         val refreshRate: Float? = null,
         /** 前台应用的包名，用来精确强停，避免误杀。 */
         val fgPkg: String? = null,
+        /** 物理分辨率，遥控手势要按比例换算成像素。 */
+        val screenW: Int = 0,
+        val screenH: Int = 0,
+        /** 当前显示密度，改 DPI 后用来回显。 */
+        val dpi: Int? = null,
+        /** 蜂窝信号原始描述，例如「-95dBm 4/5」。 */
+        val signal: String? = null,
+        val operatorName: String? = null,
+        /** 最近一次 ping 的往返毫秒。 */
+        val latencyMs: Int? = null,
+        /** 无障碍总开关。 */
+        val a11y: Boolean? = null,
+        /** 已安装的第三方应用，只在「应用」页需要时拉取。 */
+        val apps: List<AppInfo> = emptyList(),
         /** 对方设备当前真正用的提权通道（Root / Shizuku），决定哪些项能用。 */
         val channel: String = "",
         /** 对方是否有 Root：只有 Root 才能做移动数据、飞行模式这类被 shell 拦住的操作。 */
         val rootReady: Boolean = false,
     )
+
+    /** 第三方应用条目。只带包名，界面按包名显示，不猜中文名。 */
+    data class AppInfo(val pkg: String = "")
 
     /** 一条可连的 Wi-Fi。saved 表示对方已保存过（可免密直连）。 */
     data class WifiNet(
@@ -96,6 +113,20 @@ class SystemControlManager(
                 "SYS_REQ" -> scope.launch { replyState(peerId) }
                 "SYS_SET" -> scope.launch { applyRemote(peerId, message) }
                 "SYS_SCAN" -> scope.launch { replyWifi(peerId) }
+                "SYS_APPS" -> scope.launch { replyApps(peerId) }
+                "SYS_APPS_RES" -> {
+                    if (peerId == _ui.value.peerId) {
+                        val list = ArrayList<AppInfo>()
+                        val array = message.optJSONArray("list")
+                        if (array != null) {
+                            for (i in 0 until array.length()) {
+                                val pkg = array.optString(i)
+                                if (pkg.isNotBlank()) list += AppInfo(pkg)
+                            }
+                        }
+                        _ui.update { it.copy(state = it.state?.copy(apps = list)) }
+                    }
+                }
                 "SYS_WIFI" -> {
                     if (peerId == _ui.value.peerId) {
                         val list = parseWifiList(message.optJSONArray("list"))
@@ -191,6 +222,12 @@ class SystemControlManager(
         }
     }
 
+    /** 拉取对方已安装的第三方应用（只在「应用」页需要时调）。 */
+    fun loadApps() {
+        val peerId = _ui.value.peerId ?: return
+        scope.launch { pairing.sendToPeer(peerId, JSONObject().put("type", "SYS_APPS")) }
+    }
+
     /** 主动重扫 Wi-Fi：对方执行 `cmd wifi start-scan` 后再取扫描结果。 */
     fun rescanWifi() {
         val peerId = _ui.value.peerId ?: return
@@ -228,6 +265,39 @@ class SystemControlManager(
 
     /** 峰值刷新率，单位 Hz；部分机型还要求同时设 min_refresh_rate 才真的锁住。 */
     fun setRefreshRate(hz: Int) = send("rr", hz)
+
+    /** 往对方当前聚焦的输入框注入文字（仅 ASCII，中文走剪贴板）。 */
+    fun sendText(text: String) = sendArg("text", text.replace("\n", " "))
+
+    /** 手势遥控：按屏幕比例换算，不依赖本机分辨率。 */
+    fun gesture(kind: String) = send(kind, 1)
+
+    /** 媒体控制：play / pause / next / prev。 */
+    fun media(action: String) = sendArg("media", action, "已发送媒体指令")
+
+    /** 显示密度。 */
+    fun setDpi(dpi: Int) = send("dpi", dpi)
+
+    /** 恢复默认分辨率与密度。 */
+    fun resetDisplay() = send("display_reset", 1)
+
+    /** 让对方 ping 一次公共 DNS，测链路往返。 */
+    fun ping() = send("diag_ping", 1)
+
+    /** 无障碍总开关。 */
+    fun setA11y(on: Boolean) = send("a11y", if (on) 1 else 0)
+
+    /** 设置锁屏 PIN（危险，只能由本人在确认后触发）。 */
+    fun setLockPin(pin: String) = sendArg("set_pin", pin, "已尝试设置锁屏密码")
+
+    /** N 分钟后锁屏 / 静音。 */
+    fun laterLock(minutes: Int) = sendArg("later_lock", minutes.toString(), "$minutes 分钟后锁屏")
+    fun laterMute(minutes: Int) = sendArg("later_mute", minutes.toString(), "$minutes 分钟后静音")
+
+    fun appStart(pkg: String) = sendArg("app_start", pkg, "正在启动 $pkg")
+    fun appStop(pkg: String) = sendArg("app_stop", pkg, "已强停 $pkg")
+    fun appUninstall(pkg: String) = sendArg("app_uninstall", pkg, "已卸载 $pkg")
+    fun trimCaches() = send("app_trim", 1)
 
     /** 录 15 秒屏幕，存对方相册。 */
     fun recordScreen() = send("cap15", 1)
@@ -339,6 +409,11 @@ class SystemControlManager(
             "echo '#roam'; settings get global data_roaming",
             "echo '#rr'; settings get system peak_refresh_rate",
             "echo '#fgpkg'; dumpsys window 2>/dev/null | grep -m1 -o 'u0 [a-zA-Z0-9_.]*/' | head -1",
+            "echo '#size'; wm size 2>/dev/null | tail -1",
+            "echo '#dpi'; wm density 2>/dev/null | tail -1",
+            "echo '#sig'; dumpsys telephony.registry 2>/dev/null | grep -m1 -o 'mSignalStrength=SignalStrength:[^,]*'",
+            "echo '#op'; getprop gsm.sim.operator.alpha",
+            "echo '#a11y'; settings get secure accessibility_enabled",
             "echo '#volume'; cmd media_session volume --stream 3 --get 2>/dev/null || echo unknown",
             "echo '#ssid'; cmd wifi status 2>/dev/null | grep -m1 -o 'SSID: .*' || echo -",
             "echo '#ip'; ip -4 addr show wlan0 2>/dev/null | grep -m1 'inet ' || echo -",
@@ -421,6 +496,7 @@ class SystemControlManager(
         }
 
         val dataActive = mobileConnected
+        val sizeMatch = Regex("(\\d+)x(\\d+)").find(section("size").orEmpty())
 
         return SysState(
             dnd = flag("dnd") ?: false,
@@ -447,6 +523,12 @@ class SystemControlManager(
             roaming = flag("roam"),
             refreshRate = section("rr")?.toFloatOrNull(),
             fgPkg = section("fgpkg")?.substringAfter(" ", "")?.trimEnd('/')?.takeIf { it.isNotBlank() },
+            screenW = sizeMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0,
+            screenH = sizeMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0,
+            dpi = Regex("(\\d+)").find(section("dpi").orEmpty())?.value?.toIntOrNull(),
+            signal = section("sig")?.replace("mSignalStrength=SignalStrength:", "")?.trim()?.takeIf { it.isNotBlank() },
+            operatorName = section("op")?.takeIf { it.isNotBlank() },
+            a11y = flag("a11y"),
             location = section("location")?.toIntOrNull()?.let { it != 0 },
             volume = volumeMatch?.groupValues?.get(1)?.toIntOrNull(),
             volumeMax = volumeMatch?.groupValues?.get(3)?.toIntOrNull(),
@@ -467,6 +549,20 @@ class SystemControlManager(
             )
         }
         pairing.sendToPeer(peerId, JSONObject().put("type", "SYS_WIFI").put("list", array))
+    }
+
+    /** 被控端：列出第三方应用，最多 80 个，够用又不至于把消息撑爆。 */
+    private suspend fun replyApps(peerId: String) {
+        if (!pairing.isAllowed(peerId, PeerPermission.SystemControl)) return
+        val result = privilege.exec(
+            "pm list packages -3 2>/dev/null | sed 's/package://' | sort | head -80",
+            10_000,
+            preferRoot = true,
+        )
+        val array = org.json.JSONArray()
+        result.output.lines().map { it.trim() }.filter { it.isNotBlank() }
+            .forEach { array.put(it) }
+        pairing.sendToPeer(peerId, JSONObject().put("type", "SYS_APPS_RES").put("list", array))
     }
 
     /** 扫描结果 + 已保存网络。列表只用来点选，不参与任何自动连接。 */
@@ -534,6 +630,12 @@ class SystemControlManager(
             roaming = optFlag("roam"),
             refreshRate = if (message.has("rr") && !message.isNull("rr")) message.optDouble("rr").toFloat() else null,
             fgPkg = optText("fgpkg"),
+            screenW = message.optInt("sizeW", 0),
+            screenH = message.optInt("sizeH", 0),
+            dpi = if (message.has("dpi") && !message.isNull("dpi")) message.optInt("dpi") else null,
+            signal = optText("sig"),
+            operatorName = optText("op"),
+            a11y = optFlag("a11y"),
             channel = message.optString("channel"),
             rootReady = message.optBoolean("root"),
             wifiList = parseWifiList(message.optJSONArray("wifiList")),
@@ -594,6 +696,12 @@ class SystemControlManager(
                 .put("roam", state.roaming ?: JSONObject.NULL)
                 .put("rr", state.refreshRate ?: JSONObject.NULL)
                 .put("fgpkg", state.fgPkg ?: JSONObject.NULL)
+                .put("sizeW", state.screenW)
+                .put("sizeH", state.screenH)
+                .put("dpi", state.dpi ?: JSONObject.NULL)
+                .put("sig", state.signal ?: JSONObject.NULL)
+                .put("op", state.operatorName ?: JSONObject.NULL)
+                .put("a11y", state.a11y ?: JSONObject.NULL)
                 .put("channel", privilege.state.value.active?.label ?: "未提权")
                 .put("root", privilege.state.value.rootAvailable)
                 .put("wifiList", org.json.JSONArray().also { array ->
@@ -619,6 +727,10 @@ class SystemControlManager(
         val key = message.optString("key")
         val value = message.optInt("value")
         val on = value != 0
+
+        fun pkgArg(msg: JSONObject): String? = msg.optString("arg")
+            .filter { it.isLetterOrDigit() || it == '.' || it == '_' }
+            .takeIf { it.isNotBlank() }
 
         var note = ""
         val command = when (key) {
@@ -652,6 +764,37 @@ class SystemControlManager(
             "killfg" -> "pkg=\$(dumpsys window 2>/dev/null | grep -m1 -o 'u0 [a-zA-Z0-9_.]*/' | sed 's/^u0 //; s#/\$##'); " +
                 "[ -n \"\$pkg\" ] && am force-stop \"\$pkg\""
             "reboot_recovery" -> "svc power reboot recovery || reboot recovery"
+            "text" -> message.optString("arg")
+                .replace("\"", " ").replace("`", " ").replace("\$", " ").replace("\n", " ")
+                .trim().takeIf { it.isNotBlank() }?.let { "input text \"$it\"" }
+            // 手势按比例换算，本机不需要知道对方分辨率。
+            "tap_c" -> sizePrefix + "input tap \$((W/2)) \$((H/2))"
+            "long_c" -> sizePrefix + "input swipe \$((W/2)) \$((H/2)) \$((W/2)) \$((H/2)) 900"
+            "swipe_up" -> sizePrefix + "input swipe \$((W/2)) \$((H*8/10)) \$((W/2)) \$((H*2/10)) 280"
+            "swipe_down" -> sizePrefix + "input swipe \$((W/2)) \$((H*2/10)) \$((W/2)) \$((H*8/10)) 280"
+            "swipe_left" -> sizePrefix + "input swipe \$((W*8/10)) \$((H/2)) \$((W*2/10)) \$((H/2)) 280"
+            "swipe_right" -> sizePrefix + "input swipe \$((W*2/10)) \$((H/2)) \$((W*8/10)) \$((H/2)) 280"
+            "media" -> when (message.optString("arg")) {
+                "play" -> "cmd media_session dispatch play"
+                "pause" -> "cmd media_session dispatch pause"
+                "next" -> "cmd media_session dispatch next"
+                "prev" -> "cmd media_session dispatch previous"
+                else -> null
+            }
+            "dpi" -> "wm density ${value.coerceIn(200, 640)}"
+            "display_reset" -> "wm size reset; wm density reset"
+            "diag_ping" -> "ping -c 3 -W 1 223.5.5.5 2>&1 | tail -3"
+            "a11y" -> "settings put secure accessibility_enabled $value"
+            "set_pin" -> message.optString("arg").filter { it.isDigit() }.takeIf { it.length in 4..8 }
+                ?.let { "locksettings set-pin \"$it\"" }
+            "later_lock" -> message.optString("arg").toIntOrNull()?.takeIf { it in 1..600 }
+                ?.let { "(sleep ${it * 60}; input keyevent 223 &)" }
+            "later_mute" -> message.optString("arg").toIntOrNull()?.takeIf { it in 1..600 }
+                ?.let { "(sleep ${it * 60}; input keyevent 164 &)" }
+            "app_start" -> pkgArg(message)?.let { "monkey -p $it -c android.intent.category.LAUNCHER 1" }
+            "app_stop" -> pkgArg(message)?.let { "am force-stop $it" }
+            "app_uninstall" -> pkgArg(message)?.let { "pm uninstall --user 0 $it" }
+            "app_trim" -> "pm trim-caches 999G"
             // 音量没有稳定读回接口，用按键事件做相对调整，绝不猜一个绝对值写进去。
             "vol_up" -> "input keyevent 24"
             "vol_down" -> "input keyevent 25"
@@ -687,12 +830,20 @@ class SystemControlManager(
         }
         if (command == null) return
 
+        val sizePrefix =
+            "S=\$(wm size 2>/dev/null | tail -1 | sed 's/.*: //'); W=\${S%x*}; H=\${S#*x}; "
+
         val netKey = key in setOf("wifi", "data", "wifi_connect", "airplane", "bt")
         when (key) {
             "screenshot" -> note = "已在对方相册保存截图"
             "cap15" -> note = "正在录 15 秒，结束后存进对方相册"
             "killfg" -> note = "已强停对方前台应用"
             "reboot_recovery" -> note = "已发送重启到 Recovery 指令"
+            "text" -> note = "已输入到对方焦点输入框"
+            "diag_ping" -> note = "延迟：" + result.output.lines().lastOrNull { it.contains("time=") || it.contains("rtt") }.orEmpty()
+            "app_uninstall" -> note = if (result.ok) "已卸载" else "卸载失败（系统应用或已卸载）"
+            "set_pin" -> note = if (result.ok) "锁屏密码已设置" else "设置失败：${result.output.take(40)}"
+            "app_trim" -> note = "已清理各应用缓存"
             "kill_bg" -> note = "已清理对方后台进程"
             "reboot" -> note = "已发送重启指令"
             "shutdown" -> note = "已发送关机指令"
