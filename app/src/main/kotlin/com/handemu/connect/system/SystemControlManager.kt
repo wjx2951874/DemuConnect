@@ -187,25 +187,49 @@ class SystemControlManager(
 
     private fun send(key: String, value: Int) {
         val peerId = _ui.value.peerId ?: return
-        _ui.update { it.copy(busy = true, message = "") }
+        // 点下去先按期望值更新界面，不让开关「点了不动」；真实值随对方回报覆盖。
+        _ui.update {
+            it.copy(busy = true, message = "已下发，等对方确认…", state = optimistic(it.state, key, value != 0))
+        }
         scope.launch {
             val ok = pairing.sendToPeer(
                 peerId,
                 JSONObject().put("type", "SYS_SET").put("key", key).put("value", value),
             )
             if (!ok) _ui.update { it.copy(busy = false, message = "对方不在线") }
+            if (ok) {
+                // 回包丢了也不能让「同步中」永久挂着。
+                delay(6_000)
+                if (_ui.value.busy) _ui.update { it.copy(busy = false, message = "对方没有回应，稍后自动重读") }
+            }
         }
     }
 
     private fun sendArg(key: String, arg: String, note: String = "") {
         val peerId = _ui.value.peerId ?: return
-        _ui.update { it.copy(busy = true, message = note) }
+        _ui.update { it.copy(busy = true, message = note.ifBlank { "已下发，等对方确认…" }) }
         scope.launch {
             val ok = pairing.sendToPeer(
                 peerId,
                 JSONObject().put("type", "SYS_SET").put("key", key).put("arg", arg).put("value", 1),
             )
             if (!ok) _ui.update { it.copy(busy = false, message = "对方不在线") }
+        }
+    }
+
+    /** 本地先把开关拨到期望值，只影响显示，不参与任何判断。 */
+    private fun optimistic(state: SysState?, key: String, on: Boolean): SysState? {
+        state ?: return null
+        return when (key) {
+            "wifi" -> state.copy(wifi = on)
+            "data" -> state.copy(mobileData = on, dataActive = if (on) state.dataActive else false)
+            "bt" -> state.copy(bluetooth = on)
+            "airplane" -> state.copy(airplane = on)
+            "location" -> state.copy(location = on)
+            "night" -> state.copy(darkMode = on)
+            "powersave" -> state.copy(powerSave = on)
+            "rotate" -> state.copy(autoRotate = on)
+            else -> state
         }
     }
 
@@ -422,13 +446,13 @@ class SystemControlManager(
         return list
     }
 
-    private suspend fun replyState(peerId: String, note: String = "") {
+    private suspend fun replyState(peerId: String, note: String = "", preRead: SysState? = null) {
         if (!pairing.isAllowed(peerId, PeerPermission.SystemControl)) {
             DLog.i(context, "sys control denied peer=$peerId")
             pairing.sendToPeer(peerId, JSONObject().put("type", "SYS_STATE").put("denied", true))
             return
         }
-        val state = readState()
+        val state = preRead ?: readState()
         if (state == null) {
             pairing.sendToPeer(
                 peerId,
@@ -484,7 +508,6 @@ class SystemControlManager(
         val key = message.optString("key")
         val value = message.optInt("value")
         val on = value != 0
-        val before = _ui.value.state?.mobileData
 
         var note = ""
         val command = when (key) {
@@ -544,12 +567,8 @@ class SystemControlManager(
         }
         if (command == null) return
 
+        val netKey = key in setOf("wifi", "data", "wifi_connect", "airplane", "bt")
         when (key) {
-            // 网络操作要给系统一点时间，等 2 秒再读，否则回报的一定是旧值。
-            "wifi", "data", "wifi_connect", "airplane", "bt" -> {
-                if (note.isBlank()) note = "正在切换…"
-                delay(2_000)
-            }
             "screenshot" -> note = "已在对方相册保存截图"
             "kill_bg" -> note = "已清理对方后台进程"
             "reboot" -> note = "已发送重启指令"
@@ -560,13 +579,23 @@ class SystemControlManager(
         DLog.i(context, "sys set $key=$value ok=${result.ok} out=${result.output.take(80)}")
         if (!result.ok && key == "screenshot") note = "截图失败：${result.output.take(60)}"
 
+        // 网络类开关系统落地有延迟，先等一小会儿再读，但绝不为了「读准」拖住整条回包。
+        if (netKey) delay(if (key == "wifi_connect") 1_200 else 500)
+
+        val fresh = readState()
         if (key == "data") {
             // 双卡机型 svc data 只切默认卡，切完必须核对，没变就说清楚而不是假装成功。
-            val now = readState()?.mobileData
-            if (now != null && before != null && now == before) {
+            val now = fresh?.mobileData
+            if (now != null && now != on) {
                 note = "开关没有变化：这张卡可能被运营商或系统策略锁定了数据开关"
             }
         }
-        replyState(peerId, note)
+        replyState(peerId, note, fresh)
+
+        // 系统真正生效通常比命令返回晚 1~3 秒，补一次校正，界面自己纠回来。
+        if (netKey) {
+            delay(2_500)
+            replyState(peerId, note)
+        }
     }
 }
