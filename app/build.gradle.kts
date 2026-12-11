@@ -11,8 +11,8 @@ android {
         applicationId = "com.handemu.connect"
         minSdk = 24
         targetSdk = 35
-        versionCode = 101
-        versionName = "0.1.101"
+        versionCode = 102
+        versionName = "0.1.102"
     }
 
     buildFeatures {
@@ -92,6 +92,8 @@ dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // 浏览器侧唯一能 P2P 的协议；只用来传数据通道，不碰摄像头/麦克风
+    implementation("io.github.webrtc-sdk:android:125.6422.07")
 }
 
 kotlin {

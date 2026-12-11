@@ -1102,6 +1102,8 @@
   function onJson(text){
     var msg;
     try { msg = JSON.parse(text); } catch(e){ return; }
+    if (msg.t === "sig"){ onSignal(msg); return; }
+    if (msg.t === "webrtc-up"){ setConn("已连接 · P2P", "on"); return; }
     if (msg.t === "waiting"){ setConn("等待设备…", "wait"); }
     else if (msg.t === "ready"){
       if (session) session.ready = true;
@@ -1164,6 +1166,109 @@
     if (current && current.code) return proto + "//" + location.host + "/ws?role=client&code=" + encodeURIComponent(current.code);
     return proto + "//" + location.host + "/ws?role=client&device=" + encodeURIComponent(current.device_id) +
       "&token=" + encodeURIComponent(token);
+  }
+
+  /* ------------------------------------------------------------------
+     P2P：手机做 offerer，浏览器做 answerer，信令走现成的 WebSocket。
+     协商失败或浏览器不支持，就安静地留在中继，画面不会断。
+     数据通道里是切片后的 [序号4B][片序2B][片数2B][数据]。
+  ------------------------------------------------------------------ */
+  var rtcPc = null, rtcDc = null, rtcParts = {};
+
+  function sendSig(obj){
+    obj.t = "sig";
+    if (session && session.ws && session.ws.readyState === 1){
+      session.ws.send(JSON.stringify(obj));
+    }
+  }
+
+  function closeRtc(){
+    if (rtcDc){ try { rtcDc.close(); } catch(e){} }
+    if (rtcPc){ try { rtcPc.close(); } catch(e){} }
+    rtcDc = null; rtcPc = null; rtcParts = {};
+  }
+
+  function onSignal(msg){
+    if (msg.kind === "offer"){ startRtc(msg.sdp); }
+    else if (msg.kind === "ice"){
+      if (rtcPc && rtcPc.remoteDescription){
+        try {
+          rtcPc.addIceCandidate({candidate: msg.candidate, sdpMid: msg.sdpMid, sdpMLineIndex: msg.sdpMLineIndex});
+        } catch(e){}
+      }
+    }
+  }
+
+  function startRtc(sdp){
+    if (typeof RTCPeerConnection === "undefined"){ sendSig({kind:"abort"}); return; }
+    closeRtc();
+    try {
+      rtcPc = new RTCPeerConnection({
+        iceServers: [
+          {urls: "stun:stun.cloudflare.com:3478"},
+          {urls: "stun:stun.l.google.com:19302"}
+        ]
+      });
+    } catch(e){ sendSig({kind:"abort"}); return; }
+
+    rtcPc.onicecandidate = function(e){
+      if (e.candidate){
+        sendSig({kind:"ice", candidate: e.candidate.candidate, sdpMid: e.candidate.sdpMid, sdpMLineIndex: e.candidate.sdpMLineIndex});
+      }
+    };
+    rtcPc.ondatachannel = function(e){ bindDc(e.channel); };
+    rtcPc.onconnectionstatechange = function(){
+      if (!rtcPc) return;
+      var st = rtcPc.connectionState;
+      if (st === "failed" || st === "closed"){
+        logEvent("warn", "P2P 连接失败，回到中继");
+        closeRtc();
+        $("sbLink").textContent = "中继中转";
+      }
+    };
+
+    rtcPc.setRemoteDescription({type: "offer", sdp: sdp})
+      .then(function(){ return rtcPc.createAnswer(); })
+      .then(function(answer){ return rtcPc.setLocalDescription(answer); })
+      .then(function(){
+        sendSig({kind: "answer", sdp: rtcPc.localDescription.sdp});
+        logEvent("", "已回复 P2P 协商，等待通道建立");
+      })
+      .catch(function(err){
+        logEvent("err", "P2P 协商失败：" + err.message);
+        sendSig({kind: "abort"});
+        closeRtc();
+      });
+  }
+
+  function bindDc(dc){
+    rtcDc = dc;
+    dc.binaryType = "arraybuffer";
+    dc.onopen = function(){
+      $("sbLink").textContent = "P2P 直连";
+      $("inLink").textContent = "P2P 直连";
+      logEvent("ok", "P2P 通道已建立，画面不再经过服务器");
+    };
+    dc.onclose = function(){
+      logEvent("warn", "P2P 通道关闭，回到中继");
+      $("sbLink").textContent = "中继中转";
+    };
+    dc.onmessage = function(ev){
+      var view = new DataView(ev.data);
+      var id = view.getUint32(0), idx = view.getUint16(4), total = view.getUint16(6);
+      var body = new Uint8Array(ev.data, 8);
+      var entry = rtcParts[id];
+      if (!entry){ entry = rtcParts[id] = {parts: new Array(total), got: 0, total: total}; }
+      if (!entry.parts[idx]){ entry.parts[idx] = body.slice(); entry.got++; }
+      if (entry.got === total){
+        delete rtcParts[id];
+        var size = 0, i;
+        for (i = 0; i < total; i++) size += entry.parts[i].length;
+        var merged = new Uint8Array(size), off = 0;
+        for (i = 0; i < total; i++){ merged.set(entry.parts[i], off); off += entry.parts[i].length; }
+        onBinary(merged.buffer);
+      }
+    };
   }
 
   function connect(){
@@ -1262,6 +1367,7 @@
 
   function stopSession(silent){
     manualStop = true;
+    closeRtc();
     clearTimeout(reconnectTimer);
     if (session){
       var s = session;
