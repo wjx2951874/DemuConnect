@@ -62,6 +62,7 @@ import com.handemu.connect.privilege.PrivilegeChannel
 import com.handemu.connect.privilege.PrivilegeManager
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -346,9 +347,15 @@ fun OnboardingScreen(
                                         "${item.desc}\n${item.manualHint}"
                                     },
                                     summaryColor = if (failed) {
-                                        MiuixTheme.colorScheme.error
+                                        BasicComponentDefaults.summaryColor(
+                                            color = MiuixTheme.colorScheme.error,
+                                            disabledColor = MiuixTheme.colorScheme.error,
+                                        )
                                     } else {
-                                        MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                        BasicComponentDefaults.summaryColor(
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                            disabledColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        )
                                     },
                                     endActions = {
                                         when {
