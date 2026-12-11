@@ -3,7 +3,7 @@
 # 用法：CLOUDFLARE_API_TOKEN=xxx ./scripts/publish_update.sh <apk> <versionCode> <versionName> "<更新说明>"
 set -euo pipefail
 APK="${1:?apk path}"; VC="${2:?versionCode}"; VN="${3:?versionName}"; NOTES="${4:-}"
-ACC="***ACCOUNT_ID***"
+ACC="${CLOUDFLARE_ACCOUNT_ID:-f7ef343bb134c6856c799e81d43ca14d}"
 BUCKET="handemu-app-releases"
 : "${CLOUDFLARE_API_TOKEN:?need CLOUDFLARE_API_TOKEN}"
 
@@ -14,7 +14,7 @@ URL="https://dl.handemu.com/connect/${NAME}"
 FB="https://pub-0d14ad5292154fe3b7beebfdf38d72f4.r2.dev/connect/${NAME}"
 
 echo "upload apk: $NAME ($SIZE bytes)"
-curl -sS -X PUT \
+curl -sS --fail-with-body -X PUT \
   -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
   -H 'Content-Type: application/vnd.android.package-archive' \
   --data-binary @"$APK" \
@@ -35,7 +35,7 @@ JSON=$(cat <<EOF
 EOF
 )
 echo "upload latest.json"
-printf '%s' "$JSON" | curl -sS -X PUT \
+printf '%s' "$JSON" | curl -sS --fail-with-body -X PUT \
   -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
   -H 'Content-Type: application/json' \
   --data-binary @- \
