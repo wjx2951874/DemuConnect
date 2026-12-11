@@ -534,7 +534,7 @@ class ScreenMirrorManager(
         val id = message.optString("id")
         val newSource = SourceSession(id, peerId, (System.nanoTime() and 0x7fffffff).toInt())
         newSource.peerWantsAudio = message.optBoolean("audio", true)
-        newSource.peerAudioCodec = message.optString("audio_codec", "opus").ifBlank { "opus" }
+        newSource.peerAudioCodec = message.optString("audio_codec", "raw").ifBlank { "raw" }
         source = newSource
         _state.update {
             it.copy(sharingPeerId = peerId, sharingActive = true, sharingMessage = "正在启动屏幕共享…")
@@ -1147,16 +1147,23 @@ class ScreenMirrorManager(
             prefs.getBoolean("audio_requested", true)
         }.getOrDefault(true)
 
-    /** 音频编码偏好：opus 省带宽，raw 兼容优先；解码失败自动降级一次。 */
+    /**
+     * 音频编码偏好。
+     *
+     * 默认 raw（PCM 直通）：早期能正常出声的版本走的就是这条路，接收端直接用 AudioTrack 播，
+     * 不经过 MediaCodec。Opus 虽然省带宽，但解码头（csd / 12 字节包）在不同 ROM 上很容易
+     * 炸成「queueInputBuffer ... state: Released」，用户看到的就是一直“声音未接通”。
+     * 键名换成 v2，避免老版本已经写坏的 opus 偏好继续生效。
+     */
     private fun audioCodecPref(): String = runCatching {
         context.getSharedPreferences("demu_screen", Context.MODE_PRIVATE)
-            .getString("audio_codec", "opus") ?: "opus"
-    }.getOrDefault("opus")
+            .getString("audio_codec_v2", "raw") ?: "raw"
+    }.getOrDefault("raw")
 
     private fun setAudioCodec(value: String) {
         runCatching {
             context.getSharedPreferences("demu_screen", Context.MODE_PRIVATE)
-                .edit().putString("audio_codec", value).apply()
+                .edit().putString("audio_codec_v2", value).apply()
         }
     }
 
@@ -1214,7 +1221,7 @@ class ScreenMirrorManager(
         /** 观看端这一次明确要声音；老版本不带这个字段，按要处理。 */
         @Volatile var peerWantsAudio: Boolean = true
         /** 观看端希望的音频编码：opus / raw。raw 是早期版本能出声的那套。 */
-        @Volatile var peerAudioCodec: String = "opus"
+        @Volatile var peerAudioCodec: String = "raw"
         /** 没抓声音时给观看端的明确原因，别让它干猜。 */
         @Volatile var audioNote: String = ""
         @Volatile var inputPermissionReported: Boolean = false
