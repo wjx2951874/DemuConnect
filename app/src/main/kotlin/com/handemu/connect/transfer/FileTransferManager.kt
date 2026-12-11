@@ -261,7 +261,7 @@ class FileTransferManager(
                     val already = incoming?.part?.takeIf { it.exists() }?.length() ?: 0L
                     val offset = if (already in 1 until expected) already else 0L
                     streamSessions[id] = StreamSession(token, streams, expected, offset)
-                    sendToPeer(
+                    pairing.sendToPeer(
                         peerId,
                         JSONObject().put("type", "FILE_RESUME").put("id", id).put("received", offset),
                     )
