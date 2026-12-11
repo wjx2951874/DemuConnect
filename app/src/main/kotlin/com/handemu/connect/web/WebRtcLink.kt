@@ -1,6 +1,8 @@
 package com.handemu.connect.web
 
 import android.content.Context
+import android.os.Handler
+import android.os.HandlerThread
 import com.handemu.connect.DLog
 import org.json.JSONObject
 import org.webrtc.DataChannel
@@ -57,7 +59,14 @@ class WebRtcLink(
     private val factory: PeerConnectionFactory by lazy {
         PeerConnectionFactory.builder().createPeerConnectionFactory()
     }
+    // libwebrtc 的 PeerConnection 必须在有 Looper 的线程上创建/销毁，
+    // OkHttp 回调线程没有 Looper，直接在里面建会静默失败（表现为「没画面」）。
+    private val thread = HandlerThread("demu-rtc").apply { start() }
+    private val handler = Handler(thread.looper)
+
+    @Volatile
     private var pc: PeerConnection? = null
+    @Volatile
     private var channel: DataChannel? = null
     private val frameId = AtomicInteger(0)
 
@@ -68,7 +77,11 @@ class WebRtcLink(
     /** 浏览器发来的 offer 直接忽略：连接永远由手机发起，省掉两条路径互相打架。 */
     fun start() {
         ensureInit(context)
-        close()
+        handler.post { startInternal() }
+    }
+
+    private fun startInternal() {
+        closeInternal()
         val config = PeerConnection.RTCConfiguration(
             listOf(
                 PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer(),
@@ -113,16 +126,18 @@ class WebRtcLink(
     }
 
     fun onAnswer(sdp: String) {
-        pc?.setRemoteDescription(noopSdp, SessionDescription(SessionDescription.Type.ANSWER, sdp))
+        handler.post {
+            pc?.setRemoteDescription(noopSdp, SessionDescription(SessionDescription.Type.ANSWER, sdp))
+        }
     }
 
     fun onRemoteCandidate(json: JSONObject) {
-        val candidate = IceCandidate(
-            json.optString("sdpMid").ifBlank { "0" },
-            json.optInt("sdpMLineIndex", 0),
-            json.optString("candidate"),
-        )
-        pc?.addIceCandidate(candidate)
+        val mid = json.optString("sdpMid").ifBlank { "0" }
+        val index = json.optInt("sdpMLineIndex", 0)
+        val line = json.optString("candidate")
+        handler.post {
+            pc?.addIceCandidate(IceCandidate(mid, index, line))
+        }
     }
 
     fun send(frame: ByteArray) {
@@ -148,6 +163,10 @@ class WebRtcLink(
     }
 
     fun close() {
+        handler.post { closeInternal() }
+    }
+
+    private fun closeInternal() {
         isOpen = false
         runCatching { channel?.close() }
         runCatching { channel?.unregisterObserver() }

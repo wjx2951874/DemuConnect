@@ -1,6 +1,12 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
+<script>
+  /* 在渲染前决定首屏：有令牌就直接进控制台，别再闪一下登录页 */
+  try {
+    if (localStorage.getItem("demu_console_token")) document.documentElement.className = "has-token";
+  } catch (e) {}
+</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DemuConnect 控制台</title>
@@ -13,6 +19,8 @@
   }
   *{box-sizing:border-box}
   html,body{height:100%}
+  html.has-token #login{display:none}
+  html.has-token #app{display:flex}
   body{margin:0;background:var(--bg);color:var(--ink);
     font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;
     font-size:13.5px;-webkit-font-smoothing:antialiased}
