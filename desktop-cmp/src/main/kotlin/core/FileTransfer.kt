@@ -36,6 +36,12 @@ class FileTransferCenter(
     val downloadDir: File = System.getProperty("demu.download.dir")?.takeIf { it.isNotBlank() }?.let(::File)
         ?: File(System.getProperty("user.home"), "Downloads${File.separator}DemuConnect")
 
+    /** 一份传输完成时回调一次，通知中心靠它推「收到文件」。 */
+    @Volatile
+    var onFinished: ((LocalTransfer) -> Unit)? = null
+
+    private val finishedNotified = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     /** 最近一次发送实际用的续传起点，自测和诊断用。 */
     @Volatile
     var lastResumeOffset: Long = 0
@@ -647,6 +653,9 @@ class FileTransferCenter(
         val exists = transfers.any { it.id == id }
         if (!exists) return
         transfers = transfers.map { if (it.id == id) block(it) else it }
+        transfers.firstOrNull { it.id == id && it.status == LocalTransfer.Status.DONE }?.let { done ->
+            if (finishedNotified.add(id)) onFinished?.invoke(done)
+        }
         onChange()
     }
 

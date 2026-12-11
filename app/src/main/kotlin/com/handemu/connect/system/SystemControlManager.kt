@@ -894,6 +894,9 @@ class SystemControlManager(
                 "screencap -p \"\$shot\" && " +
                 "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d \"file://\$shot\""
             "kill_bg" -> "am kill-all"
+            // 通知点开要用：把对应 App 精确拉到前台，镜像再跟上去。复用上面的 launch()，
+            // 它先 resolve-activity 再 am start，不会像 monkey 那样顺手注入一下点击。
+            "open_app" -> launch(pkgArg(message) ?: "")
             "wifi_connect" -> {
                 val json = runCatching { JSONObject(message.optString("arg")) }.getOrNull()
                 val ssid = json?.optString("ssid").orEmpty().replace("\"", "")

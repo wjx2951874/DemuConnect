@@ -956,6 +956,17 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
     fun setRefreshRate(peerId: String, hz: Int) = setSys(peerId, SysKeys.REFRESH_RATE, hz)
 
     /** 向手机当前聚焦的输入框注入文字。中文走剪贴板，不在这里处理。 */
+    /**
+     * 带参数的系统指令：notification_click（点开对方那条通知）、open_app（拉起应用）。
+     * 都是手机端已有的能力，桌面这边之前没调用过。
+     */
+    fun sendSysArg(peerId: String, key: String, arg: String, pkg: String = ""): Boolean {
+        val session = links[peerId] ?: return false
+        val payload = JSONObject().put("type", "SYS_SET").put("key", key).put("arg", arg).put("value", 1)
+        if (pkg.isNotBlank()) payload.put("pkg", pkg)
+        return session.send(payload)
+    }
+
     fun sendTextToPhone(peerId: String, text: String) {
         if (text.isBlank()) return
         val session = links[peerId] ?: run {

@@ -22,6 +22,20 @@ object TraySupport {
     /** Windows 用注册表 Run 键，Linux 用 XDG autostart，都不需要管理员权限。 */
     const val APP_KEY = "DemuConnect"
 
+    /** 气球被点时要做什么；Windows 上托盘气球就是通知中心里的那条。 */
+    @Volatile
+    private var balloonAction: (() -> Unit)? = null
+
+    /**
+     * 弹一条系统通知。Windows 10/11 会进通知中心，点一下回到 [onClick]。
+     * 没有托盘（headless / 无桌面环境）就安静地什么都不做。
+     */
+    fun balloon(icon: TrayIcon?, title: String, body: String, onClick: () -> Unit) {
+        icon ?: return
+        balloonAction = onClick
+        runCatching { icon.displayMessage(title, body, TrayIcon.MessageType.NONE) }
+    }
+
     fun install(onShow: () -> Unit, onExit: () -> Unit): TrayIcon? = runCatching {
         if (!SystemTray.isSupported()) return null
         val tray = SystemTray.getSystemTray()
@@ -31,7 +45,12 @@ object TraySupport {
             add(MenuItem("退出").apply { addActionListener { onExit() } })
         })
         icon.isImageAutoSize = true
-        icon.addActionListener { onShow() }
+        // 点气泡和点图标都会走到这里；有未读通知时优先执行通知动作。
+        icon.addActionListener {
+            val action = balloonAction
+            balloonAction = null
+            if (action != null) action() else onShow()
+        }
         tray.add(icon)
         icon
     }.getOrNull()

@@ -309,6 +309,51 @@ fun main() {
     val tampered = sealed.copy(ciphertext = sealed.ciphertext.dropLast(4) + "AAAA")
     check("篡改密文被签名拦住", runCatching { mcB.testOpen(tampered, selfA) }.isFailure)
 
+    // ---- 通知中心：开关必须真的拦住，不能只是界面上的装饰 ----
+    val noticeDir = File(System.getProperty("java.io.tmpdir"), "demu-selftest-notice").apply {
+        deleteRecursively()
+        mkdirs()
+    }
+    val noticeStore = Store(noticeDir)
+    var pushed = 0
+    val noticeCenter = NoticeCenter(noticeStore) {}
+    noticeCenter.onPushToPhone = { pushed++ }
+
+    fun phoneNotice(id: String, kind: FlowKind = FlowKind.APP_NOTIFICATION) = FlowMessage(
+        id = id,
+        kind = kind,
+        sourceDeviceId = "phone-1",
+        sourceName = "小米 15",
+        occurredAt = System.currentTimeMillis(),
+        title = "家明",
+        body = "晚上回来吃饭吗",
+        appPackage = "com.tencent.mm",
+        notificationKey = "key-$id",
+    )
+
+    noticeCenter.ingestPhone(phoneNotice("n1"))
+    check("手机通知进入通知中心", noticeCenter.items.size == 1 && noticeCenter.items.first().app == "com.tencent.mm")
+    noticeCenter.ingestPhone(phoneNotice("n1"))
+    check("同一条通知不会重复入库", noticeCenter.items.size == 1)
+    noticeCenter.ingestPhone(phoneNotice("n2", FlowKind.USER_TEXT))
+    check("普通文本不进通知中心", noticeCenter.items.size == 1)
+
+    noticeCenter.setPhoneToPc(false)
+    noticeCenter.ingestPhone(phoneNotice("n3"))
+    check("关掉手机通知后确实不再收", noticeCenter.items.size == 1)
+    noticeCenter.setPhoneToPc(true)
+
+    val beforePush = pushed
+    noticeCenter.setPcToPhone(false)
+    noticeCenter.notifyDesktop("Demu 互联", "文件已送达", "宿舍记录本_12月.pdf")
+    check("关掉电脑通知后不推手机", pushed == beforePush && noticeCenter.items.size == 2)
+    noticeCenter.setPcToPhone(true)
+    noticeCenter.notifyDesktop("Demu 互联", "收到文件", "IMG_20261212.jpg")
+    check("开着的时候电脑事件推回手机", pushed == beforePush + 1)
+
+    val reread = NoticeCenter(noticeStore) {}
+    check("通知与开关都能持久化", reread.items.size == 3 && reread.phoneToPc && reread.pcToPhone)
+
     // 账号中心是外部依赖，默认不跑；设 DEMU_ONLINE_TEST=1 时验证错误分支
     if (System.getenv("DEMU_ONLINE_TEST") == "1") {
         val account = Account(storeC) {}

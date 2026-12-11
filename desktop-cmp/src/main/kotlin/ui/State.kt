@@ -20,6 +20,7 @@ class AppUiState(
     val engine: Engine,
     val account: Account,
     val messages: core.MessageCenter,
+    val notices: core.NoticeCenter,
     val localName: String,
     val localId: String,
 ) {
@@ -29,6 +30,9 @@ class AppUiState(
 
     /** 流转页顶部的一句提示（没有在线设备、拖了文件夹之类）。 */
     var flowNotice by mutableStateOf("")
+
+    /** 由窗口层挂上：把主界面从托盘叫回来。 */
+    var showWindow: (() -> Unit)? = null
 
     var revision by mutableStateOf(0)
         private set
@@ -119,6 +123,35 @@ class AppUiState(
     }
 
     fun bump() { revision++ }
+
+    /**
+     * 点一条通知：先把窗口调出来，再让手机自己点开那条通知（系统带着原始参数跳到对应会话页），
+     * 最后把画面拉过来。关掉「自动镜像」时就只定位到设备，不动手机。
+     */
+    fun openNotice(notice: core.DeskNotice) {
+        showWindow?.invoke()
+        val peer = engine.peers.firstOrNull { it.id == notice.deviceId && it.online }
+            ?: engine.peers.firstOrNull { it.online }
+        if (peer == null) {
+            page = 0
+            flowNotice = "这条通知来自 ${notice.deviceName.ifBlank { "手机" }}，但那台设备现在不在线"
+            return
+        }
+        if (!notices.autoMirror) {
+            page = 0
+            selectedPeerId = peer.id
+            return
+        }
+        when {
+            // 优先让手机自己点：PendingIntent 里带着原会话参数，比我们猜一个包名准得多。
+            notice.notificationKey.isNotBlank() ->
+                engine.sendSysArg(peer.id, "notification_click", notice.notificationKey, notice.packageName)
+            notice.packageName.isNotBlank() ->
+                engine.sendSysArg(peer.id, "open_app", notice.packageName)
+        }
+        selectedPeerId = peer.id
+        startScreen(peer)
+    }
 
     /** 拖文件时如果没有显式选设备，就发给第一个在线的。 */
     fun targetPeerId(): String? =

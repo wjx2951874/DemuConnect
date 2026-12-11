@@ -72,6 +72,7 @@ private fun runApp(startInTray: Boolean = false) = application {
     val engine = remember { Engine(store) { holder[0]?.bump() } }
     val account = remember { Account(store) { holder[0]?.bump() } }
     val messages = remember { core.MessageCenter(store, account) { holder[0]?.bump() } }
+    val notices = remember { core.NoticeCenter(store) { holder[0]?.bump() } }
 
     // 登录态下把同账号设备拉下来并入本地（云端有公钥，进来就能直接连，不用再配对）
     fun pullAccountDevices() {
@@ -84,9 +85,10 @@ private fun runApp(startInTray: Boolean = false) = application {
     }
     account.onLoggedIn = { pullAccountDevices(); messages.refresh() }
     val ui = remember {
-        AppUiState(engine, account, messages, store.name, store.id).also {
+        AppUiState(engine, account, messages, notices, store.name, store.id).also {
             holder[0] = it
             System.getenv("DEMU_SHOT_PAGE")?.toIntOrNull()?.let { p -> it.page = p }
+            System.getenv("DEMU_SHOT_TAB")?.toIntOrNull()?.let { t -> it.flowTab = t }
             if (System.getenv("DEMU_SHOT_NEARBY") == "1") it.showNearby = true
         }
     }
@@ -127,6 +129,38 @@ private fun runApp(startInTray: Boolean = false) = application {
             onExit = { exitApplication() },
         )
     }
+    // 通知双向接线：手机来的落进通知中心并弹系统气泡，电脑这边的事件按开关推回手机。
+    DisposableEffect(trayIcon) {
+        messages.onMessageReceived = { message -> notices.ingestPhone(message) }
+        notices.onPushToPhone = { notice ->
+            thread(isDaemon = true, name = "demu-notice-push") {
+                messages.sendNotification(notice.app, notice.title, notice.body)
+            }
+        }
+        notices.onBalloon = { notice ->
+            val title = listOf(notice.app, notice.deviceName).filter { it.isNotBlank() }.joinToString(" · ")
+            val body = listOf(notice.title, notice.body).filter { it.isNotBlank() }.joinToString("\n")
+            TraySupport.balloon(trayIcon, title.ifBlank { "Demu 互联" }, body) { notices.open(notice) }
+        }
+        notices.onOpen = { notice -> holder[0]?.openNotice(notice) }
+        holder[0]?.showWindow = {
+            windowRef[0]?.let {
+                it.isVisible = true
+                it.toFront()
+                it.requestFocus()
+            }
+        }
+        // 文件传完也回到通知中心：接收方尤其需要知道东西落在哪。
+        engine.files.onFinished = { transfer ->
+            notices.notifyDesktop(
+                "Demu 互联",
+                if (transfer.direction == core.LocalTransfer.Direction.RECEIVE) "收到文件" else "文件已送达",
+                transfer.name,
+            )
+        }
+        onDispose { }
+    }
+
     DisposableEffect(Unit) {
         // 只负责在退出时摘掉托盘图标，否则任务栏会留一个幽灵图标
         onDispose {

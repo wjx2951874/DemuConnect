@@ -113,6 +113,10 @@ class MessageCenter(
     @Volatile var lastSyncAt: Long = 0
         private set
 
+    /** 收到一条新消息（不是历史补拉重复的）时回调，通知中心靠它落库。 */
+    @Volatile
+    var onMessageReceived: ((FlowMessage) -> Unit)? = null
+
     private val file = File(store.home, "messages.json")
     private val keys = linkedMapOf<Int, ByteArray>()
     private var keyVersion = 1
@@ -436,6 +440,7 @@ class MessageCenter(
         messages = (messages.filterNot { it.id == item.id } + item).sortedByDescending { it.occurredAt }
         persist()
         onChange()
+        onMessageReceived?.invoke(item)
     }
 
     private fun open(event: CipherEvent, source: SyncDevice): JSONObject {
@@ -478,6 +483,49 @@ class MessageCenter(
             sourceName = deviceName,
             occurredAt = event.createdAt,
             body = clean,
+            own = true,
+        )
+        messages = (messages.filterNot { it.id == item.id } + item).sortedByDescending { it.occurredAt }
+        persist()
+        lastError = ""
+        onChange()
+        return true
+    }
+
+    /**
+     * 把电脑这边的一条通知推给手机（电脑 → 手机方向）。
+     * 走账户通道，手机端按 APP_NOTIFICATION 处理，会出现在系统通知栏里。
+     */
+    fun sendNotification(app: String, title: String, body: String): Boolean {
+        val key = groupKey()
+        if (key == null) {
+            lastError = "还没拿到账户同步密钥，手机端先同步一次"
+            onChange()
+            return false
+        }
+        val payload = JSONObject()
+            .put("type", FlowKind.APP_NOTIFICATION.name)
+            .put("packageName", "com.handemu.connect")
+            .put("appName", app.ifBlank { "Demu 电脑" })
+            .put("title", title.take(200))
+            .put("body", body.take(2000))
+            .put("notificationKey", "demu-pc-${UUID.randomUUID()}")
+        val event = seal(payload)
+        val (code, _) = account.api("/api/sync/events", "POST", event.toJson().toString())
+        if (code !in 200..299) {
+            lastError = "推送电脑通知失败（HTTP $code）"
+            onChange()
+            return false
+        }
+        val item = FlowMessage(
+            id = event.eventId,
+            kind = FlowKind.APP_NOTIFICATION,
+            sourceDeviceId = deviceId,
+            sourceName = deviceName,
+            occurredAt = event.createdAt,
+            title = title,
+            body = body,
+            appPackage = "com.handemu.connect",
             own = true,
         )
         messages = (messages.filterNot { it.id == item.id } + item).sortedByDescending { it.occurredAt }

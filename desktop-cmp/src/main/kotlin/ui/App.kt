@@ -92,7 +92,7 @@ fun App(state: AppUiState) {
                 selected = state.page == 1,
                 onClick = { state.page = 1 },
                 icon = MiuixIcons.Symbol.Send.toImageVector(),
-                label = "流转",
+                label = if (state.notices.unread > 0) "流转 · ${state.notices.unread}" else "流转",
             )
             // 控制页只在有会话时出现：没连设备时不占导航位。
             if (state.screen != null) {
@@ -432,7 +432,81 @@ internal fun EmptyCard(title: String, summary: String) {
  */
 private fun androidx.compose.foundation.lazy.LazyListScope.flowPage(state: AppUiState) {
     item { FlowTabs(state) }
-    if (state.flowTab == 0) transfersPage(state) else messagesPage(state)
+    when (state.flowTab) {
+        0 -> transfersPage(state)
+        1 -> messagesPage(state)
+        else -> noticesPage(state)
+    }
+}
+
+/** 通知页：手机通知和电脑事件都在这里，点一条就跳到那台手机。 */
+private fun androidx.compose.foundation.lazy.LazyListScope.noticesPage(state: AppUiState) {
+    val center = state.notices
+    if (!center.phoneToPc) {
+        item { EmptyCard("手机通知同步已关闭", "到「设置 → 通知」里打开「手机通知到电脑」") }
+        return
+    }
+    if (center.items.isEmpty()) {
+        item { EmptyCard("还没有通知", "手机上的通知会出现在这里，点一条就能直接看那台手机") }
+        return
+    }
+    item {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SectionLabel("${center.items.size} 条通知")
+            Spacer(Modifier.weight(1f))
+            TextButton(text = "全部已读", onClick = { center.markAllRead() })
+            Spacer(Modifier.width(8.dp))
+            TextButton(text = "清空", onClick = { center.clear() })
+            Spacer(Modifier.width(10.dp))
+        }
+    }
+    items(center.items) { notice -> NoticeRow(notice, state) }
+}
+
+@Composable
+private fun NoticeRow(notice: core.DeskNotice, state: AppUiState) {
+    Card(insideMargin = PaddingValues(16.dp), modifier = Modifier.clickable {
+        state.notices.open(notice)
+    }) {
+        Row(verticalAlignment = Alignment.Top) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        notice.app.ifBlank { "通知" },
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.primary,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        clock(notice.at),
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(notice.title.ifBlank { "（无标题）" }, style = MiuixTheme.textStyles.body1, maxLines = 2)
+                if (notice.body.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        notice.body,
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 3,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (notice.fromPhone) "来自 ${notice.deviceName.ifBlank { "手机" }} · 点开直接看画面"
+                    else "电脑事件",
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Text("打开", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.primary)
+        }
+    }
 }
 
 @Composable
@@ -440,6 +514,8 @@ private fun FlowTabs(state: AppUiState) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 2.dp)) {
         FlowTab("文件", state.flowTab == 0) { state.flowTab = 0 }
         FlowTab("消息", state.flowTab == 1) { state.flowTab = 1 }
+        val unread = state.notices.unread
+        FlowTab(if (unread > 0) "通知 $unread" else "通知", state.flowTab == 2) { state.flowTab = 2 }
     }
 }
 
@@ -632,6 +708,27 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsPage(state: A
         Card(insideMargin = PaddingValues(6.dp)) {
             SettingRow("设备名称", state.localName)
             SettingRow("设备 ID", state.localId, last = true)
+        }
+    }
+    item { SectionLabel("通知") }
+    item {
+        Card(insideMargin = PaddingValues(6.dp)) {
+            SwitchRow(
+                "手机通知到电脑",
+                "手机上收到的通知弹到这个电脑的通知中心，点一下就能看画面",
+                state.notices.phoneToPc,
+            ) { state.notices.setPhoneToPc(it) }
+            SwitchRow(
+                "电脑通知到手机",
+                "传输完成、设备上线这类事件推到手机通知栏",
+                state.notices.pcToPhone,
+            ) { state.notices.setPcToPhone(it) }
+            SwitchRow(
+                "点通知自动镜像",
+                "顺手把对应应用打开并拉画面；关掉就只定位到设备",
+                state.notices.autoMirror,
+                last = true,
+            ) { state.notices.setAutoMirror(it) }
         }
     }
     item { SectionLabel("接收") }
