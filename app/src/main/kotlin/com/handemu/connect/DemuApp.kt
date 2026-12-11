@@ -40,6 +40,8 @@ class DemuApp : Application() {
         private set
     lateinit var system: SystemControlManager
         private set
+    lateinit var web: com.handemu.connect.web.WebConsole
+        private set
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var connectionWatchdog: ConnectionWatchdog
 
@@ -66,6 +68,7 @@ class DemuApp : Application() {
         privilege = PrivilegeManager(this)
         screen = ScreenMirrorManager(this, pairing, privilege)
         system = SystemControlManager(this, pairing, privilege)
+        web = com.handemu.connect.web.WebConsole(this, privilege)
         pairing.start()
         // 每次回到前台立刻重连一次：不用退出页面、不用杀进程，状态自己会变。
         registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {

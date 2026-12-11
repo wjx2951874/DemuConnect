@@ -166,6 +166,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     // 「更多」面板针对哪台设备。必须声明在这个 Composable 里：
     // 设备详情页和底部面板都在这个作用域内用它。
     var moreFor by remember { mutableStateOf<PairedPeer?>(null) }
+    var webConsoleOpen by remember { mutableStateOf(false) }
     // Android 13 以下没有“柔光玻璃”选项，默认走“默认”导航。
     var barMode by remember { mutableIntStateOf(if (Build.VERSION.SDK_INT >= 33) BAR_GLASS else BAR_DEFAULT) }
     val context = LocalContext.current.applicationContext
@@ -210,6 +211,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     val linkModes by pairing.linkModes.collectAsState()
     val peerGrants by pairing.peerGrants.collectAsState()
     val sysControl by app.system.ui.collectAsState()
+    val webConsole by app.web.state.collectAsState()
     val grants by pairing.grants.collectAsState()
     val relayOnline by pairing.relayReachable.collectAsState()
     val linkStatus by pairing.linkStatus.collectAsState()
@@ -622,6 +624,10 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                 moreFor = null
                 pairing.requestDeviceInfo(target.id)
             }
+            MoreSheetRow("网页控制台") {
+                moreFor = null
+                webConsoleOpen = true
+            }
             MoreSheetRow("连接诊断") {
                 moreFor = null
                 detail = "诊断"
@@ -651,6 +657,55 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                 }
             }
             Spacer(Modifier.height(6.dp))
+        }
+    }
+
+    if (webConsoleOpen) {
+        DemuBottomSheet(onDismiss = { webConsoleOpen = false }) {
+            Text("网页控制台", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "在浏览器打开 web.handemu.com，输入下面这串配对码即可看到并操作这台手机。",
+                fontSize = 13.sp,
+                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                lineHeight = 19.sp,
+            )
+            Spacer(Modifier.height(16.dp))
+            Box(
+                Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (webConsole.code.isBlank()) "— — — — — —" else webConsole.code
+                        .toCharArray().joinToString(" "),
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 2.sp,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                webConsole.message,
+                fontSize = 13.sp,
+                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+            )
+            Spacer(Modifier.height(16.dp))
+            if (!webConsole.running) {
+                MoreSheetRow("生成配对码并开始") { app.web.start() }
+            } else {
+                MoreSheetRow("停止网页控制台") { app.web.stop() }
+                MoreSheetRow("换一个配对码") {
+                    app.web.stop()
+                    app.web.start()
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "网页端目前只有画面和操作，声音还没有接通；配对码 3 分钟内有效，浏览器断开后服务会自动停。",
+                fontSize = 12.sp,
+                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                lineHeight = 18.sp,
+            )
         }
     }
 
