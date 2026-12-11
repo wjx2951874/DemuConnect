@@ -2,6 +2,7 @@ package com.handemu.connect
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.pm.PackageManager
@@ -113,7 +114,16 @@ import com.handemu.connect.ui.PairingScreen
 import com.handemu.connect.ui.SystemControlSheet
 
 class MainActivity : ComponentActivity() {
+    /** 从系统通知点进来的 intent。点通知时 App 通常已在后台，只会走 onNewIntent。 */
+    private val launchIntent = kotlinx.coroutines.flow.MutableStateFlow<Intent?>(null)
+
     private fun startKeepAliveService() = DemuKeepAliveService.start(this)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        launchIntent.value = intent
+    }
 
     override fun onResume() {
         super.onResume()
@@ -124,9 +134,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         DLog.i(this, "onCreate")
+        launchIntent.value = intent
         enableEdgeToEdge()
         startKeepAliveService()
         setContent {
+            val pendingLaunch by launchIntent.collectAsState()
             var themeMode by remember { mutableStateOf("system") }
             val controller = remember(themeMode) {
                 ThemeController(
@@ -144,7 +156,12 @@ class MainActivity : ComponentActivity() {
                 LocalNavigationEventDispatcherOwner provides navigationEventOwner,
             ) {
                 MiuixTheme(controller = controller) {
-                    DemuConnectApp(themeMode, onThemeModeChange = { themeMode = it })
+                    DemuConnectApp(
+                        themeMode,
+                        onThemeModeChange = { themeMode = it },
+                        launchIntent = pendingLaunch,
+                        onLaunchConsumed = { launchIntent.value = null },
+                    )
                 }
             }
         }
@@ -160,9 +177,35 @@ private val bottomTabs = listOf(
 )
 
 @Composable
-private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Unit) {
+private fun DemuConnectApp(
+    themeMode: String,
+    onThemeModeChange: (String) -> Unit,
+    launchIntent: Intent? = null,
+    onLaunchConsumed: () -> Unit = {},
+) {
     var tab by remember { mutableIntStateOf(0) }
     var detail by remember { mutableStateOf<String?>(null) }
+    /** 从系统通知点进来时要定位的消息 id。 */
+    var highlightFlowId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(launchIntent) {
+        val value = launchIntent ?: return@LaunchedEffect
+        val peer = value.getStringExtra(com.handemu.connect.messages.FlowNotifier.EXTRA_MIRROR_PEER)
+        val flowId = value.getStringExtra(com.handemu.connect.messages.FlowNotifier.EXTRA_OPEN_FLOW)
+        when {
+            !peer.isNullOrBlank() -> {
+                // 通知上的「镜像对方」：直接进那台设备的屏幕控制页。
+                tab = 1
+                detail = SCREEN_PREFIX + peer
+            }
+            !flowId.isNullOrBlank() -> {
+                tab = 0
+                detail = null
+                highlightFlowId = flowId
+            }
+        }
+        onLaunchConsumed()
+    }
     // 「更多」面板针对哪台设备。必须声明在这个 Composable 里：
     // 设备详情页和底部面板都在这个作用域内用它。
     var moreFor by remember { mutableStateOf<PairedPeer?>(null) }
@@ -224,6 +267,13 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     val smsCodes by app.smsSync.codes.collectAsState()
     val smsEnabled by app.smsSync.enabled.collectAsState()
     val flowMessages by app.messageCenter.messages.collectAsState()
+    // 通知流转的两个独立开关：上报（本机→对方）和提醒（对方→本机通知栏）。
+    var notifyForward by remember {
+        mutableStateOf(com.handemu.connect.messages.FlowNotifier.forwardEnabled(context))
+    }
+    var notifyBanner by remember {
+        mutableStateOf(com.handemu.connect.messages.FlowNotifier.bannerEnabled(context))
+    }
     val messageState by app.messageCenter.state.collectAsState()
     val clipboardEnabled by app.clipboardSync.enabled.collectAsState()
     val shizukuEnabled by app.clipboardSync.shizukuEnabled.collectAsState()
@@ -518,6 +568,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                     0 -> com.handemu.connect.messages.MessageCenterScreen(
                         messages = flowMessages,
                         state = messageState,
+                        highlightId = highlightFlowId,
                         devices = remember(visiblePeers, connectedPeers, linkStatus, linkModes,
                             accountState.accountId) {
                             visiblePeers.map { peer ->
@@ -577,6 +628,22 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         onSmsEnabledChange = { app.smsSync.setEnabled(it); if (it) app.smsSync.refresh() },
                         clipboardEnabled = clipboardEnabled,
                         onClipboardEnabledChange = { app.clipboardSync.setEnabled(it) },
+                        notifyForwardEnabled = notifyForward,
+                        onNotifyForwardChange = { value ->
+                            notifyForward = value
+                            com.handemu.connect.messages.FlowNotifier.setForwardEnabled(context, value)
+                        },
+                        notifyBannerEnabled = notifyBanner,
+                        onNotifyBannerChange = { value ->
+                            notifyBanner = value
+                            com.handemu.connect.messages.FlowNotifier.setBannerEnabled(context, value)
+                            if (value && Build.VERSION.SDK_INT >= 33 &&
+                                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                                PackageManager.PERMISSION_GRANTED
+                            ) {
+                                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        },
                         shizukuEnabled = shizukuEnabled,
                         shizukuAvailable = shizukuAvailable,
                         shizukuAuthorized = shizukuAuthorized,
@@ -1139,6 +1206,10 @@ private fun SettingsPage(
     onSmsEnabledChange: (Boolean) -> Unit,
     clipboardEnabled: Boolean,
     onClipboardEnabledChange: (Boolean) -> Unit,
+    notifyForwardEnabled: Boolean,
+    onNotifyForwardChange: (Boolean) -> Unit,
+    notifyBannerEnabled: Boolean,
+    onNotifyBannerChange: (Boolean) -> Unit,
     shizukuEnabled: Boolean,
     shizukuAvailable: Boolean,
     shizukuAuthorized: Boolean,
@@ -1300,6 +1371,18 @@ private fun SettingsPage(
                     summary = "收到短信后本机入库，并对账补传到同账户设备",
                     checked = smsEnabled,
                     onCheckedChange = onSmsEnabledChange,
+                )
+                SwitchPreference(
+                    title = "通知流转",
+                    summary = "把本机的应用通知加密发给同账户设备；关掉后对方收不到新通知",
+                    checked = notifyForwardEnabled,
+                    onCheckedChange = onNotifyForwardChange,
+                )
+                SwitchPreference(
+                    title = "通知栏提醒",
+                    summary = "对方通知流转过来时，直接在本机通知栏弹出；关掉后只在消息页可见",
+                    checked = notifyBannerEnabled,
+                    onCheckedChange = onNotifyBannerChange,
                 )
                 ArrowPreference(
                     title = "已同步短信",

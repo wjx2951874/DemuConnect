@@ -1,6 +1,7 @@
 package com.handemu.connect.messages
 
 import android.content.Context
+import com.handemu.connect.DLog
 import com.handemu.connect.account.DemuAccount
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -448,6 +449,11 @@ class MessageCenter(
         updated = updated.sortedBy { it.occurredAt }.takeLast(500)
         _messages.value = updated
         saveMessages(updated)
+        // 对方流转过来的通知直接投到本机通知栏，不要求用户先打开 Demu。
+        if (!own && kind == FlowKind.APP_NOTIFICATION) {
+            runCatching { FlowNotifier.show(context, item) }
+                .onFailure { DLog.i(context, "flow notify failed: ${it.message}") }
+        }
     }
 
     private fun enqueue(id: String, occurredAt: Long, payload: JSONObject) {

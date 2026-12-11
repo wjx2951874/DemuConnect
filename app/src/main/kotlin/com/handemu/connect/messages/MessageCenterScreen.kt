@@ -63,6 +63,7 @@ fun MessageCenterScreen(
     messages: List<FlowMessage>,
     state: MessageCenterState,
     devices: List<DeviceBadge> = emptyList(),
+    highlightId: String? = null,
     onLogin: () -> Unit,
     onSend: (String) -> Unit,
     onRefresh: () -> Unit,
@@ -93,6 +94,13 @@ fun MessageCenterScreen(
         } else base
     }
     val listState = rememberLazyListState()
+    // 从系统通知点进来时，滚到那一条并高亮，省得用户自己在 500 条里翻。
+    // key 只用「高亮 id」和「列表是否为空」：新消息进来不该把用户从当前位置拽回去。
+    LaunchedEffect(highlightId, filtered.isEmpty()) {
+        if (highlightId == null || filtered.isEmpty()) return@LaunchedEffect
+        val target = filtered.indexOfFirst { it.id == highlightId }
+        if (target >= 0) listState.animateScrollToItem(target)
+    }
     val nearBottom by remember {
         derivedStateOf {
             val info = listState.layoutInfo
@@ -145,6 +153,7 @@ fun MessageCenterScreen(
                                 revealed = revealed[item.id] == true,
                                 onToggleReveal = { revealed[item.id] = revealed[item.id] != true },
                                 onCopy = copyText,
+                                highlighted = item.id == highlightId,
                             )
                         }
                     }
@@ -383,9 +392,16 @@ private fun MessageRow(
     revealed: Boolean,
     onToggleReveal: () -> Unit,
     onCopy: (String) -> Unit,
+    highlighted: Boolean = false,
 ) {
     Row(
-        Modifier.fillMaxWidth().clickable { if (item.body.isNotBlank()) onCopy(item.body) }
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                if (highlighted) MiuixTheme.colorScheme.primary.copy(alpha = 0.09f)
+                else androidx.compose.ui.graphics.Color.Transparent,
+            )
+            .clickable { if (item.body.isNotBlank()) onCopy(item.body) }
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.Top,
     ) {

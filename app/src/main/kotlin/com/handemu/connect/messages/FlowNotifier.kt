@@ -1,0 +1,151 @@
+package com.handemu.connect.messages
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Build
+import android.util.Base64
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import com.handemu.connect.MainActivity
+import com.handemu.connect.R
+
+/**
+ * 把对方设备流转过来的通知真正投到本机通知栏。
+ *
+ * 消息列表和通知栏是两条独立通道：列表保证不丢、可回溯；通知栏保证「不用打开 Demu 也能看见」。
+ * 这条通道对应 KDE Connect 的 notification 插件，但那边是端到端直连，我们是走加密云端消息流。
+ */
+object FlowNotifier {
+    /** 点通知进 Demu 消息页时带的消息 id，由 MainActivity 消费。 */
+    const val EXTRA_OPEN_FLOW = "demu.open_flow_id"
+
+    /** 点通知上的「镜像对方」时带的对端设备 id / 名称。 */
+    const val EXTRA_MIRROR_PEER = "demu.mirror_peer_id"
+    const val EXTRA_MIRROR_NAME = "demu.mirror_peer_name"
+
+    private const val CHANNEL_ID = "demu_flow"
+    private const val CHANNEL_NAME = "跨设备通知"
+    private const val CHANNEL_DESC = "同账户设备流转过来的应用通知"
+
+    private const val PREFS = "demu_notify_flow"
+
+    /** 本机通知是否上报给同账户设备。 */
+    private const val KEY_FORWARD = "forward"
+
+    /** 收到对方通知时是否投到本机通知栏。关掉后只在 Demu 消息列表里看得到。 */
+    private const val KEY_BANNER = "banner"
+
+    private fun prefs(context: Context) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun forwardEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_FORWARD, true)
+
+    fun setForwardEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_FORWARD, enabled).apply()
+    }
+
+    fun bannerEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_BANNER, true)
+
+    fun setBannerEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_BANNER, enabled).apply()
+        if (!enabled) cancelAll(context)
+    }
+
+    private fun idOf(message: FlowMessage): Int = ("demu-flow:" + message.id).hashCode()
+
+    /**
+     * 投一条系统通知。只在「对方流转过来」的通知上调用（own=false），
+     * 本机自己采集的通知不该在本机再弹一遍。
+     */
+    fun show(context: Context, message: FlowMessage) {
+        if (message.own) return
+        if (message.kind != FlowKind.APP_NOTIFICATION) return
+        if (message.title.isBlank() && message.body.isBlank()) return
+        if (!bannerEnabled(context)) return
+        val manager = NotificationManagerCompat.from(context)
+        // Android 13+ 没拿到 POST_NOTIFICATIONS 时 notify 会静默失败，提前退出省一次无用的构建。
+        if (!manager.areNotificationsEnabled()) return
+        ensureChannel(context)
+
+        val id = idOf(message)
+        val title = message.title.ifBlank { message.appPackage.ifBlank { "通知" } }
+        val body = message.body.ifBlank { "（无正文）" }
+        val from = message.sourceName.trim()
+
+        val open = baseIntent(context).putExtra(EXTRA_OPEN_FLOW, message.id)
+        val openPending = PendingIntent.getActivity(
+            context, id, open,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setSubText(if (from.isNotBlank()) "来自 $from" else null)
+            .setWhen(message.occurredAt)
+            .setShowWhen(true)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(openPending)
+
+        decodeIcon(message.icon)?.let { builder.setLargeIcon(it) }
+
+        if (message.sourceDeviceId.isNotBlank()) {
+            val mirror = baseIntent(context)
+                .putExtra(EXTRA_MIRROR_PEER, message.sourceDeviceId)
+                .putExtra(EXTRA_MIRROR_NAME, message.sourceName)
+            val mirrorPending = PendingIntent.getActivity(
+                context, id + 1, mirror,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(0, "镜像对方", mirrorPending)
+        }
+
+        runCatching { manager.notify(id, builder.build()) }
+    }
+
+    fun cancelAll(context: Context) {
+        NotificationManagerCompat.from(context).cancelAll()
+    }
+
+    private fun baseIntent(context: Context): Intent =
+        Intent(context, MainActivity::class.java).apply {
+            // 点通知回到已经开着的那个界面，而不是再压一层新的。
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+
+    private fun decodeIcon(icon: String): Bitmap? {
+        if (icon.isBlank()) return null
+        return runCatching {
+            val bytes = Base64.decode(icon, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
+    }
+
+    private fun ensureChannel(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            CHANNEL_NAME,
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = CHANNEL_DESC
+            setShowBadge(true)
+        }
+        manager.createNotificationChannel(channel)
+    }
+}

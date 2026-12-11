@@ -57,6 +57,8 @@ class SmsNotificationListener : NotificationListenerService() {
                 packageManager.getApplicationInfo(current.packageName, 0),
             ).toString()
         }.getOrDefault(current.packageName)
+        // 通知流转总开关：关掉后本机通知不再上报给同账户设备，短信通道不受影响。
+        if (!com.handemu.connect.messages.FlowNotifier.forwardEnabled(applicationContext)) return
         app.messageCenter.publishNotification(
             notificationKey = current.key,
             packageName = current.packageName,
