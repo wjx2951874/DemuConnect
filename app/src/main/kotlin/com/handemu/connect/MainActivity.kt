@@ -141,6 +141,12 @@ object RemoteBackRouter {
     }
 }
 
+/**
+ * 测试期开关：每次构建（versionCode 变化）都重走一遍引导，方便反复验界面。
+ * 准备正式发版时改成 false，就恢复成「只第一次启动才出现」。
+ */
+private const val ONBOARDING_RESET_PER_BUILD = true
+
 class MainActivity : ComponentActivity() {
     /** 从系统通知点进来的 intent。点通知时 App 通常已在后台，只会走 onNewIntent。 */
     private val launchIntent = kotlinx.coroutines.flow.MutableStateFlow<Intent?>(null)
@@ -275,12 +281,21 @@ private fun DemuConnectApp(
     // 首次启动先走引导：提升权限 → 登录（可跳过）→ 权限清单。
     // 标记存在 SharedPreferences，之后不再打扰。
     val onboardPrefs = remember { context.getSharedPreferences("demu_onboarding", android.content.Context.MODE_PRIVATE) }
-    var onboarded by remember { mutableStateOf(onboardPrefs.getBoolean("done", false)) }
+    // 装的是新版本的包时，把「已完成引导」作废一次，测试期每次构建都能从头看。
+    var onboarded by remember {
+        val done = onboardPrefs.getBoolean("done", false)
+        val seenVersion = onboardPrefs.getInt("version", 0)
+        val stillCurrent = !ONBOARDING_RESET_PER_BUILD || seenVersion == BuildConfig.VERSION_CODE
+        mutableStateOf(done && stillCurrent)
+    }
     if (!onboarded) {
         OnboardingScreen(
             privilege = app.privilege,
             onFinish = { openLogin ->
-                onboardPrefs.edit().putBoolean("done", true).apply()
+                onboardPrefs.edit()
+                    .putBoolean("done", true)
+                    .putInt("version", BuildConfig.VERSION_CODE)
+                    .apply()
                 onboarded = true
                 if (openLogin) tab = 2
             },

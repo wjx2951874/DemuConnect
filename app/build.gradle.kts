@@ -11,8 +11,13 @@ android {
         applicationId = "com.handemu.connect"
         minSdk = 24
         targetSdk = 35
+<<<<<<< Updated upstream
         versionCode = 148
         versionName = "0.1.148"
+=======
+        versionCode = 143
+        versionName = "0.1.143"
+>>>>>>> Stashed changes
     }
 
     buildFeatures {
