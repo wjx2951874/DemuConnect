@@ -1369,11 +1369,20 @@
       $("sbLink").textContent = "中继中转";
     };
     dc.onmessage = function(ev){
+      if (ev.data instanceof Blob){
+        ev.data.arrayBuffer().then(handleDc, function(e){ reportToDevice("blob 读取失败：" + e); });
+        return;
+      }
+      handleDc(ev.data);
+    };
+
+    function handleDc(buf){
       try {
+      if (!buf || buf.byteLength < 8){ reportToDevice("dc 短包 " + (buf ? buf.byteLength : "null")); return; }
       dcChunks++;
-      var view = new DataView(ev.data);
+      var view = new DataView(buf);
       var id = view.getUint32(0), idx = view.getUint16(4), total = view.getUint16(6);
-      var body = new Uint8Array(ev.data, 8);
+      var body = new Uint8Array(buf, 8);
       var entry = rtcParts[id];
       if (!entry){ entry = rtcParts[id] = {parts: new Array(total), got: 0, total: total}; }
       if (!entry.parts[idx]){ entry.parts[idx] = body.slice(); entry.got++; }
@@ -1391,7 +1400,7 @@
         onBinary(merged.buffer);
       }
       } catch(e){ reportToDevice("dc 处理异常：" + e.message); }
-    };
+    }
   }
 
   function connect(){
