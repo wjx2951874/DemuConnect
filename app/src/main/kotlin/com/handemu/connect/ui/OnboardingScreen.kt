@@ -173,7 +173,7 @@ fun OnboardingScreen(
 
             Box(Modifier.weight(1f)) {
                 when (step) {
-                    STEP_WELCOME -> WelcomePage(onContinue = { step = STEP_TERMS })
+                    STEP_WELCOME -> WelcomePage()
 
                     STEP_TERMS -> StepPage(
                         icon = MiuixIcons.Lock,
@@ -349,6 +349,7 @@ fun OnboardingScreen(
                 onBack = { step -= 1 },
                 onPrimary = {
                     when (step) {
+                        STEP_WELCOME -> step = STEP_TERMS
                         STEP_TERMS -> step = STEP_PRIVILEGE
                         STEP_PRIVILEGE -> step = STEP_PERMISSIONS
                         STEP_PERMISSIONS -> step = STEP_LOGIN
@@ -714,7 +715,7 @@ private fun OnboardingControls(
  * 入场只做缩放与淡入，不引入任何渐变或流光。
  */
 @Composable
-private fun WelcomePage(onContinue: () -> Unit) {
+private fun WelcomePage() {
     val alpha = remember { Animatable(0f) }
     val scale = remember { Animatable(0.86f) }
 
