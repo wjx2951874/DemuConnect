@@ -84,7 +84,7 @@ import kotlin.math.sin
  * 首次启动引导，六步：
  * 0 欢迎 → 1 条款与声明 → 2 控制权限（Root / Shizuku）→ 3 更多权限 → 4 登录 → 5 完成。
  *
- * 视觉统一走 Miuix：卡片一律 `Card { BasicComponent(...) }`，图标用 `MiuixIcons.Extended`，
+ * 视觉统一走 Miuix：卡片一律 `Card { BasicComponent(...) }`，图标用 `MiuixIcons`，
  * 文字样式和颜色都取 `MiuixTheme`，跟 HyperIsland 的引导页是同一套观感。
  */
 private const val STEP_WELCOME = 0
@@ -173,7 +173,7 @@ fun OnboardingScreen(
                     STEP_WELCOME -> WelcomePage(onContinue = { step = STEP_TERMS })
 
                     STEP_TERMS -> StepPage(
-                        icon = MiuixIcons.Extended.Lock.imageVector,
+                        icon = MiuixIcons.Lock,
                         title = "条款与声明",
                         subtitle = "请先阅读以下说明，同意后继续",
                     ) {
@@ -186,7 +186,7 @@ fun OnboardingScreen(
                     }
 
                     STEP_PRIVILEGE -> StepPage(
-                        icon = MiuixIcons.Extended.Unlock.imageVector,
+                        icon = MiuixIcons.Unlock,
                         title = "控制权限",
                         subtitle = "两个都能授，也可以只授一个；同时有时优先走 Root，Root 掉线再用 Shizuku",
                     ) {
@@ -232,7 +232,7 @@ fun OnboardingScreen(
                     }
 
                     STEP_PERMISSIONS -> StepPage(
-                        icon = MiuixIcons.Extended.Settings.imageVector,
+                        icon = MiuixIcons.Settings,
                         title = "更多权限",
                         subtitle = if (state.anyReady) {
                             "能一键改的直接替你改，其余的会跳到系统页面"
@@ -274,19 +274,19 @@ fun OnboardingScreen(
                                                 modifier = Modifier.size(20.dp),
                                             )
                                             okState -> Icon(
-                                                imageVector = MiuixIcons.Extended.Ok.imageVector,
+                                                imageVector = MiuixIcons.Ok,
                                                 contentDescription = null,
                                                 tint = MiuixTheme.colorScheme.primary,
                                             )
                                             else -> Icon(
-                                                imageVector = MiuixIcons.Extended.Close.imageVector,
+                                                imageVector = MiuixIcons.Close,
                                                 contentDescription = null,
                                                 tint = MiuixTheme.colorScheme.error,
                                             )
                                         }
                                         Spacer(Modifier.width(8.dp))
                                         Icon(
-                                            imageVector = MiuixIcons.Extended.ChevronForward.imageVector,
+                                            imageVector = MiuixIcons.ChevronForward,
                                             contentDescription = null,
                                             tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                         )
@@ -308,7 +308,7 @@ fun OnboardingScreen(
                     }
 
                     STEP_LOGIN -> StepPage(
-                        icon = MiuixIcons.Extended.Contacts.imageVector,
+                        icon = MiuixIcons.Contacts,
                         title = "登录账户",
                         subtitle = "登录后设备列表会同步到网页控制台，换设备不用重新配对",
                     ) {
@@ -379,7 +379,7 @@ private fun OnboardingHeader(step: Int, onBack: () -> Unit) {
     ) {
         IconButton(onClick = onBack) {
             Icon(
-                imageVector = MiuixIcons.Extended.ChevronBackward.imageVector,
+                imageVector = MiuixIcons.ChevronBackward,
                 contentDescription = "上一步",
                 tint = MiuixTheme.colorScheme.onSurface,
             )
@@ -531,7 +531,7 @@ private fun PrivilegePanel(
             endActions = {
                 if (rootAvailable) {
                     Icon(
-                        imageVector = MiuixIcons.Extended.Ok.imageVector,
+                        imageVector = MiuixIcons.Ok,
                         contentDescription = null,
                         tint = MiuixTheme.colorScheme.primary,
                     )
@@ -564,7 +564,7 @@ private fun PrivilegePanel(
             endActions = {
                 if (shizukuAuthorized) {
                     Icon(
-                        imageVector = MiuixIcons.Extended.Ok.imageVector,
+                        imageVector = MiuixIcons.Ok,
                         contentDescription = null,
                         tint = MiuixTheme.colorScheme.primary,
                     )
@@ -612,7 +612,7 @@ private fun CenteredFinish() {
         verticalArrangement = Arrangement.Center,
     ) {
         Icon(
-            imageVector = MiuixIcons.Extended.Ok.imageVector,
+            imageVector = MiuixIcons.Ok,
             contentDescription = null,
             tint = MiuixTheme.colorScheme.primary,
             modifier = Modifier.size(80.dp),
@@ -664,7 +664,7 @@ private fun OnboardingControls(
                     colors = ButtonDefaults.buttonColorsPrimary(),
                 ) {
                     Icon(
-                        imageVector = MiuixIcons.Extended.ChevronForward.imageVector,
+                        imageVector = MiuixIcons.ChevronForward,
                         contentDescription = "继续",
                         tint = MiuixTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(34.dp),
