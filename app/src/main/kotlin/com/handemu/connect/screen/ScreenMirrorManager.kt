@@ -598,7 +598,10 @@ class ScreenMirrorManager(
         session.audioEnabled = audio
         val audioParams = if (audio) {
             // Opus 只要 64 kbps；原来的 raw PCM 是 1.5 Mbps，会把视频码率挤没。
-            "audio=true audio_codec=opus audio_bit_rate=64000 audio_source=output audio_dup=true"
+            // send_stream_meta/send_frame_meta 必须显式开：接收端靠 4 字节 codec id 和
+            // 12 字节包头（含 config 标志）来解流，服务端默认值一变就全错位。
+            "audio=true audio_codec=opus audio_bit_rate=64000 audio_source=output audio_dup=true " +
+                "send_stream_meta=true send_frame_meta=true"
         } else "audio=false"
 
         // 中继链路要绕一圈公网，12 Mbps 根本喂不动，还会在 TCP 里堆出几秒延迟。
@@ -1027,12 +1030,20 @@ class ScreenMirrorManager(
     /** 用户最后一次选择的静音状态，重连后要延续。 */
     @Volatile private var desiredMuted: Boolean = !audioRequested()
 
-    /** 声音默认不抓：scrcpy 的 audio_dup 会接管被控机扬声器，抓不到时还会报一串音频错误。 */
+    /** 声音默认抓：镜像的意义就是把对端声音一起带过来，以前默认关着等于永远没声。 */
     private fun audioRequested(): Boolean =
         runCatching {
-            context.getSharedPreferences("demu_screen", Context.MODE_PRIVATE)
-                .getBoolean("audio_requested", false)
-        }.getOrDefault(false)
+            val prefs = context.getSharedPreferences("demu_screen", Context.MODE_PRIVATE)
+            // 一次性纠正：老版本默认关，可能已经落盘成 false，升级后不该还憋着。
+            // 迁移只做一次，之后用户主动静音仍然尊重。
+            if (!prefs.getBoolean("audio_default_on_v2", false)) {
+                prefs.edit()
+                    .putBoolean("audio_requested", true)
+                    .putBoolean("audio_default_on_v2", true)
+                    .apply()
+            }
+            prefs.getBoolean("audio_requested", true)
+        }.getOrDefault(true)
 
     private fun setAudioRequested(value: Boolean) {
         runCatching {

@@ -6,12 +6,21 @@ import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.MediaCodec
 import android.media.MediaFormat
-import android.os.Build
 import java.io.EOFException
 import java.io.InputStream
+import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** scrcpy raw 音频流是 48kHz / 双声道 / PCM S16LE，直接送 AudioTrack。 */
+/**
+ * scrcpy 音频流接收端。
+ *
+ * 流格式（v5.0.1 实测反编译确认，不可凭记忆改）：
+ *   1. 开头 4 字节 = codec id，按大端 int 写：
+ *      opus -> 0x6f 70 75 73 ("opus")   raw -> 0x00 72 61 77 ("\0raw")
+ *   2. 之后每个包 12 字节头：8 字节 pts + 4 字节长度。
+ *      pts 的高两位是标志位：bit62 = 配置包，bit61 = 关键帧，低 62 位才是时间戳（微秒）。
+ *   3. opus 的第一个包是配置包（OpusHead），必须作为 csd-0 交给解码器，不能当音频帧解。
+ */
 class AudioPlayer(
     private val input: InputStream,
     private val running: AtomicBoolean,
@@ -40,11 +49,10 @@ class AudioPlayer(
     fun run() {
         try {
             val codecId = readExactly(4)
-            // raw = PCM 直通；opu = Opus，体积只有 PCM 的 1/20，中继链路上必须用它，
-            // 否则 1.5 Mbps 的 PCM 会把视频码率挤没，表现为声音断续 + 画面马赛克。
-            val isOpus = codecId.contentEquals(byteArrayOf(0, 0x6f, 0x70, 0x75))
-            if (!isOpus && !codecId.contentEquals(byteArrayOf(0, 0x72, 0x61, 0x77))) {
-                error("这台设备不支持该音频流格式")
+            val isOpus = codecId.contentEquals(OPUS_ID)
+            val isRaw = codecId.contentEquals(RAW_ID)
+            if (!isOpus && !isRaw) {
+                error("这台设备不支持该音频流格式 (" + codecId.joinToString("") { "%02x".format(it) } + ")")
             }
             val minBuffer = AudioTrack.getMinBufferSize(
                 48_000,
@@ -73,21 +81,7 @@ class AudioPlayer(
             if (isOpus) {
                 decodeOpus(audioTrack)
             } else {
-                while (running.get()) {
-                    val header = readExactly(12)
-                    val length = int32(header, 8)
-                    if (length <= 0 || length > 2 * 1024 * 1024) error("音频包长度异常")
-                    var remaining = length
-                    while (remaining > 0) {
-                        val buffer = ByteArray(remaining.coerceAtMost(16 * 1024))
-                        val read = input.read(buffer)
-                        if (read < 0) throw EOFException("音频连接已断开")
-                        if (read > 0) {
-                            audioTrack.write(buffer, 0, read)
-                            remaining -= read
-                        }
-                    }
-                }
+                playRaw(audioTrack)
             }
         } catch (t: Throwable) {
             if (running.get()) onError(t.message ?: t.javaClass.simpleName)
@@ -99,45 +93,84 @@ class AudioPlayer(
         }
     }
 
-    /** Opus：每个包 12 字节头（pts + 长度），送系统解码器转 PCM 再喂 AudioTrack。 */
+    private class Frame(val ptsUs: Long, val config: Boolean, val payload: ByteArray)
+
+    /** 读一个完整的包，解开 12 字节头里的 pts 与标志位。 */
+    private fun readFrame(): Frame {
+        val header = readExactly(12)
+        val flags = readLong(header, 0)
+        val config = (flags ushr 62) and 1L == 1L
+        val ptsUs = flags and PTS_MASK
+        val length = int32(header, 8)
+        if (length <= 0 || length > 2 * 1024 * 1024) error("音频包长度异常: $length")
+        return Frame(ptsUs, config, readExactly(length))
+    }
+
+    /** Opus：首包是 OpusHead 配置（csd-0），其后每包是一帧 opus 数据。 */
     private fun decodeOpus(track: AudioTrack) {
-        val codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
-        val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, 48_000, 2)
-        codec.configure(format, null, null, 0)
-        codec.start()
+        var codec: MediaCodec? = null
         val info = MediaCodec.BufferInfo()
         try {
             while (running.get()) {
-                val header = readExactly(12)
-                val pts = ((header[0].toLong() and 0xFF) shl 56) or
-                    ((header[1].toLong() and 0xFF) shl 48) or
-                    ((header[2].toLong() and 0xFF) shl 40) or
-                    ((header[3].toLong() and 0xFF) shl 32) or
-                    ((header[4].toLong() and 0xFF) shl 24) or
-                    ((header[5].toLong() and 0xFF) shl 16) or
-                    ((header[6].toLong() and 0xFF) shl 8) or
-                    (header[7].toLong() and 0xFF)
-                val length = int32(header, 8)
-                if (length <= 0 || length > 512 * 1024) error("音频包长度异常")
-                val payload = readExactly(length)
-
-                drainOpus(codec, info, track, 0)
-                var inputIndex = codec.dequeueInputBuffer(10_000)
+                val frame = readFrame()
+                if (frame.config) {
+                    runCatching { codec?.stop() }
+                    runCatching { codec?.release() }
+                    codec = startOpusDecoder(frame.payload)
+                    continue
+                }
+                val active = codec ?: continue
+                drainOpus(active, info, track, 0)
+                var inputIndex = active.dequeueInputBuffer(10_000)
                 if (inputIndex < 0) {
                     // 解码器一时腾不出输入槽，先把已解出的声音放出去，再试一次
-                    drainOpus(codec, info, track, 10_000)
-                    inputIndex = codec.dequeueInputBuffer(10_000)
+                    drainOpus(active, info, track, 10_000)
+                    inputIndex = active.dequeueInputBuffer(10_000)
                     if (inputIndex < 0) continue
                 }
-                val buffer = codec.getInputBuffer(inputIndex) ?: continue
+                val buffer = active.getInputBuffer(inputIndex) ?: continue
                 buffer.clear()
-                buffer.put(payload)
-                codec.queueInputBuffer(inputIndex, 0, payload.size, pts / 1_000, 0)
-                drainOpus(codec, info, track, 0)
+                buffer.put(frame.payload)
+                active.queueInputBuffer(inputIndex, 0, frame.payload.size, frame.ptsUs, 0)
+                drainOpus(active, info, track, 0)
             }
         } finally {
-            runCatching { codec.stop() }
-            runCatching { codec.release() }
+            runCatching { codec?.stop() }
+            runCatching { codec?.release() }
+        }
+    }
+
+    /** 用 OpusHead 做 csd-0；个别机型不认 csd，退回只声明采样率和声道。 */
+    private fun startOpusDecoder(csd: ByteArray): MediaCodec {
+        val type = MediaFormat.MIMETYPE_AUDIO_OPUS
+        return try {
+            val withCsd = MediaFormat.createAudioFormat(type, 48_000, 2).apply {
+                setByteBuffer("csd-0", ByteBuffer.wrap(csd))
+            }
+            MediaCodec.createDecoderByType(type).also {
+                it.configure(withCsd, null, null, 0)
+                it.start()
+            }
+        } catch (t: Throwable) {
+            val plain = MediaFormat.createAudioFormat(type, 48_000, 2)
+            MediaCodec.createDecoderByType(type).also {
+                it.configure(plain, null, null, 0)
+                it.start()
+            }
+        }
+    }
+
+    /** raw：PCM 直通，直接丢给 AudioTrack。 */
+    private fun playRaw(track: AudioTrack) {
+        while (running.get()) {
+            val frame = readFrame()
+            if (frame.config) continue
+            var offset = 0
+            while (offset < frame.payload.size) {
+                val written = track.write(frame.payload, offset, frame.payload.size - offset)
+                if (written <= 0) break
+                offset += written
+            }
         }
     }
 
@@ -178,7 +211,23 @@ class AudioPlayer(
         return bytes
     }
 
+    private fun readLong(data: ByteArray, offset: Int): Long {
+        var value = 0L
+        for (i in 0 until 8) {
+            value = (value shl 8) or (data[offset + i].toLong() and 0xFF)
+        }
+        return value
+    }
+
     private fun int32(data: ByteArray, offset: Int): Int =
         (data[offset].toInt() and 255 shl 24) or (data[offset + 1].toInt() and 255 shl 16) or
             (data[offset + 2].toInt() and 255 shl 8) or (data[offset + 3].toInt() and 255)
+
+    private companion object {
+        val OPUS_ID = byteArrayOf(0x6f, 0x70, 0x75, 0x73)
+        val RAW_ID = byteArrayOf(0x00, 0x72, 0x61, 0x77)
+
+        /** pts 的低 62 位，高两位是 config / key 标志。 */
+        const val PTS_MASK = 0x3FFFFFFFFFFFFFFFL
+    }
 }
