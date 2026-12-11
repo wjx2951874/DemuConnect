@@ -63,7 +63,9 @@ class WebConsole(
     @Volatile private var socket: WebSocket? = null
     @Volatile private var process: Process? = null
     @Volatile private var videoLocal: LocalSocket? = null
+    @Volatile private var audioLocal: LocalSocket? = null
     @Volatile private var controlLocal: LocalSocket? = null
+    @Volatile private var hasAudio = false
     @Volatile private var sessionActive = false
     private val scid = (System.nanoTime() and 0x7fffffff).toInt()
 
@@ -192,9 +194,15 @@ class WebConsole(
             val probe = privilege.exec("runcon u:r:shell:s0 id", 5_000)
             if (probe.ok && probe.output.contains("u:r:shell:s0")) runner = "runcon u:r:shell:s0 env "
         }
+        val audio = Build.VERSION.SDK_INT >= 30
+        // Opus 64 kbps 足够听个响，也不至于把视频码率挤掉。
+        val audioParams = if (audio)
+            "audio=true audio_codec=opus audio_bit_rate=64000 audio_source=output audio_dup=true"
+        else "audio=false"
+        hasAudio = audio
         val command = runner + "CLASSPATH='$path' app_process -Djava.io.tmpdir=/data/local/tmp / " +
             "com.genymobile.scrcpy.Server $SERVER_VERSION scid=$tag log_level=warn " +
-            "max_size=0 video_bit_rate=8000000 max_fps=60 audio=false " +
+            "max_size=0 video_bit_rate=8000000 max_fps=60 $audioParams " +
             "control=true tunnel_forward=true cleanup=false power_on=true stay_awake=false " +
             "clipboard_autosync=false 2>&1"
         DLog.i(context, "web console scrcpy start scid=$tag")
@@ -212,8 +220,16 @@ class WebConsole(
     }
 
     private fun connectStreams() {
+        // scrcpy 服务端按 video → audio → control 的顺序 accept，
+        // 少连或多连一条它都会卡住，顺序错了会把音频当视频、视频当控制。
         val video = connectLocal(scid)
         videoLocal = video
+        if (hasAudio) {
+            val audio = runCatching { connectLocal(scid) }.getOrNull()
+            audioLocal = audio
+            if (audio != null) pumpAudio(audio)
+            else _state.update { it.copy(message = "声音通道没接通，画面继续") }
+        }
         val control = connectLocal(scid)
         controlLocal = control
         pumpVideo(video)
@@ -263,6 +279,24 @@ class WebConsole(
                 }
             }
         }.apply { isDaemon = true; name = "demu-web-video"; start() }
+    }
+
+    private fun pumpAudio(local: LocalSocket) {
+        Thread {
+            val buffer = ByteArray(16 * 1024)
+            try {
+                local.inputStream.use { input ->
+                    while (sessionActive) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        if (count == 0) continue
+                        if (!sendFrame(CH_AUDIO, buffer, count)) break
+                    }
+                }
+            } catch (t: Throwable) {
+                DLog.i(context, "web audio pump end: ${t.message}")
+            }
+        }.apply { isDaemon = true; name = "demu-web-audio"; start() }
     }
 
     private fun pumpControl(local: LocalSocket) {
@@ -328,8 +362,10 @@ class WebConsole(
 
     private fun teardown() {
         runCatching { videoLocal?.close() }
+        runCatching { audioLocal?.close() }
         runCatching { controlLocal?.close() }
         videoLocal = null
+        audioLocal = null
         controlLocal = null
         runCatching { process?.destroy() }
         process = null
