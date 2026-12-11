@@ -185,7 +185,7 @@ fun DevicesScreen(
         Spacer(Modifier.height(8.dp))
         Text(
             if (selfRelay) "本机中继已连接 · 跨网络在线依赖两台设备都连上中继"
-            else "本机中继未连接 · 检查本机网络是否能访问 47.86.39.70:8443",
+            else "本机中继未连接 · 检查本机网络是否能访问中继服务器",
             fontSize = 11.sp,
             color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
             modifier = Modifier.padding(horizontal = 6.dp),

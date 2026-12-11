@@ -53,10 +53,11 @@ class P2pProbeSession(socketCount: Int = 3) : AutoCloseable {
         return sockets.mapNotNull { socket ->
             runCatching {
                 socket.soTimeout = timeoutMs
+                val ep = RelayEndpoints.active
                 socket.send(
                     DatagramPacket(
                         payload, payload.size,
-                        InetAddress.getByName(RelayClient.HOST), RelayClient.PORT,
+                        InetAddress.getByName(ep.host), ep.port,
                     ),
                 )
                 val buffer = ByteArray(256)
