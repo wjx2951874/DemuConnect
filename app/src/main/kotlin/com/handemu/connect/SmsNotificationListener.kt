@@ -97,6 +97,9 @@ class SmsNotificationListener : NotificationListenerService() {
         if (text.isBlank()) return
         // 通知流转总开关：关掉后本机通知不再上报给同账户设备，短信通道不受影响。
         if (!com.handemu.connect.messages.FlowNotifier.forwardEnabled(applicationContext)) return
+        // 先登记再判断开关：被用户关掉的应用也要留在列表里，否则关一次就再也找不回来了。
+        app.notifyApps.record(current.packageName, appName)
+        if (!app.notifyApps.isEnabled(current.packageName)) return
         app.messageCenter.publishNotification(
             notificationKey = current.key,
             packageName = current.packageName,

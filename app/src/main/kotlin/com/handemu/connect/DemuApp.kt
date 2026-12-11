@@ -34,6 +34,8 @@ class DemuApp : Application() {
         private set
     lateinit var messageCenter: com.handemu.connect.messages.MessageCenter
         private set
+    lateinit var notifyApps: com.handemu.connect.messages.NotificationAppRegistry
+        private set
     lateinit var privilege: PrivilegeManager
         private set
     lateinit var screen: ScreenMirrorManager
@@ -57,6 +59,7 @@ class DemuApp : Application() {
         com.handemu.connect.pairing.IrohLink.startAsync(this)
         transfers = FileTransferManager(this, pairing)
         messageCenter = com.handemu.connect.messages.MessageCenter(this, account)
+        notifyApps = com.handemu.connect.messages.NotificationAppRegistry(this)
         clipboardSync = ClipboardSyncManager(this, pairing)
         clipboardSync.cloudSync = messageCenter::publishClipboard
         clipboardSync.cloudActive = { account.state.value.loggedIn }

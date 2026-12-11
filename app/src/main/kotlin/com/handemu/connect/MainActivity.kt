@@ -274,6 +274,7 @@ private fun DemuConnectApp(
     var notifyBanner by remember {
         mutableStateOf(com.handemu.connect.messages.FlowNotifier.bannerEnabled(context))
     }
+    val notifyAppList by app.notifyApps.apps.collectAsState()
     val messageState by app.messageCenter.state.collectAsState()
     val clipboardEnabled by app.clipboardSync.enabled.collectAsState()
     val shizukuEnabled by app.clipboardSync.shizukuEnabled.collectAsState()
@@ -563,6 +564,9 @@ private fun DemuConnectApp(
                             smsPermission.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS))
                         },
                         onRefreshSms = { app.smsSync.refresh() },
+                        notifyApps = notifyAppList,
+                        onToggleNotifyApp = { pkg, enabled -> app.notifyApps.setEnabled(pkg, enabled) },
+                        onSetAllNotifyApps = { enabled -> app.notifyApps.setAll(enabled) },
                     )
                 } else when (tab) {
                     0 -> com.handemu.connect.messages.MessageCenterScreen(
@@ -634,6 +638,7 @@ private fun DemuConnectApp(
                             com.handemu.connect.messages.FlowNotifier.setForwardEnabled(context, value)
                         },
                         notifyBannerEnabled = notifyBanner,
+                        notifyAppCount = notifyAppList.size,
                         onNotifyBannerChange = { value ->
                             notifyBanner = value
                             com.handemu.connect.messages.FlowNotifier.setBannerEnabled(context, value)
@@ -1210,6 +1215,7 @@ private fun SettingsPage(
     onNotifyForwardChange: (Boolean) -> Unit,
     notifyBannerEnabled: Boolean,
     onNotifyBannerChange: (Boolean) -> Unit,
+    notifyAppCount: Int,
     shizukuEnabled: Boolean,
     shizukuAvailable: Boolean,
     shizukuAuthorized: Boolean,
@@ -1383,6 +1389,11 @@ private fun SettingsPage(
                     summary = "对方通知流转过来时，直接在本机通知栏弹出；关掉后只在消息页可见",
                     checked = notifyBannerEnabled,
                     onCheckedChange = onNotifyBannerChange,
+                )
+                ArrowPreference(
+                    title = "通知流转应用",
+                    summary = if (notifyAppCount > 0) "$notifyAppCount 个应用发过通知，可逐个关闭" else "应用发过通知后会自动出现在这里",
+                    onClick = { onOpen("通知流转应用") },
                 )
                 ArrowPreference(
                     title = "已同步短信",
@@ -1829,6 +1840,9 @@ private fun SecondaryPage(
     smsGranted: Boolean,
     onRequestSmsPermission: () -> Unit,
     onRefreshSms: () -> Unit,
+    notifyApps: List<com.handemu.connect.messages.NotifyApp> = emptyList(),
+    onToggleNotifyApp: (String, Boolean) -> Unit = { _, _ -> },
+    onSetAllNotifyApps: (Boolean) -> Unit = {},
 ) {
     val ctx = LocalContext.current
     LaunchedEffect(title, smsGranted) {
@@ -1883,6 +1897,33 @@ private fun SecondaryPage(
                                 EmptyRow("还没有短信", if (smsEnabled) "连接设备后会自动同步最近短信" else "先打开短信同步总开关")
                             } else {
                                 smsMessages.take(100).forEach { SmsRow(it) }
+                            }
+                        }
+                    }
+                    "通知流转应用" -> {
+                        if (notifyApps.isEmpty()) {
+                            EmptyRow("还没有应用发过通知", "收到通知后应用会自动出现在这里，再逐个开关")
+                        } else {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "${notifyApps.count { it.enabled }}/${notifyApps.size} 个开",
+                                    fontSize = 12.sp,
+                                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                )
+                                Spacer(Modifier.weight(1f))
+                                TextButton(text = "全开", onClick = { onSetAllNotifyApps(true) })
+                                TextButton(text = "全关", onClick = { onSetAllNotifyApps(false) })
+                            }
+                            notifyApps.forEach { entry ->
+                                SwitchPreference(
+                                    title = entry.label,
+                                    summary = if (entry.enabled) entry.packageName else "已关闭 · ${entry.packageName}",
+                                    checked = entry.enabled,
+                                    onCheckedChange = { onToggleNotifyApp(entry.packageName, it) },
+                                )
                             }
                         }
                     }
