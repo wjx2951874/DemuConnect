@@ -88,7 +88,6 @@ private fun runApp(startInTray: Boolean = false) = application {
             holder[0] = it
             System.getenv("DEMU_SHOT_PAGE")?.toIntOrNull()?.let { p -> it.page = p }
             if (System.getenv("DEMU_SHOT_NEARBY") == "1") it.showNearby = true
-            if (System.getenv("DEMU_SHOT_PANEL") == "1") it.showSystemPanel = true
         }
     }
 

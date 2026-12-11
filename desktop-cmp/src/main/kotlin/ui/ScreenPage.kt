@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -221,7 +222,6 @@ fun ScreenPage(state: AppUiState) {
             TextButton(text = "亮 +", onClick = { state.engine.brightnessStep(session.peerId, 20) })
             TextButton(text = "截图", onClick = { state.engine.screenshot(session.peerId) })
             TextButton(text = "锁屏", onClick = { state.engine.lockScreen(session.peerId) })
-            TextButton(text = "系统控制", onClick = { state.showSystemPanel = true })
             Spacer(Modifier.weight(1f))
             val sys = state.engine.sysStateOf(session.peerId)
             val hint = state.engine.sysMessage.ifBlank {

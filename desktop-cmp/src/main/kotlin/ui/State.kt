@@ -50,8 +50,6 @@ class AppUiState(
     var receiveDir by mutableStateOf("")
     var showNearby by mutableStateOf(false)
 
-    /** 系统控制面板（开关、刷新率、文字输入、Wi-Fi、应用列表）。 */
-    var showSystemPanel by mutableStateOf(false)
 
     val peers: List<PeerView> get() = engine.peers
     val nearby get() = engine.nearby

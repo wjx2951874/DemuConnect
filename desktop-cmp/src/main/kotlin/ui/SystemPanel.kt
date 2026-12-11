@@ -1,6 +1,7 @@
 package ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -8,9 +9,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
@@ -20,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import core.SysKeys
 import top.yukonga.miuix.kmp.basic.Card
@@ -28,7 +31,6 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowDialog
 
 /**
  * 系统控制面板。
@@ -36,24 +38,76 @@ import top.yukonga.miuix.kmp.window.WindowDialog
  * 这里每一项都只是往控制总线发一条 JSON，没有任何一项会新开流——
  * 手机端 SystemControlManager 早就支持这些 key，桌面端只是把按钮补上。
  */
+/**
+ * 控制页的右区：和左导航、中间画面并列的第三块，不是弹窗，也不是画面旁边的小条。
+ * 顶部两个页签自己管自己的内容，点「设备信息」这块就被换掉。
+ */
 @Composable
-fun SystemPanel(state: AppUiState, peerId: String, peerName: String) {
+fun ControlSidebarRail(
+    state: AppUiState,
+    peerId: String,
+    peerName: String,
+    modifier: Modifier = Modifier,
+) {
+    var tab by remember { mutableStateOf(0) }
+    Row(modifier = modifier) {
+        // 和中间栏之间画一条线，不然两块白底会糊在一起。
+        Box(
+            modifier = Modifier.width(0.6.dp).fillMaxHeight()
+                .background(MiuixTheme.colorScheme.secondaryContainer),
+        )
+        Column(modifier = Modifier.fillMaxHeight().padding(start = 16.dp, end = 18.dp, top = 56.dp, bottom = 16.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SideTab("控制台", tab == 0) { tab = 0 }
+                SideTab("设备信息", tab == 1) { tab = 1 }
+            }
+            Spacer(Modifier.height(10.dp))
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                if (tab == 0) {
+                    ControlConsole(state, peerId, Modifier.fillMaxSize())
+                } else {
+                    DeviceInfoPanel(state, peerId, peerName, Modifier.fillMaxSize())
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SideTab(text: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(9.dp))
+            .background(
+                if (selected) MiuixTheme.colorScheme.primary
+                else MiuixTheme.colorScheme.secondaryContainer,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Text(
+            text,
+            style = MiuixTheme.textStyles.footnote1,
+            color = if (selected) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+/** 控制台本体：开关、刷新率、文字注入、Wi-Fi、应用列表。 */
+@Composable
+private fun ControlConsole(
+    state: AppUiState,
+    peerId: String,
+    modifier: Modifier = Modifier,
+) {
     val engine = state.engine
     val sys = engine.sysStateOf(peerId)
     var text by remember { mutableStateOf("") }
 
-    WindowDialog(
-        show = state.showSystemPanel,
-        title = "系统控制",
-        summary = "$peerName · 下滑看刷新率、文字、Wi-Fi",
-        onDismissRequest = { state.showSystemPanel = false },
+    Column(
+        modifier = modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 300.dp)
-                .verticalScroll(rememberScrollState()),
-        ) {
             Text(
                 "亮度 ${sys?.brightness ?: "--"}/255 · 音量 ${sys?.volume ?: "--"}/${sys?.volumeMax ?: "--"}" +
                     (sys?.refreshRate?.let { " · ${it}Hz" } ?: ""),
@@ -96,7 +150,7 @@ fun SystemPanel(state: AppUiState, peerId: String, peerName: String) {
                     Text("刷新率", style = MiuixTheme.textStyles.body1)
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(60, 90, 120, 144).forEach { hz ->
+                        listOf(60, 90, 120).forEach { hz ->
                             TextButton(
                                 text = if (sys?.refreshRate == hz) "$hz Hz ✓" else "$hz Hz",
                                 onClick = { engine.setRefreshRate(peerId, hz) },
@@ -195,7 +249,6 @@ fun SystemPanel(state: AppUiState, peerId: String, peerName: String) {
                     }
                 }
             }
-        }
     }
 }
 
@@ -247,5 +300,66 @@ private fun Tag(text: String) {
             .padding(horizontal = 6.dp, vertical = 2.dp),
     ) {
         Text(text, style = MiuixTheme.textStyles.footnote2)
+    }
+}
+
+/** 设备信息页：只读，来自对端自报的 INFO_RES。 */
+@Composable
+private fun DeviceInfoPanel(
+    state: AppUiState,
+    peerId: String,
+    peerName: String,
+    modifier: Modifier = Modifier,
+) {
+    val info = state.engine.infoOf(peerId)
+    val rows = listOf(
+        "名称" to (info?.optString("model")?.takeIf { it.isNotBlank() } ?: peerName),
+        "机型" to info?.optString("deviceModel").orEmpty(),
+        "品牌" to info?.optString("brand").orEmpty(),
+        "系统" to (info?.optInt("sdk", 0)?.takeIf { it > 0 }?.let { "Android SDK $it" } ?: ""),
+        "电量" to (info?.optInt("battery", -1)?.takeIf { it >= 0 }?.let { "$it%" } ?: ""),
+        "充电" to if (info?.optBoolean("charging") == true) "是" else if (info != null) "否" else "",
+        "网络" to info?.optString("network").orEmpty(),
+        "IP" to info?.optString("ip").orEmpty(),
+        "iroh" to (info?.optString("node").orEmpty().take(16)),
+    ).filter { it.second.isNotBlank() }
+
+    Column(modifier = modifier.verticalScroll(rememberScrollState())) {
+        if (rows.isEmpty()) {
+            Text(
+                "还没拿到对方的设备信息，等链路握手完成后会自动刷新。",
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            return@Column
+        }
+        Card(insideMargin = androidx.compose.foundation.layout.PaddingValues(14.dp)) {
+            Column {
+                rows.forEachIndexed { index, row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            row.first,
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.width(56.dp),
+                        )
+                        Text(
+                            row.second,
+                            style = MiuixTheme.textStyles.footnote1,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (index != rows.lastIndex) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().height(0.6.dp)
+                                .background(MiuixTheme.colorScheme.secondaryContainer),
+                        )
+                    }
+                }
+            }
+        }
     }
 }

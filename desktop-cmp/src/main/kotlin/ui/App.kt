@@ -164,7 +164,7 @@ fun App(state: AppUiState) {
                         modifier = Modifier
                             // 桌面是宽屏，手机上正好占满的卡片到这里会拉成一条长带；
                             // 限宽后视觉上接近 Miuix 在手机上的比例。
-                            .widthIn(max = if (state.page == 2) 520.dp else 680.dp)
+                            .widthIn(max = when (state.page) { 2 -> 520.dp; 4 -> 1600.dp; else -> 680.dp })
                             .fillMaxWidth()
                             .fillMaxHeight()
                             .nestedScroll(behavior.nestedScrollConnection),
@@ -182,16 +182,31 @@ fun App(state: AppUiState) {
                 }
             }
         }
+
+        // 右区：控制页独占的第三栏，和左导航、中间画面并列。
+        state.screen?.takeIf { state.page == 4 }?.let { session ->
+            ControlSidebarRail(
+                state = state,
+                peerId = session.peerId,
+                peerName = session.peerName,
+                modifier = Modifier.width(340.dp).fillMaxHeight(),
+            )
+        }
+
+        // 第三栏：控制页专属。离开控制页这块就消失，不占别的页面的位置。
+        val sideSession = state.screen
+        val previewSide = System.getenv("DEMU_SHOT_SIDE") == "1"
+        if (state.page == 4 && (sideSession != null || previewSide)) {
+            ControlSidebarRail(
+                state = state,
+                peerId = sideSession?.peerId ?: "preview",
+                peerName = sideSession?.peerName ?: "Redmi Note 12 Turbo",
+                modifier = Modifier.width(340.dp).fillMaxHeight(),
+            )
+        }
     }
 
     if (state.showNearby) NearbyDialog(state)
-    if (state.showSystemPanel) {
-        SystemPanel(
-            state,
-            state.screen?.peerId ?: "preview",
-            state.screen?.peerName ?: "Redmi Note 12 Turbo",
-        )
-    }
     if (state.pairing) PairCodeDialog(state)
 }
 

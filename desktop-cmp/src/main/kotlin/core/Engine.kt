@@ -772,6 +772,9 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
 
     fun sysStateOf(peerId: String): SysState? = sysStates[peerId]
 
+    /** 对端自报的设备信息（INFO_RES），设备信息页用。 */
+    fun infoOf(peerId: String): JSONObject? = infoCache[peerId]
+
     /** 拉一次完整状态。对方会回 SYS_STATE。 */
     fun refreshSys(peerId: String) {
         val session = links[peerId] ?: run {
