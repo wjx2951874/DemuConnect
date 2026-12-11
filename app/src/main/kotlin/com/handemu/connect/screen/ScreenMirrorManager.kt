@@ -124,7 +124,8 @@ class ScreenMirrorManager(
             if (current.peerId != peerId && isSourceAlive(current)) return@addLinkConnectedListener
             if (!isSourceAlive(current) || current.sockets.none { !it.isClosed }) {
                 DLog.i(context, "auto close stale share on link connect peer=$peerId")
-                closeSource(current, "设备重新连接，旧共享已结束", notify = current.peerId == peerId)
+                // 对方刚重连上来，马上会重新请求，这里只需要清干净，不必再推一句停止。
+                closeSource(current, "设备重新连接，旧共享已结束", notify = false)
             }
         }
         // 兜底：链路已经不在了就别让 source 一直挂着等别人来撞。
@@ -141,11 +142,14 @@ class ScreenMirrorManager(
         // 链路从中继升级到局域网 / P2P 时，旧的数据 socket 还挂在旧路径上，
         // 不重新协商就一直是“徽标写着局域网、画面还是绕道”的状态。
         pairing.addLinkModeListener { peerId, mode ->
-            val current = viewer
-            if (current == null || current.peerId != peerId) return@addLinkModeListener
-            if (mode == LinkMode.Lan || mode == LinkMode.P2p) {
-                scope.launch { reconnectViewer(peerId, _state.value.deviceName) }
-            }
+            val current = viewer ?: return@addLinkModeListener
+            if (current.peerId != peerId) return@addLinkModeListener
+            if (mode != LinkMode.Lan && mode != LinkMode.P2p) return@addLinkModeListener
+            // 每条会话只升一次链路。以前模式在 局域网/中继 之间抖一次就重连一次，
+            // 反复重连会把对端的采集会话反复重建，看到的就是「旧共享已失效」一直弹。
+            if (upgradedGeneration == current.generation) return@addLinkModeListener
+            upgradedGeneration = current.generation
+            scope.launch { reconnectViewer(peerId, _state.value.deviceName) }
         }
         pairing.addDataConnectionHandler { socket, handshake ->
             if (handshake.optString("type") == "SCREEN_DATA_CONNECT") {
@@ -156,6 +160,9 @@ class ScreenMirrorManager(
     }
 
     private val pendingTap = java.util.concurrent.atomic.AtomicReference<Pair<Float, Float>?>(null)
+
+    /** 已经因链路升级重连过的会话代号，防止模式抖动时反复重连。 */
+    @Volatile private var upgradedGeneration: Long = -1L
 
     fun openViewer(peerId: String, name: String) {
         if (viewer?.peerId == peerId && _state.value.error.isBlank()) return
@@ -475,8 +482,15 @@ class ScreenMirrorManager(
             }
             "SCREEN_STOP" -> {
                 val id = message.optString("id")
+                val text = message.optString("message", "对方已结束共享")
+                val restarting = listOf("旧共享已失效", "设备重新连接", "对方重新发起共享").any { text.contains(it) }
                 viewer?.takeIf { it.id == id }?.let {
-                    failViewer(it.generation, message.optString("message", "对方已结束共享"))
+                    if (restarting) {
+                        // 对端在重建采集会话，马上会发新的 READY：别把这句当失败糊到界面上。
+                        _state.update { st -> st.copy(connected = false, message = "正在重新接管画面…") }
+                    } else {
+                        failViewer(it.generation, text)
+                    }
                 }
                 source?.takeIf { it.id == id }?.let {
                     closeSource(it, message.optString("message", "对方已结束控制"))
@@ -505,21 +519,20 @@ class ScreenMirrorManager(
         }
         val existing = source
         if (existing != null) {
-            // 只有「那条共享确实还活着」才算冲突。以前只要 source 对象不为空就一律拒绝，
-            // 上一台设备断线/换网后残留的僵尸会话会把后面所有请求都挡掉，
-            // 对方看到的就是一直“这台设备正在向另一台设备共享屏幕”。
-            if (isSourceAlive(existing) && existing.peerId != peerId) {
+            if (existing.peerId == peerId) {
+                // 同一台设备重新发起（断线重试 / 换链路 / 重进页面）：静默收掉旧会话。
+                // 它是请求方本人，正在等新的 SCREEN_READY，此时给它发 SCREEN_STOP
+                // 只会让对面弹一句「旧共享已失效」——纯噪音，正是之前反复出现的那条提示。
+                DLog.i(context, "restart share for same peer=$peerId")
+                closeSource(existing, "对方重新发起共享", notify = false)
+            } else if (isSourceAlive(existing)) {
                 pairing.sendToPeer(peerId, JSONObject().put("type", "SCREEN_ERROR").put("id", message.optString("id"))
                     .put("message", "这台设备正在向另一台设备共享屏幕"))
                 return
-            }
-            if (!isSourceAlive(existing)) {
+            } else {
+                // 另一台设备的残留会话：它已经不在看了，收掉并告诉它一次就够了。
                 DLog.i(context, "drop stale share peer=${existing.peerId} before serving $peerId")
                 closeSource(existing, "旧共享已失效", notify = true)
-            } else if (existing.peerId == peerId) {
-                // 同一台设备重新连上来（断线重试 / 重进页面）：先把旧会话收干净再重开。
-                DLog.i(context, "restart share for same peer=$peerId")
-                closeSource(existing, "对方重新发起共享", notify = false)
             }
         }
         val id = message.optString("id")
@@ -1040,7 +1053,8 @@ class ScreenMirrorManager(
 
     /** 这条共享是不是还真的在用：链路在、服务进程还活着，或至少还挂着一条没关的流。 */
     private fun isSourceAlive(session: SourceSession): Boolean {
-        if (pairing.linkModeOf(session.peerId) == null) return false
+        // 只看采集进程和数据 socket。以前这里先查链路表，可在断线重连的瞬间
+        // 链路表会短暂为空，于是活着的会话被判成死的，对端就被推一句「旧共享已失效」。
         if (session.process?.isAlive == true) return true
         return session.sockets.any { !it.isClosed }
     }
