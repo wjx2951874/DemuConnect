@@ -590,7 +590,6 @@ class WebConsole(
                 sendJson(JSONObject().put("t", "webrtc-up").put("dcControl", 1))
                 trace("P2P 数据通道已开")
             },
-            onInbound = { bytes -> onBinary(bytes) },
             onClosed = {
                 DLog.i(context, "webrtc channel closed")
                 if (!ready.isCompleted) ready.complete(false)
@@ -605,6 +604,8 @@ class WebConsole(
                 }
             },
         )
+        // P2P 通道下来的控制帧走属性注入：WebRtcLink 里是可变字段，不是构造参数。
+        link.onInbound = { bytes -> onBinary(bytes) }
         rtc = link
         runCatching { link.start() }.onFailure {
             DLog.i(context, "webrtc start failed: ${it.message}")
