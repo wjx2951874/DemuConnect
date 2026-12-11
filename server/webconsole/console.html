@@ -173,8 +173,8 @@
     min-height:240px;padding:10px;overflow:hidden;
     /* 给画布一个确定的盒高，否则竖屏画面会被 max-height 顶出面板、上下被裁掉 */
     height:calc(100dvh - 300px)}
-  .screenwrap canvas{max-width:100%;max-height:100%;width:auto;height:auto;display:block;
-    background:#000;touch-action:none;border-radius:3px}
+  .screenwrap canvas{display:block;background:#000;touch-action:none;border-radius:3px}
+  .screenwrap:fullscreen{height:100dvh;width:100vw;border-radius:0;padding:0}
   .splash{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;
     color:#6b7688;font-size:12.5px;line-height:1.9}
   .splash b{display:block;color:#c9d2e0;font-size:13.5px;margin-bottom:6px;font-weight:550}
@@ -263,7 +263,6 @@
     .devhead .sp .btn{flex:1;min-width:72px;padding:9px 8px}
     .devgrid{grid-template-columns:1fr;gap:10px}
     .screenwrap{min-height:0;padding:6px;height:52dvh}
-    .screenwrap canvas{max-height:100%}
     .statbar{flex-wrap:wrap;gap:10px;font-size:10.5px}
     .statbar .sb-right{margin-left:0}
     .sidetabs button{padding:11px 6px}
@@ -966,12 +965,24 @@
     } catch (e){}
   }
 
+  // 按容器可用空间等比缩放，尺寸直接算成 px 写进 style，不依赖 CSS 的 max-* 推算
+  function fitCanvas(){
+    if (!videoW || !videoH) return;
+    var wrap = $("screenwrap");
+    var availW = wrap.clientWidth, availH = wrap.clientHeight;
+    if (availW < 40 || availH < 40) return;
+    var s = Math.min(availW / videoW, availH / videoH);
+    cv.style.width = Math.round(videoW * s) + "px";
+    cv.style.height = Math.round(videoH * s) + "px";
+  }
+
   function draw(frame){
     var w = frame.displayWidth, h = frame.displayHeight;
     if (w !== videoW || h !== videoH){
       videoW = w; videoH = h;
       cv.width = w; cv.height = h;
       $("sbRes").textContent = w + "×" + h;
+      requestAnimationFrame(fitCanvas);
     }
     ctx.drawImage(frame, 0, 0, w, h);
     $("screenwrap").classList.add("ready");
@@ -1681,6 +1692,10 @@
   });
 
   /* ================= 启动 ================= */
+  window.addEventListener("resize", fitCanvas);
+  window.addEventListener("orientationchange", function(){ setTimeout(fitCanvas, 250); });
+  document.addEventListener("fullscreenchange", function(){ setTimeout(fitCanvas, 120); });
+  if (window.ResizeObserver) new ResizeObserver(fitCanvas).observe($("screenwrap"));
   setConn("未连接", "");
   renderEvents();
   if (token){
