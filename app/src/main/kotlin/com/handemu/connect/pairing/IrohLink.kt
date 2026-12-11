@@ -19,7 +19,7 @@ object IrohLink {
     private const val KEY_RELAYS = "relays"
 
     /** 没配置时用的自建中继（香港，Caddy 终止 TLS 后反代到 iroh-relay）。 */
-    const val DEFAULT_RELAY = "http://122.51.16.195:21180,https://relay.handemu.com/"
+    const val DEFAULT_RELAY = "http://relay.handemu.com/,http://122.51.16.195:21180"
 
     @Volatile private var nodeId: String? = null
     @Volatile private var started = false
