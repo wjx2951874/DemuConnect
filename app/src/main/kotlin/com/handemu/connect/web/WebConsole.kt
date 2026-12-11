@@ -95,8 +95,9 @@ class WebConsole(
 
     /** 账号模式：phone 带着 token 和本机设备号上线，不需要配对码。 */
     private fun openAccountSocket(token: String) {
-        val raw = "$BASE_WS/ws?role=device&device=${encodeURIComponent(identity.id)}" +
-            "&name=${encodeURIComponent(identity.name)}&token=${encodeURIComponent(token)}"
+        fun enc(v: String) = java.net.URLEncoder.encode(v, "UTF-8")
+        val raw = "$BASE_WS/ws?role=device&device=${enc(identity.id)}" +
+            "&name=${enc(identity.name)}&token=${enc(token)}"
         // 注意括号：replace 只作用在拼接结果上，否则只换了后半段
         val url = raw.replace("https://", "wss://").replace("http://", "ws://")
         _state.update { it.copy(message = "已上线，等待网页连接…") }
