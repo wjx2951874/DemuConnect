@@ -1,6 +1,7 @@
 package ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -123,6 +125,7 @@ fun App(state: AppUiState) {
         }
     }
 
+    if (state.showNearby) NearbyDialog(state)
     if (state.pairing) PairCodeDialog(state)
 }
 
@@ -131,14 +134,14 @@ fun App(state: AppUiState) {
 private fun androidx.compose.foundation.lazy.LazyListScope.devicesPage(state: AppUiState) {
     item { ThisComputerCard(state) }
     item { SectionLabel("已配对设备") }
-    items(state.peers) { peer -> PeerRow(peer) }
+    if (state.peers.isEmpty()) {
+        item { EmptyCard("还没有配对设备", "让手机打开 Demu 互联，会自动出现在下面") }
+    } else {
+        items(state.peers) { peer -> PeerRow(peer) }
+    }
     item {
         Button(
-            onClick = {
-                state.pairCode = "394 817"
-                state.pairPeerName = "新的 Android 设备"
-                state.pairing = true
-            },
+            onClick = { state.showNearby = true },
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
             colors = ButtonDefaults.buttonColorsPrimary(),
         ) {
@@ -164,7 +167,12 @@ private fun ThisComputerCard(state: AppUiState) {
             }
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(state.localName, style = MiuixTheme.textStyles.title4)
+                Text(
+                    state.localName,
+                    style = MiuixTheme.textStyles.title4,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Text(
                     "ID ${state.localId}",
                     style = MiuixTheme.textStyles.footnote2,
@@ -190,7 +198,7 @@ private fun SectionLabel(text: String) {
 }
 
 @Composable
-private fun PeerRow(peer: PeerDevice) {
+private fun PeerRow(peer: core.PeerView) {
     Card(insideMargin = PaddingValues(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -212,12 +220,11 @@ private fun PeerRow(peer: PeerDevice) {
             }
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(peer.name, style = MiuixTheme.textStyles.body1)
+                Text(peer.name, style = MiuixTheme.textStyles.body1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     buildString {
                         append(if (peer.online) "在线" else "离线")
-                        if (peer.online && peer.link.isNotEmpty()) append(" · ${peer.link}")
-                        if (!peer.online && peer.link.isNotEmpty()) append(" · ${peer.link}")
+                        if (peer.link.isNotEmpty()) append(" · ${peer.link}")
                         if (peer.ip.isNotEmpty()) append(" · ${peer.ip}")
                     },
                     style = MiuixTheme.textStyles.footnote2,
@@ -229,9 +236,9 @@ private fun PeerRow(peer: PeerDevice) {
                     buildString {
                         append(peer.battery)
                         append("%")
-                        if (peer.charging) append(" ⚡")
+                        if (peer.charging) append(" 充电中")
                     },
-                    style = MiuixTheme.textStyles.footnote1,
+                    style = MiuixTheme.textStyles.footnote2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
                 Spacer(Modifier.width(10.dp))
@@ -240,9 +247,22 @@ private fun PeerRow(peer: PeerDevice) {
                 modifier = Modifier
                     .size(8.dp)
                     .clip(CircleShape)
-                    .background(
-                        if (peer.online) Color(0xFF34C759) else MiuixTheme.colorScheme.disabledOnSurface,
-                    ),
+                    .background(if (peer.online) Color(0xFF34C759) else MiuixTheme.colorScheme.disabledOnSurface),
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyCard(title: String, summary: String) {
+    Card(insideMargin = PaddingValues(24.dp)) {
+        Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(title, style = MiuixTheme.textStyles.body1)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                summary,
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
         }
     }
@@ -359,8 +379,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsPage(state: A
     item {
         Card(insideMargin = PaddingValues(6.dp)) {
             SettingRow("保存到", state.receiveDir)
-            SwitchRow("自动接收文件", "对方发起传输时不再询问", state.autoAccept) { state.autoAccept = it }
-            SwitchRow("剪贴板同步", "两台设备复制即互通", state.clipboardSync, last = true) { state.clipboardSync = it }
+            SwitchRow("自动接收文件", "对方发起传输时不再询问", state.autoAccept) {
+                state.autoAccept = it
+                state.engine.autoAccept = it
+            }
+            SwitchRow("剪贴板同步", "两台设备复制即互通", state.clipboardSync, last = true) {
+                state.clipboardSync = it
+                state.engine.clipboardSync = it
+            }
         }
     }
     item { SectionLabel("连接") }
@@ -448,27 +474,24 @@ private fun PairCodeDialog(state: AppUiState) {
         show = state.pairing,
         title = "与新设备配对",
         summary = state.pairPeerName,
-        onDismissRequest = { state.pairing = false },
+        onDismissRequest = { state.engine.cancelPairing(); state.bump() },
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.Center,
             ) {
-                state.pairCode.split(" ").forEach { group ->
+                val code = state.pairCode.padStart(6, '0')
+                listOf(code.take(3), code.drop(3)).forEach { group ->
                     Box(
                         modifier = Modifier
                             .padding(horizontal = 4.dp)
-                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .background(MiuixTheme.colorScheme.secondaryContainer)
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            group,
-                            style = MiuixTheme.textStyles.title2,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                        Text(group, style = MiuixTheme.textStyles.title2, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -478,21 +501,72 @@ private fun PairCodeDialog(state: AppUiState) {
                 style = MiuixTheme.textStyles.footnote2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
+            if (state.pairError.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(state.pairError, style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.error)
+            }
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 TextButton(
                     text = "取消",
-                    onClick = { state.pairing = false },
+                    onClick = { state.engine.cancelPairing(); state.bump() },
                     modifier = Modifier.weight(1f),
                 )
                 Button(
-                    onClick = { state.pairing = false },
+                    onClick = { state.engine.confirmPairing() },
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColorsPrimary(),
                 ) {
                     Text("完成")
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun NearbyDialog(state: AppUiState) {
+    WindowDialog(
+        show = state.showNearby,
+        title = "附近设备",
+        summary = if (state.nearby.isEmpty()) "正在搜索同一 Wi-Fi 下的设备…" else "在同一 Wi-Fi 下自动发现",
+        onDismissRequest = { state.showNearby = false },
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (state.nearby.isEmpty()) {
+                Text(
+                    "让手机端打开 Demu 互联并停留在设备页，两台设备会互相广播身份。",
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            } else {
+                state.nearby.forEach { peer ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(peer.name, style = MiuixTheme.textStyles.body1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                peer.ip,
+                                style = MiuixTheme.textStyles.footnote2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                state.showNearby = false
+                                state.engine.pairWith(peer)
+                            },
+                            colors = ButtonDefaults.buttonColorsPrimary(),
+                        ) {
+                            Text("配对")
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            TextButton(text = "关闭", onClick = { state.showNearby = false }, modifier = Modifier.fillMaxWidth())
         }
     }
 }

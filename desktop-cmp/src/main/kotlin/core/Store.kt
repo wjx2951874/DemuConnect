@@ -1,0 +1,160 @@
+package core
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.security.PrivateKey
+import java.security.PublicKey
+
+data class PairedPeer(
+    val id: String,
+    val name: String,
+    val publicKey: String,
+    val lastIp: String,
+    val lastPort: Int,
+    val lastIp6: String = "",
+    val lastPort6: Int = 0,
+    val node: String = "",
+    val pairedAt: Long = System.currentTimeMillis(),
+    val owner: String = "local",
+)
+
+data class DiscoveredPeer(
+    val id: String,
+    val name: String,
+    val publicKey: String,
+    val ip: String,
+    val port: Int,
+    val port6: Int = 0,
+)
+
+/** 落盘位置：Windows 走 %APPDATA%\DemuConnect，其它系统走 ~/.demuconnect。 */
+fun dataDir(): File {
+    val appData = System.getenv("APPDATA")
+    val base = if (!appData.isNullOrBlank()) File(appData, "DemuConnect") else File(System.getProperty("user.home"), ".demuconnect")
+    base.mkdirs()
+    return base
+}
+
+/**
+ * 身份与已配对设备。存成单个 JSON 文件，字段名与 Android 端 SharedPreferences 里的键保持一致，
+ * 方便以后做「从手机导出一份配置」这种迁移。
+ */
+class Store(private val dir: File = dataDir()) {
+    private val file = File(dir, "identity.json")
+    private val peersFile = File(dir, "peers.json")
+
+    var publicKey: String = ""
+        private set
+    lateinit var privateKey: PrivateKey
+        private set
+    var id: String = ""
+        private set
+    var name: String = defaultName()
+        private set
+    var receiveDir: String = File(System.getProperty("user.home"), "Downloads").absolutePath
+        private set
+
+    init {
+        load()
+    }
+
+    private fun load() {
+        val json = runCatching { JSONObject(file.readText()) }.getOrNull()
+        val storedPrivate = json?.optString("private_key")?.takeIf { it.isNotBlank() }
+        val storedPublic = json?.optString("public_key")?.takeIf { it.isNotBlank() }
+        if (storedPrivate != null && storedPublic != null) {
+            privateKey = Crypto.decodePrivate(storedPrivate)
+            publicKey = storedPublic
+            id = json.optString("device_id").takeIf { it.isNotBlank() } ?: Crypto.fingerprint(publicKey)
+        } else {
+            val pair = Crypto.newKeyPair()
+            privateKey = pair.private
+            publicKey = Crypto.encodePublic(pair.public)
+            id = Crypto.fingerprint(publicKey)
+        }
+        name = json?.optString("device_name")?.takeIf { it.isNotBlank() } ?: defaultName()
+        receiveDir = json?.optString("receive_dir")?.takeIf { it.isNotBlank() }
+            ?: File(System.getProperty("user.home"), "Downloads").absolutePath
+        saveIdentity()
+    }
+
+    fun rename(newName: String) {
+        if (newName.isBlank()) return
+        name = newName.trim()
+        saveIdentity()
+    }
+
+    fun setReceiveDir(path: String) {
+        if (path.isBlank()) return
+        receiveDir = path
+        saveIdentity()
+    }
+
+    private fun saveIdentity() {
+        val json = JSONObject()
+            .put("private_key", Crypto.encodePrivate(privateKey))
+            .put("public_key", publicKey)
+            .put("device_id", id)
+            .put("device_name", name)
+            .put("receive_dir", receiveDir)
+        runCatching { file.writeText(json.toString(2)) }
+    }
+
+    fun peers(): List<PairedPeer> = runCatching {
+        val array = JSONArray(peersFile.readText())
+        buildList {
+            for (i in 0 until array.length()) {
+                val o = array.getJSONObject(i)
+                add(
+                    PairedPeer(
+                        id = o.getString("id"),
+                        name = o.optString("name"),
+                        publicKey = o.getString("public_key"),
+                        lastIp = o.optString("last_ip"),
+                        lastPort = o.optInt("last_port"),
+                        lastIp6 = o.optString("last_ip6"),
+                        lastPort6 = o.optInt("last_port6"),
+                        node = o.optString("node"),
+                        pairedAt = o.optLong("paired_at"),
+                        owner = o.optString("owner", "local"),
+                    ),
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
+
+    fun upsert(peer: PairedPeer) = save(peers().filterNot { it.id == peer.id } + peer)
+
+    fun remove(peerId: String) = save(peers().filterNot { it.id == peerId })
+
+    fun peer(peerId: String): PairedPeer? = peers().firstOrNull { it.id == peerId }
+
+    fun publicKeyOf(peerId: String): PublicKey? =
+        peer(peerId)?.let { runCatching { Crypto.decodePublic(it.publicKey) }.getOrNull() }
+
+    private fun save(peers: List<PairedPeer>) {
+        val array = JSONArray()
+        peers.forEach { p ->
+            array.put(
+                JSONObject()
+                    .put("id", p.id)
+                    .put("name", p.name)
+                    .put("public_key", p.publicKey)
+                    .put("last_ip", p.lastIp)
+                    .put("last_port", p.lastPort)
+                    .put("last_ip6", p.lastIp6)
+                    .put("last_port6", p.lastPort6)
+                    .put("node", p.node)
+                    .put("paired_at", p.pairedAt)
+                    .put("owner", p.owner),
+            )
+        }
+        runCatching { peersFile.writeText(array.toString(2)) }
+    }
+
+    private fun defaultName(): String = runCatching {
+        val host = java.net.InetAddress.getLocalHost().hostName.substringBefore('.')
+        if (host.isBlank()) "Windows 电脑" else host
+    }.getOrDefault("Windows 电脑")
+}

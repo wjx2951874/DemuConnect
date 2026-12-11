@@ -1,0 +1,49 @@
+name: desktop-cmp
+
+# Windows 端（Compose Multiplatform + 官方 Miuix）
+# 说明：jpackage 不能交叉编译，MSI/EXE 必须在 Windows 上打，所以打包放在 windows-latest。
+on:
+  push:
+    paths:
+      - 'desktop-cmp/**'
+      - '.github/workflows/desktop-cmp.yml'
+  workflow_dispatch:
+
+jobs:
+  verify:
+    name: 协议互通自测
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: 运行自测（配对/链路/剪贴板/防冒充）
+        working-directory: desktop-cmp
+        run: ./gradlew selfTest --no-daemon --console=plain
+
+  build-windows:
+    name: 打 Windows 安装包
+    runs-on: windows-latest
+    needs: verify
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: 编译并打包 MSI + EXE
+        working-directory: desktop-cmp
+        run: ./gradlew packageReleaseDistributionForCurrentOS --no-daemon --console=plain
+      - name: 收集产物
+        shell: pwsh
+        run: |
+          Get-ChildItem -Recurse desktop-cmp/build/compose/binaries/main-release | Select-Object FullName, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DemuConnect-Windows
+          path: |
+            desktop-cmp/build/compose/binaries/main-release/msi/*.msi
+            desktop-cmp/build/compose/binaries/main-release/exe/*.exe
+          if-no-files-found: warn

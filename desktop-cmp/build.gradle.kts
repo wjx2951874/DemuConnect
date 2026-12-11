@@ -21,6 +21,8 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-ui:$miuixVersion")
     implementation("top.yukonga.miuix.kmp:miuix-window:$miuixVersion")
     implementation("top.yukonga.miuix.kmp:miuix-icons-symbol:$miuixVersion")
+    // 与 Android 端共用同一套 JSON 语义（org.json），端口协议代码时字段名零改动
+    implementation("org.json:json:20240303")
 }
 
 compose.desktop {
@@ -41,4 +43,10 @@ compose.desktop {
             }
         }
     }
+}
+// 互通自测：两个引擎在本机真实互连，验证配对码、确认、链路、信息、剪贴板
+tasks.register<JavaExec>("selfTest") {
+    group = "verification"
+    mainClass.set("core.SelfTestKt")
+    classpath = sourceSets["main"].runtimeClasspath
 }
