@@ -48,7 +48,7 @@ class DemuKeepAliveService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.app_icon)
+            .setSmallIcon(R.drawable.ic_stat_demu)
             .setContentTitle("Demu 互联")
             .setContentText("正在保持设备连接，退出界面也不会掉线")
             .setContentIntent(openApp)

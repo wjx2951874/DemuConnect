@@ -1,6 +1,8 @@
 package com.handemu.connect.ui
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.animation.core.Animatable
@@ -41,11 +43,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
@@ -655,19 +658,19 @@ private fun OnboardingControls(
     ) {
         if (step == STEP_WELCOME) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                // 圆形继续键用 Miuix 的默认（浅色）按钮配色，不是主色实心块。
                 Button(
                     onClick = onPrimary,
-                    cornerRadius = 48.dp,
-                    minWidth = 96.dp,
-                    minHeight = 96.dp,
+                    cornerRadius = 44.dp,
+                    minWidth = 88.dp,
+                    minHeight = 88.dp,
                     insideMargin = PaddingValues(0.dp),
-                    colors = ButtonDefaults.buttonColorsPrimary(),
                 ) {
                     Icon(
                         imageVector = MiuixIcons.ChevronForward,
                         contentDescription = "继续",
-                        tint = MiuixTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(34.dp),
+                        tint = MiuixTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(30.dp),
                     )
                 }
             }
@@ -720,24 +723,33 @@ private fun WelcomePage(onContinue: () -> Unit) {
         scale.animateTo(1f, tween(460, easing = IntroCubicOut))
     }
 
+    val icon = rememberAppIcon()
+
     Column(
         Modifier.fillMaxSize().padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Image(
-            painter = painterResource(R.drawable.app_icon),
-            contentDescription = null,
-            modifier = Modifier
-                .size(108.dp)
-                .graphicsLayer {
-                    this.alpha = alpha.value
-                    scaleX = scale.value
-                    scaleY = scale.value
-                }
-                .clip(RoundedCornerShape(26.dp)),
-            contentScale = ContentScale.Crop,
-        )
+        if (icon != null) {
+            Image(
+                bitmap = icon,
+                contentDescription = null,
+                modifier = Modifier
+                    .size(120.dp)
+                    .graphicsLayer {
+                        this.alpha = alpha.value
+                        scaleX = scale.value
+                        scaleY = scale.value
+                    },
+            )
+        } else {
+            Text(
+                text = "Demu",
+                fontSize = 48.sp,
+                fontWeight = FontWeight.Bold,
+                color = MiuixTheme.colorScheme.onBackground,
+            )
+        }
         Spacer(Modifier.height(26.dp))
         Text(
             text = "Demu互联",
@@ -746,6 +758,31 @@ private fun WelcomePage(onContinue: () -> Unit) {
             color = MiuixTheme.colorScheme.onBackground,
             modifier = Modifier.graphicsLayer { this.alpha = alpha.value },
         )
+    }
+}
+
+/**
+ * 运行时从系统读取应用图标。
+ *
+ * 不能直接 painterResource(R.mipmap.ic_launcher)：Android 8+ 会解析到自适应图标的 XML，
+ * Compose 画不出来。这里拿 Drawable 自己画到位图上，自适应图标和换图标都能正常跟随。
+ */
+@Composable
+private fun rememberAppIcon(): ImageBitmap? {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val px = with(density) { 128.dp.roundToPx() }
+    return remember(px) {
+        val drawable = runCatching { context.getDrawable(R.mipmap.ic_launcher) }.getOrNull()
+            ?: runCatching { context.applicationInfo.loadIcon(context.packageManager) }.getOrNull()
+            ?: return@remember null
+        runCatching {
+            val bitmap = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            drawable.setBounds(0, 0, px, px)
+            drawable.draw(canvas)
+            bitmap.asImageBitmap()
+        }.getOrNull()
     }
 }
 
