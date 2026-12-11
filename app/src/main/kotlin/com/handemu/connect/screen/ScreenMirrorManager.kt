@@ -179,12 +179,7 @@ class ScreenMirrorManager(
                 return@launch
             }
             val sent = pairing.sendToPeer(peerId, JSONObject()
-                .put("type", "SCREEN_OFFER").put("id", id).put("version", SERVER_VERSION)
-                // 声音开关由观看端决定：不然被控机自己上次静音过，就永远抓不到声音，
-                // 观看端还只会看到“对端系统不支持音频捕获”，怎么点都没用。
-                .put("audio", !desiredMuted && !audioCaptureSuppressed)
-                // 编码偏好由观看端带过去：Opus 解不开就换成 PCM，不必让用户去猜。
-                .put("audio_codec", audioCodecPref()))
+                .put("type", "SCREEN_OFFER").put("id", id).put("version", SERVER_VERSION))
             if (!sent && viewer === session) {
                 failViewer(gen, "对方不在线，无法发起屏幕控制")
             }
@@ -389,10 +384,6 @@ class ScreenMirrorManager(
     fun setMuted(muted: Boolean) {
         desiredMuted = muted
         setAudioRequested(!muted)
-        // 静音 = 把声音还给被控机。只在本地把音量调 0 会变成两台都没声：
-        // 源端音频被 scrcpy 抓走，原本就不在本机扬声器上，这边再静音就彻底听不见了。
-        audioCaptureSuppressed = muted
-        lastAudioFallbackAt = 0L
         _state.update { it.copy(audioEnabled = !muted) }
         val session = viewer ?: return
         val peerId = session.peerId.ifBlank { _state.value.peerId }
@@ -533,8 +524,6 @@ class ScreenMirrorManager(
         }
         val id = message.optString("id")
         val newSource = SourceSession(id, peerId, (System.nanoTime() and 0x7fffffff).toInt())
-        newSource.peerWantsAudio = message.optBoolean("audio", true)
-        newSource.peerAudioCodec = message.optString("audio_codec", "raw").ifBlank { "raw" }
         source = newSource
         _state.update {
             it.copy(sharingPeerId = peerId, sharingActive = true, sharingMessage = "正在启动屏幕共享…")
@@ -600,37 +589,20 @@ class ScreenMirrorManager(
                 DLog.i(context, "ADB shell SELinux probe failed: ${probe.output}")
             }
         }
-        // 抓系统声音要 CAPTURE_AUDIO_OUTPUT（签名权限）：Shizuku 的 shell 身份最稳，
-        // Root 在部分 ROM 上也能过，所以两条通道都试，谁可用用哪个，不再一刀切。
-        // 只看对方这次要不要声音：本机自己上次当观看端时的静音/失败状态不参与判断，
-        // 否则一台设备只要静过一次，之后当被控机就再也传不出声音。
-        val audioWanted = Build.VERSION.SDK_INT >= 30 && session.peerWantsAudio
-        // 早期版本用 Root 通道就能抓到声音，后来加了“必须 Shizuku”的硬门槛，
-        // 等于把本来就正常的手机一刀切成没声音。这里恢复成两条通道都能用。
-        val audio = audioWanted
-        if (Build.VERSION.SDK_INT < 30) {
+        // 抓系统声音要 CAPTURE_AUDIO_OUTPUT（签名权限），Shizuku 的 shell 身份最稳，
+        // Root 在部分 ROM 上也能过，两条通道都试。
+        val audio = Build.VERSION.SDK_INT >= 30
+        if (!audio) {
             DLog.i(context, "audio skipped: sdk=" + Build.VERSION.SDK_INT)
             session.audioNote = "被控机是 Android 10 及以下，系统不支持共享内部声音"
             _state.update { it.copy(message = "这台设备是 Android 10 及以下，系统不支持共享内部声音") }
-        } else if (audioWanted && !privilege.state.value.anyReady) {
-            DLog.i(context, "audio skipped: no privilege channel")
-            session.audioNote = "被控机没有任何提权通道，抓不到系统声音"
-            _state.update { it.copy(message = "声音留在被控机：需要 Root 或 Shizuku 才能抓系统声音") }
         }
         session.audioEnabled = audio
+        // 回到最初能出声的那套：raw PCM 直通，接收端 AudioTrack 直接写，不碰 MediaCodec。
+        // 不要改回 opus——scrcpy 的默认编码就是 opus，一改就会在部分 ROM 上炸解码器。
         val audioParams = if (audio) {
-            // Opus 只要 64 kbps；原来的 raw PCM 是 1.5 Mbps，会把视频码率挤没。
-            // send_stream_meta/send_frame_meta 必须显式开：接收端靠 4 字节 codec id 和
-            // 12 字节包头（含 config 标志）来解流，服务端默认值一变就全错位。
-            if (session.peerAudioCodec == "raw") {
-                // PCM 直通：必须显式 audio_codec=raw。scrcpy 的默认编码就是 opus，
-                // 少写这一项等于还在用 opus，接收端照样进 MediaCodec 然后炸在 Released。
-                "audio=true audio_codec=raw audio_source=output audio_dup=true " +
-                    "send_stream_meta=true send_frame_meta=true"
-            } else {
-                "audio=true audio_codec=opus audio_bit_rate=64000 audio_source=output audio_dup=true " +
-                    "send_stream_meta=true send_frame_meta=true"
-            }
+            "audio=true audio_codec=raw audio_bit_rate=256000 audio_source=output audio_dup=true " +
+                "send_stream_meta=true send_frame_meta=true"
         } else "audio=false"
 
         // 中继链路要绕一圈公网，12 Mbps 根本喂不动，还会在 TCP 里堆出几秒延迟。
@@ -712,7 +684,7 @@ class ScreenMirrorManager(
                 }
             }
         }.apply { isDaemon = true; name = "demu-scrcpy-log"; start() }
-        DLog.i(context, "screen source started id=${session.id} channel=${session.channel} audio=$audio codec=${session.peerAudioCodec}")
+        DLog.i(context, "screen source started id=${session.id} channel=${session.channel} audio=$audio")
         if (audio) {
             // scrcpy 抓声音失败时只在日志里吐一句，界面上什么都不说，用户只能看到“声音未接通”。
             // 这里把它的原话捞出来回给观看端，别再让人猜。
@@ -973,41 +945,14 @@ class ScreenMirrorManager(
                         if (viewer == session) _state.update { it.copy(message = "画面和声音已连接") }
                     },
                     onError = { error ->
-                        // 无音频不影响屏幕控制，但绝不能两台都没声：
-                        // 解码失败就把音频捕获整个关掉，声音交还被控机。
+                        // 音频坏了不影响画面：只把状态说清楚，不做自动重连（重连只会越连越乱）。
                         DLog.i(context, "screen audio stopped: $error")
-                        val now = System.currentTimeMillis()
-                        val canFallback = viewer == session && now - lastAudioFallbackAt > 15_000
-                        if (canFallback && audioCodecPref() != "raw") {
-                            lastAudioFallbackAt = now
-                            setAudioCodec("raw")
-                            _state.update { it.copy(message = "声音编码不兼容，改用 PCM 重连…") }
-                            DLog.i(context, "audio fallback to raw pcm, reason=$error")
-                            val peer = session.peerId.ifBlank { _state.value.peerId }
-                            if (peer.isNotBlank()) {
-                                scope.launch { reconnectViewer(peer, _state.value.deviceName, notifyPeer = false) }
-                            }
-                        } else if (canFallback) {
-                            lastAudioFallbackAt = now
-                            audioCaptureSuppressed = true
-                            val peer = session.peerId.ifBlank { _state.value.peerId }
-                            if (peer.isNotBlank()) {
-                                _state.update {
-                                    it.copy(audioEnabled = false, message = "声音解码失败，已交还被控机，正在重连…")
-                                }
-                                DLog.i(context, "audio fallback: hand sound back to peer=$peer reason=$error")
-                                scope.launch { reconnectViewer(peer, _state.value.deviceName, notifyPeer = false) }
-                            } else {
-                                _state.update { it.copy(audioEnabled = false, message = "声音未接通，画面和控制仍可用") }
-                            }
-                        } else {
-                            _state.update {
-                                it.copy(
-                                    audioEnabled = false,
-                                    message = "声音未接通：${error.take(70)}",
-                                    error = "声音未接通：${error.take(140)}",
-                                )
-                            }
+                        _state.update {
+                            it.copy(
+                                audioEnabled = false,
+                                message = "声音未接通：${error.take(70)}",
+                                error = "声音未接通：${error.take(140)}",
+                            )
                         }
                     })
                 session.audio = audioPlayer
@@ -1016,12 +961,10 @@ class ScreenMirrorManager(
                 scope.launch { audioPlayer.run() }
             } else if (viewer == session) {
                 // 没拿到音频流：主动静音时声音本来就在被控机上，别误报成「未接通」。
-                val handedBack = audioCaptureSuppressed || desiredMuted
                 _state.update {
                     it.copy(
                         audioEnabled = false,
-                        message = if (handedBack) "声音留在被控机，本机不转发"
-                        else "声音未接通：对端没有建立音频流（${if (session.supportsAudio) "已声明支持" else "未声明支持"}）",
+                        message = "声音未接通：对端没有建立音频流（${if (session.supportsAudio) "已声明支持" else "未声明支持"}）",
                     )
                 }
             }
@@ -1124,16 +1067,6 @@ class ScreenMirrorManager(
     /** 用户最后一次选择的静音状态，重连后要延续。 */
     @Volatile private var desiredMuted: Boolean = !audioRequested()
 
-    /**
-     * 本次会话是否不抓声音。抓声音会把被控机的播放通路改成 loopback，
-     * 被控机自己就没声了；所以只要这边不打算出声（静音/解码失败），
-     * 就干脆别抓，让声音留在被控机上——绝不允许两头都听不见。
-     */
-    @Volatile private var audioCaptureSuppressed: Boolean = false
-
-    /** 解码失败自动交还声音的节流，防止反复重连成环。 */
-    @Volatile private var lastAudioFallbackAt: Long = 0L
-
     /** 声音默认抓：镜像的意义就是把对端声音一起带过来，以前默认关着等于永远没声。 */
     private fun audioRequested(): Boolean =
         runCatching {
@@ -1148,26 +1081,6 @@ class ScreenMirrorManager(
             }
             prefs.getBoolean("audio_requested", true)
         }.getOrDefault(true)
-
-    /**
-     * 音频编码偏好。
-     *
-     * 默认 raw（PCM 直通）：早期能正常出声的版本走的就是这条路，接收端直接用 AudioTrack 播，
-     * 不经过 MediaCodec。Opus 虽然省带宽，但解码头（csd / 12 字节包）在不同 ROM 上很容易
-     * 炸成「queueInputBuffer ... state: Released」，用户看到的就是一直“声音未接通”。
-     * 键名换成 v2，避免老版本已经写坏的 opus 偏好继续生效。
-     */
-    private fun audioCodecPref(): String = runCatching {
-        context.getSharedPreferences("demu_screen", Context.MODE_PRIVATE)
-            .getString("audio_codec_v2", "raw") ?: "raw"
-    }.getOrDefault("raw")
-
-    private fun setAudioCodec(value: String) {
-        runCatching {
-            context.getSharedPreferences("demu_screen", Context.MODE_PRIVATE)
-                .edit().putString("audio_codec_v2", value).apply()
-        }
-    }
 
     private fun setAudioRequested(value: Boolean) {
         runCatching {
@@ -1221,9 +1134,6 @@ class ScreenMirrorManager(
         /** 本次会话是否真的抓了声音；就绪消息必须和这个一致，否则观看端会去接不存在的音频流。 */
         @Volatile var audioEnabled: Boolean = false
         /** 观看端这一次明确要声音；老版本不带这个字段，按要处理。 */
-        @Volatile var peerWantsAudio: Boolean = true
-        /** 观看端希望的音频编码：opus / raw。raw 是早期版本能出声的那套。 */
-        @Volatile var peerAudioCodec: String = "raw"
         /** 没抓声音时给观看端的明确原因，别让它干猜。 */
         @Volatile var audioNote: String = ""
         @Volatile var inputPermissionReported: Boolean = false
