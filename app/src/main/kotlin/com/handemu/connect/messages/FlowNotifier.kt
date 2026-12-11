@@ -68,6 +68,8 @@ object FlowNotifier {
         if (message.own) return
         if (message.kind != FlowKind.APP_NOTIFICATION) return
         if (message.title.isBlank() && message.body.isBlank()) return
+        // 只有标题的通知在对方那儿没有可用信息，不占通知栏。
+        if (message.body.isBlank()) return
         if (!bannerEnabled(context)) return
         val manager = NotificationManagerCompat.from(context)
         // Android 13+ 没拿到 POST_NOTIFICATIONS 时 notify 会静默失败，提前退出省一次无用的构建。
@@ -78,6 +80,8 @@ object FlowNotifier {
         val title = message.title.ifBlank { message.appPackage.ifBlank { "通知" } }
         val body = message.body.ifBlank { "（无正文）" }
         val from = message.sourceName.trim()
+        // HyperOS 的通知不显示 subText，设备名直接拼进标题，一眼看出是哪台设备发来的。
+        val displayTitle = if (from.isNotBlank() && !title.contains(from)) "$title ｜ $from" else title
 
         val open = baseIntent(context).putExtra(EXTRA_OPEN_FLOW, message.id)
         val openPending = PendingIntent.getActivity(
@@ -87,10 +91,9 @@ object FlowNotifier {
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher)
-            .setContentTitle(title)
+            .setContentTitle(displayTitle)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setSubText(if (from.isNotBlank()) "来自 $from" else null)
             .setWhen(message.occurredAt)
             .setShowWhen(true)
             .setAutoCancel(true)

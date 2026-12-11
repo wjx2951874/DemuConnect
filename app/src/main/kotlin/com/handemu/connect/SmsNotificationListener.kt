@@ -11,9 +11,22 @@ class SmsNotificationListener : NotificationListenerService() {
         "com.samsung.android.messaging",
     )
 
+    /**
+     * 不值得流转的通知来源。
+     * Shizuku 的「权限管理服务」、系统 UI、安装器这类通知只有一句状态提示，没有正文，
+     * 流转过去只会在对方通知栏里占一行，属于噪音。
+     */
+    private val ignoredPackages = setOf(
+        "moe.shizuku.privileged.api",
+        "com.android.systemui",
+        "com.android.packageinstaller",
+        "com.miui.packageinstaller",
+    )
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val current = sbn ?: return
         if (current.packageName == packageName) return
+        if (current.packageName in ignoredPackages) return
         // 系统“某某共 3 条新消息”这类汇总条目没有正文，跳过避免占位。
         if (current.notification?.flags?.and(Notification.FLAG_GROUP_SUMMARY) != 0) return
         val notification = current.notification ?: return
@@ -57,6 +70,9 @@ class SmsNotificationListener : NotificationListenerService() {
                 packageManager.getApplicationInfo(current.packageName, 0),
             ).toString()
         }.getOrDefault(current.packageName)
+        // 只有标题没有正文的通知不流转：多半是「正在运行」「已连接」这类状态提示，
+        // 对方收到也没法据此做任何事，只会把通知栏刷满。
+        if (text.isBlank()) return
         // 通知流转总开关：关掉后本机通知不再上报给同账户设备，短信通道不受影响。
         if (!com.handemu.connect.messages.FlowNotifier.forwardEnabled(applicationContext)) return
         app.messageCenter.publishNotification(
