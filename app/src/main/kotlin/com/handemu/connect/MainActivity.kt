@@ -98,6 +98,7 @@ import com.handemu.connect.pairing.PeerPermission
 import com.handemu.connect.privilege.PrivilegeChannel
 import com.handemu.connect.privilege.PrivilegeState
 import com.handemu.connect.privilege.ShizukuRequestResult
+import com.handemu.connect.ui.OnboardingScreen
 import com.handemu.connect.ui.AccountScreen
 import com.handemu.connect.ui.AppShell
 import com.handemu.connect.ui.BAR_DEFAULT
@@ -198,6 +199,22 @@ private fun DemuConnectApp(
     val app = context as DemuApp
     val account = app.account
     val pairing = app.pairing
+
+    // 首次启动先走引导：提升权限 → 登录（可跳过）→ 权限清单。
+    // 标记存在 SharedPreferences，之后不再打扰。
+    val onboardPrefs = remember { context.getSharedPreferences("demu_onboarding", android.content.Context.MODE_PRIVATE) }
+    var onboarded by remember { mutableStateOf(onboardPrefs.getBoolean("done", false)) }
+    if (!onboarded) {
+        OnboardingScreen(
+            privilege = app.privilege,
+            onFinish = { openLogin ->
+                onboardPrefs.edit().putBoolean("done", true).apply()
+                onboarded = true
+                if (openLogin) tab = 2
+            },
+        )
+        return
+    }
 
     LaunchedEffect(launchIntent) {
         val value = launchIntent ?: return@LaunchedEffect
