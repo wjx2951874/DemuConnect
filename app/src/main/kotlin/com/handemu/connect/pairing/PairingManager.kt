@@ -56,6 +56,9 @@ class PairingManager(
     private val ownerProvider: () -> String = { "local" },
 ) {
     companion object {
+        /** 电脑通过 adb forward 连进来的固定端口。 */
+        const val USB_PORT = 47822
+
         const val DISCOVERY_PORT = 47821
         const val DISCOVERY_PORT_V6 = 47822
         private const val PROTOCOL = "demu-pair-v1"
@@ -160,6 +163,12 @@ class PairingManager(
     private var v6ListenerSocket: MulticastSocket? = null
     private var v6SenderSocket: MulticastSocket? = null
     private var serverSocket: ServerSocket? = null
+
+    /**
+     * USB 专用监听口。这里必须是固定端口：电脑端靠 `adb forward tcp:47822 tcp:47822`
+     * 把数据线变成一条本地 TCP，端口号如果随机就没法预先映射。
+     */
+    private var usbSocket: ServerSocket? = null
     private var serverSocket6: ServerSocket? = null
     private var serverPort = 0
     private var serverPort6 = 0
@@ -2005,11 +2014,27 @@ class PairingManager(
                     runCatching { socket.close() }
                 }
             }
+            startUsbServer()
             if (serverPort == 0 && serverPort6 == 0) {
                 _state.update {
                     it.copy(phase = PairPhase.Error, message = "无法启动配对服务：没有可用的监听端口")
                 }
             }
+        }
+    }
+
+    /**
+     * 固定端口的第二个监听：只为 USB 数据线服务。
+     *
+     * 端口被占（极少数情况，比如别的 App 也在用）就安静放弃——
+     * USB 只是额外一条路，不能因此让整个配对服务起不来。
+     */
+    private fun startUsbServer() {
+        if (usbSocket != null) return
+        runCatching { ServerSocket(USB_PORT) }.onSuccess { socket ->
+            usbSocket = socket
+            acceptLoop(socket)
+            DLog.i(context, "usb listener on $USB_PORT")
         }
     }
 

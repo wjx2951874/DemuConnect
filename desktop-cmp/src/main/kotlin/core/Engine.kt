@@ -154,6 +154,14 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
 
     @Volatile var irohReady: Boolean = false
 
+    /** USB 数据线通道的状态，给设置页显示。 */
+    @Volatile var usbStatus: String = "还没检测"
+        private set
+    @Volatile var usbReady: Boolean = false
+        private set
+    @Volatile private var usbSerial: String = ""
+    private var usbCheckedAt: Long = 0L
+
     /** 最近一次系统状态（亮度/音量/网络…），按设备存。控制页读到就回填。 */
     private val sysStates = ConcurrentHashMap<String, SysState>()
     @Volatile var sysBusy: Boolean = false
@@ -200,6 +208,8 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
             }
         }
         scheduler.scheduleWithFixedDelay({ tick() }, 3, 3, TimeUnit.SECONDS)
+        // adb 探测要起进程，别压在界面线程上，也别等第一个 tick。
+        thread(isDaemon = true, name = "usb-probe") { runCatching { refreshUsb(force = true) } }
         refreshPeers()
     }
 
@@ -594,7 +604,9 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
         if (!dialing.add(peerId)) return
         thread(isDaemon = true, name = "demu-dial") {
             try {
-                val lanOk = runCatching { dialLan(stored) }.getOrDefault(false)
+                // 数据线最快也最省流量，有就走它；没有才局域网，最后才是 iroh。
+                val usbOk = runCatching { dialUsb(stored) }.getOrDefault(false)
+                val lanOk = usbOk || runCatching { dialLan(stored) }.getOrDefault(false)
                 if (!lanOk && stored.node.isNotBlank()) runCatching { dialIroh(stored) }
                 refreshPeers()
             } finally {
@@ -620,6 +632,55 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
             closer()
             false
         }
+    }
+
+    /**
+     * 数据线通道：先 adb forward，再连 127.0.0.1:47822。
+     * 对上层来说这就是一条局域网连接，握手和业务分发完全复用。
+     */
+    private fun dialUsb(stored: PairedPeer): Boolean {
+        val serial = usbSerial
+        if (!usbReady || serial.isBlank()) return false
+        if (links[stored.id]?.alive == true) return false
+        if (!UsbBridge.forward(serial)) return false
+        val socket = Socket()
+        return try {
+            socket.tcpNoDelay = true
+            socket.receiveBufferSize = 1 shl 20
+            socket.connect(InetSocketAddress("127.0.0.1", UsbBridge.LOCAL_PORT), 3_000)
+            socket.soTimeout = 8_000
+            val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+            val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
+            val closer: () -> Unit = { runCatching { socket.close() } }
+            handshakeAsClient(stored, reader, writer)
+            socket.soTimeout = 0
+            adoption(stored, reader, writer, closer, "USB 数据线", "127.0.0.1", UsbBridge.LOCAL_PORT)
+            true
+        } catch (t: Throwable) {
+            runCatching { socket.close() }
+            false
+        }
+    }
+
+    /** 探测器：adb devices 起进程有开销，所以 30 秒最多查一次。 */
+    private fun refreshUsb(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - usbCheckedAt < 30_000) return
+        usbCheckedAt = now
+        val list = UsbBridge.devices()
+        val ready = list.firstOrNull { it.usable }
+        usbReady = ready != null
+        usbSerial = ready?.serial.orEmpty()
+        usbStatus = UsbBridge.describe()
+        // 拔线时清掉转发规则，避免下一个设备连到残留端口
+        if (ready == null) usbSerial = ""
+        onChange()
+    }
+
+    /** 手动重新探测（设置页按钮）。 */
+    fun rescanUsb() {
+        usbCheckedAt = 0
+        refreshUsb(force = true)
     }
 
     private fun dialIroh(stored: PairedPeer): Boolean {
@@ -956,6 +1017,8 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
 
     private fun tick() {
         ticks++
+        // 插拔数据线不需要手动刷新，这里 30 秒自己看一眼。
+        runCatching { refreshUsb() }
         links.values.forEach { session ->
             session.send(JSONObject().put("type", "PING"))
             if (ticks % 5 == 0) session.send(JSONObject().put("type", "INFO_REQ"))

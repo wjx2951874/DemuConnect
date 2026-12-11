@@ -561,6 +561,28 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsPage(state: A
             }
         }
     }
+    item { SectionLabel("USB 数据线") }
+    item {
+        Card(insideMargin = PaddingValues(6.dp)) {
+            SettingRow("状态", state.engine.usbStatus)
+            SettingRow(
+                "用途",
+                "插着线时优先走数据线：不占 Wi-Fi、延迟最低；拔掉自动回落",
+                last = true,
+            )
+        }
+    }
+    item {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TextButton(text = "重新检测", onClick = { state.engine.rescanUsb() })
+            Text(
+                "手机需要打开「USB 调试」，并在弹窗里点允许",
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.align(Alignment.CenterVertically),
+            )
+        }
+    }
     item { SectionLabel("跨网（iroh）") }
     item {
         Card(insideMargin = PaddingValues(6.dp)) {

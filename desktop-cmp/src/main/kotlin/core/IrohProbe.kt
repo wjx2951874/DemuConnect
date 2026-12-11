@@ -74,6 +74,14 @@ fun main(args: Array<String>) {
 
         // 按需开流的端到端用例：A 只等，B 连上之后自己开一条数据流灌数据。
         // 这正是跨网看画面的动作，只是把视频换成了确定性字节。
+        // USB 通道自检：不连设备，只看 adb 能不能找到、有没有可用的手机。
+        "usb" -> {
+            log("ADB=" + (UsbBridge.adbPath() ?: "-"))
+            log("STATUS=" + UsbBridge.describe())
+            UsbBridge.devices().forEach { log("DEV=${it.serial} state=${it.state} model=${it.model}") }
+            kotlin.system.exitProcess(0)
+        }
+
         "streamserve" -> {
             log("DIAG=" + IrohLink.diagnose())
             thread(isDaemon = true, name = "probe-stream-accept") {
