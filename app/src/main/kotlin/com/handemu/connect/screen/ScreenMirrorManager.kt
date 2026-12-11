@@ -930,7 +930,9 @@ class ScreenMirrorManager(
 
     private fun connectLocal(scid: Int): LocalSocket {
         var last: Throwable? = null
-        repeat(40) {
+        var attempt = 0
+        while (attempt < 40) {
+            attempt++
             val local = LocalSocket()
             try {
                 local.connect(LocalSocketAddress("scrcpy_${String.format("%08x", scid)}", LocalSocketAddress.Namespace.ABSTRACT))

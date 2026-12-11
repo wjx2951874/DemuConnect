@@ -24,7 +24,7 @@ import java.net.Socket
 object ScrcpyRelay {
     @JvmStatic
     fun main(args: Array<String>) {
-        val name = args.getOrNull(0) ?: return
+        val socketName = args.getOrNull(0) ?: return
         val count = args.getOrNull(1)?.toIntOrNull() ?: 3
         val servers = ArrayList<ServerSocket>(count)
         try {
@@ -45,21 +45,21 @@ object ScrcpyRelay {
                     } catch (_: Throwable) {
                         break
                     }
-                    Thread { serve(client, name) }.apply { isDaemon = true }.start()
+                    Thread { serve(client, socketName) }.apply { isDaemon = true }.start()
                 }
-            }.apply { isDaemon = true; name = "demu-relay-accept" }.start()
+            }.apply { isDaemon = true; this.name = "demu-relay-accept" }.start()
         }
         Thread.currentThread().join()
     }
 
-    private fun serve(client: Socket, name: String) {
+    private fun serve(client: Socket, socketName: String) {
         val local = LocalSocket()
         // 服务端可能还没开始 accept，抽象 socket 会短暂 connect 不上，重试几秒。
         var connected = false
         val deadline = System.currentTimeMillis() + 8_000
         while (System.currentTimeMillis() < deadline) {
             try {
-                local.connect(LocalSocketAddress(name, LocalSocketAddress.Namespace.ABSTRACT))
+                local.connect(LocalSocketAddress(socketName, LocalSocketAddress.Namespace.ABSTRACT))
                 connected = true
                 break
             } catch (_: Throwable) {
@@ -85,7 +85,7 @@ object ScrcpyRelay {
             }
             runCatching { client.close() }
             runCatching { local.close() }
-        }.apply { isDaemon = true; name = "demu-relay-in" }.start()
+        }.apply { isDaemon = true; this.name = "demu-relay-in" }.start()
         runCatching {
             val buffer = ByteArray(256 * 1024)
             val input = client.getInputStream()
