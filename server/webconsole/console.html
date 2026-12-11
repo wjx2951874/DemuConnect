@@ -1104,6 +1104,8 @@
     try { msg = JSON.parse(text); } catch(e){ return; }
     if (msg.t === "waiting"){ setConn("等待设备…", "wait"); }
     else if (msg.t === "ready"){
+      if (session) session.ready = true;
+      clearTimeout(handshakeTimer);
       setConn("已连接", "on");
       logEvent("ok", "通道就绪：" + (msg.name || "设备"));
       ensureAudio();
@@ -1180,6 +1182,21 @@
     session = { ws: ws, deviceId: current.device_id, startedAt: Date.now(), bytes: 0 };
     rateAt = Date.now(); rateBytes = 0;
 
+    // 12 秒还没拿到设备响应，就按「离线」处理：网页连不上就是离线，别装作在线
+    clearTimeout(handshakeTimer);
+    handshakeTimer = setTimeout(function(){
+      if (session && !session.ready){
+        logEvent("err", "12 秒内没有收到设备响应，判定离线");
+        markOffline(current && current.device_id, "设备没有响应");
+        setConn("连接失败", "err");
+        stopSession(true);
+        $("screenwrap").classList.remove("ready");
+        $("btnHangup").disabled = true;
+        toast("连不上这台设备：直连和中继都没接通，已标记为离线", true);
+        refreshDevices();
+      }
+    }, 12000);
+
     ws.onopen = function(){
       setConn("握手中…", "wait");
       ensureAudio();
@@ -1191,16 +1208,40 @@
     };
     ws.onclose = function(){
       if (!session || session.ws !== ws) return;
+      var wasReady = session.ready;
       session = null;
+      clearTimeout(handshakeTimer);
       $("btnHangup").disabled = true;
       $("screenwrap").classList.remove("ready");
       setConn("已断开", manualStop ? "" : "err");
+      if (!wasReady && !manualStop && current){
+        // 从没连通过：这是真离线，先把列表状态改掉再重试
+        markOffline(current.device_id, "连接没有建立");
+        toast("连不上这台设备，已标记为离线", true);
+        refreshDevices();
+      }
       if (!manualStop){
         logEvent("warn", "连接已关闭，准备重连");
         scheduleReconnect();
       }
     };
     ws.onerror = function(){ setConn("连接异常", "err"); };
+  }
+
+  var handshakeTimer = null;
+
+  /** 把某台设备标记为离线（并记下此刻作为最后在线时间），列表立刻重绘。 */
+  function markOffline(deviceId, why){
+    if (!deviceId) return;
+    devices.forEach(function(d){
+      if (d.device_id === deviceId){
+        d.online = false;
+        d.last_seen = Date.now() / 1000;
+        d.why = why || "";
+      }
+    });
+    renderDevices();
+    logEvent("err", "设备被标记为离线：" + (why || ""));
   }
 
   function scheduleReconnect(){
@@ -1234,6 +1275,12 @@
       logEvent("", "已断开连接");
     }
   }
+
+  /* 列表状态自动保鲜：没在连线时每 15 秒拉一次，在线就是在线、离线就是离线 */
+  setInterval(function(){
+    if (session || !me) return;
+    refreshDevices();
+  }, 15000);
 
   /* 每 3 秒刷一次：码率、时长、流量、卡顿检测 */
   setInterval(function(){
