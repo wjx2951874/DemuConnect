@@ -999,9 +999,12 @@
 
   function draw(frame){
     var w = frame.displayWidth, h = frame.displayHeight;
-    if (w !== videoW || h !== videoH){
-      videoW = w; videoH = h;
+    // 必须和画布自己的位图尺寸比，不能和 videoW 比：
+    // videoW 在 session 包那一步就被赋值了，若按它判断，这里会永远跳过、
+    // 画布停在 720×1280，而 drawImage 又按 1080×2400 铺，超出部分直接被裁掉。
+    if (cv.width !== w || cv.height !== h){
       cv.width = w; cv.height = h;
+      videoW = w; videoH = h;
       $("sbRes").textContent = w + "×" + h;
       requestAnimationFrame(fitCanvas);
     }
@@ -1028,7 +1031,12 @@
     onVideoConfig, onVideoFrame
   );
   videoDemux.onSession = function(w, h){
-    if (w > 0 && h > 0){ videoW = w; videoH = h; $("sbRes").textContent = w + "×" + h; }
+    if (w > 0 && h > 0){
+      videoW = w; videoH = h;
+      if (cv.width !== w || cv.height !== h){ cv.width = w; cv.height = h; }
+      $("sbRes").textContent = w + "×" + h;
+      fitCanvas();
+    }
   };
 
   /* ---- 音频 ---- */
