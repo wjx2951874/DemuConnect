@@ -1,13 +1,18 @@
 package com.handemu.connect.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,16 +24,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.List
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -42,274 +41,664 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.handemu.connect.R
+import com.handemu.connect.privilege.ExecResult
 import com.handemu.connect.privilege.PermissionWizard
 import com.handemu.connect.privilege.PrivilegeManager
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Checkbox
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
+import top.yukonga.miuix.kmp.icon.extended.ChevronForward
+import top.yukonga.miuix.kmp.icon.extended.Close
+import top.yukonga.miuix.kmp.icon.extended.Contacts
+import top.yukonga.miuix.kmp.icon.extended.Lock
+import top.yukonga.miuix.kmp.icon.extended.Ok
+import top.yukonga.miuix.kmp.icon.extended.Settings
+import top.yukonga.miuix.kmp.icon.extended.Unlock
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.PI
 import kotlin.math.sin
 
 /**
- * 首次启动引导：欢迎 → 提升权限（Root / Shizuku）→ 登录（可跳过）→ 权限待办清单 → 完成。
+ * 首次启动引导，六步：
+ * 0 欢迎 → 1 条款与声明 → 2 控制权限（Root / Shizuku）→ 3 更多权限 → 4 登录 → 5 完成。
  *
- * 欢迎页不铺任何渐变：纯浅色底，应用图标在上、应用名在下，底部一颗圆形继续按钮。
- * 按钮和后面的操作统一用 Miuix 的 Button，跟 HyperIsland 的引导页是同一套手感。
- * 设置页每页顶部一个系统风格的线性图标 + 标题，下面才是卡片内容。
+ * 视觉统一走 Miuix：卡片一律 `Card { BasicComponent(...) }`，图标用 `MiuixIcons.Extended`，
+ * 文字样式和颜色都取 `MiuixTheme`，跟 HyperIsland 的引导页是同一套观感。
  */
-private val Ink = Color(0xFF12131A)
-private val Sub = Color(0xFF7C828E)
-private val Accent = Color(0xFF3482FF)
-private val PageBg = Color(0xFFF7F7FA)
+private const val STEP_WELCOME = 0
+private const val STEP_TERMS = 1
+private const val STEP_PRIVILEGE = 2
+private const val STEP_PERMISSIONS = 3
+private const val STEP_LOGIN = 4
+private const val STEP_DONE = 5
+private const val STEP_COUNT = 6
 
 @Composable
 fun OnboardingScreen(
     privilege: PrivilegeManager,
     onFinish: (openLogin: Boolean) -> Unit,
 ) {
-    val context = LocalContext.current.applicationContext
+    val context = LocalContext.current
     val state by privilege.state.collectAsState()
     val scope = rememberCoroutineScope()
     val items = remember { PermissionWizard.items(context) }
     val granted = remember { mutableStateMapOf<String, Boolean>() }
-    var step by remember { mutableIntStateOf(0) }
+
+    var step by remember { mutableIntStateOf(STEP_WELCOME) }
+    var termsChecked by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var probing by remember { mutableStateOf(false) }
     var lastMsg by remember { mutableStateOf("") }
 
-    Box(Modifier.fillMaxSize().background(PageBg)) {
-        if (step == 0) {
-            WelcomePage(onContinue = { step = 1 })
-        } else {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .statusBarsPadding()
-                    .padding(horizontal = 20.dp)
-            ) {
-                when (step) {
-                    // ------------------------------------------------------ 权限
-                    1 -> {
-                        StepHeader(
-                            icon = Icons.Rounded.Lock,
-                            title = "提升控制权限",
-                            subtitle = "权限越高，能替你做的事越多。两样都有时优先用 Root。",
-                        )
+    // 进到「更多权限」时先探一遍现状，卡片上才能显示真实的对勾/叉。
+    LaunchedEffect(step) {
+        if (step != STEP_PERMISSIONS) return@LaunchedEffect
+        probing = true
+        items.forEach { item ->
+            granted[item.id] = runCatching {
+                val r = privilege.exec(item.probeCommand, preferRoot = true)
+                r.ok && r.output.contains(item.probe)
+            }.getOrDefault(false)
+        }
+        probing = false
+    }
 
-                        PrivCard(
-                            name = "Root 权限",
-                            tag = "推荐",
-                            desc = if (state.rootAvailable) "已授权，最高权限通道" else "画面、声音、控制都可以直接接管",
-                            enabled = state.rootAvailable,
-                            actionLabel = if (state.rootAvailable) "已授权" else "去授权",
-                            onAction = {
-                                busy = true
-                                lastMsg = ""
-                                scope.launch {
-                                    val r = privilege.exec("id", preferRoot = true)
-                                    busy = false
-                                    lastMsg = if (r.ok) "已获得 Root 权限" else "授权未完成：${r.output.take(60)}"
+    fun togglePermission(item: PermissionWizard.Item) {
+        if (busy) return
+        if (!state.anyReady) {
+            openSystemPage(context, item)
+            return
+        }
+        busy = true
+        lastMsg = ""
+        scope.launch {
+            val r = runCatching { PermissionWizard.apply(privilege, item) }
+                .getOrElse { ExecResult(-1, it.message ?: "执行失败", null) }
+            granted[item.id] = r.ok
+            busy = false
+            lastMsg = if (r.ok) "「${item.title}」已开启" else "「${item.title}」没能自动开启，请手动打开"
+        }
+    }
+
+    fun applyAll() {
+        if (busy) return
+        busy = true
+        lastMsg = ""
+        scope.launch {
+            var ok = 0
+            items.forEach { item ->
+                val r = runCatching { PermissionWizard.apply(privilege, item) }
+                    .getOrElse { ExecResult(-1, "", null) }
+                granted[item.id] = r.ok
+                if (r.ok) ok++
+            }
+            busy = false
+            lastMsg = "已自动开启 $ok / ${items.size} 项"
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.background)) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            if (step != STEP_WELCOME) {
+                OnboardingHeader(
+                    step = step,
+                    onBack = { step -= 1 },
+                )
+            }
+
+            Box(Modifier.weight(1f)) {
+                when (step) {
+                    STEP_WELCOME -> WelcomePage(onContinue = { step = STEP_TERMS })
+
+                    STEP_TERMS -> StepPage(
+                        icon = MiuixIcons.Extended.Lock.imageVector,
+                        title = "条款与声明",
+                        subtitle = "请先阅读以下说明，同意后继续",
+                    ) {
+                        TermsPanel()
+                        Spacer(Modifier.height(12.dp))
+                        AgreementRow(
+                            checked = termsChecked,
+                            onCheckedChange = { termsChecked = it },
+                        )
+                    }
+
+                    STEP_PRIVILEGE -> StepPage(
+                        icon = MiuixIcons.Extended.Unlock.imageVector,
+                        title = "控制权限",
+                        subtitle = "有了提权通道，投屏、转发声音和控制都不用每次确认",
+                    ) {
+                        PrivilegePanel(
+                            rootAvailable = state.rootAvailable,
+                            shizukuAuthorized = state.shizukuAuthorized,
+                            shizukuAvailable = state.shizukuAvailable,
+                            shizukuInstalled = state.shizukuInstalled,
+                            busy = busy,
+                            onRoot = {
+                                if (!busy) {
+                                    busy = true
+                                    lastMsg = ""
+                                    scope.launch {
+                                        val r = privilege.exec("id", preferRoot = true)
+                                        busy = false
+                                        lastMsg = if (r.ok) "已获得 Root 权限" else "Root 未授权"
+                                    }
                                 }
                             },
-                        )
-
-                        Spacer(Modifier.height(12.dp))
-
-                        PrivCard(
-                            name = "Shizuku",
-                            tag = "次选",
-                            desc = when {
-                                state.shizukuAuthorized -> "已授权，可抓取系统播放声音"
-                                state.shizukuAvailable -> "已运行，等待授权"
-                                state.shizukuInstalled -> "已安装，未运行"
-                                else -> "没有安装也能用，后续可再开启"
-                            },
-                            enabled = state.shizukuAuthorized,
-                            actionLabel = if (state.shizukuAuthorized) "已授权" else "去授权",
-                            onAction = {
+                            onShizuku = {
                                 lastMsg = runCatching {
                                     val r = privilege.requestShizuku()
-                                    if (r.toString().contains("Granted", true)) "Shizuku 已授权" else "Shizuku：${r}"
-                                }.getOrElse { "Shizuku 调用失败：${it.message}" }
+                                    if (r.toString().contains("Granted", true)) "Shizuku 已授权" else "Shizuku：$r"
+                                }.getOrElse { "Shizuku 调用失败" }
                             },
                         )
+                        Spacer(Modifier.height(12.dp))
+                        NormalModeCard(onContinue = { step = STEP_PERMISSIONS })
+                        if (lastMsg.isNotBlank()) {
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                text = lastMsg,
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
 
-                        if (!state.rootAvailable && !state.shizukuAvailable) {
-                            Spacer(Modifier.height(14.dp))
-                            Card(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(16.dp)) {
-                                    Text("也可以先以普通模式继续", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Ink)
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        "普通模式下画面需要每次授权同屏，声音无法转发，触控受限。之后拿到权限再回来开即可。",
-                                        fontSize = 12.sp, color = Sub,
-                                    )
+                    STEP_PERMISSIONS -> StepPage(
+                        icon = MiuixIcons.Extended.Settings.imageVector,
+                        title = "更多权限",
+                        subtitle = if (state.anyReady) {
+                            "能一键改的直接替你改，其余的会跳到系统页面"
+                        } else {
+                            "还没有提权通道，点每一项会跳到对应的系统页面手动打开"
+                        },
+                    ) {
+                        if (state.anyReady) {
+                            AppCard {
+                                BasicComponent(
+                                    title = "一键开启全部",
+                                    summary = if (busy) "正在处理…" else "把下面能自动改的一次性开好",
+                                )
+                                Button(
+                                    onClick = { applyAll() },
+                                    enabled = !busy,
+                                    colors = ButtonDefaults.buttonColorsPrimary(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                ) {
+                                    Text(if (busy) "正在开启…" else "一键开启")
                                 }
                             }
+                            Spacer(Modifier.height(12.dp))
+                        }
+
+                        items.forEach { item ->
+                            val okState = granted[item.id]
+                            AppCard(
+                                onClick = { togglePermission(item) },
+                            ) {
+                                BasicComponent(
+                                    title = item.title,
+                                    summary = item.desc,
+                                    endActions = {
+                                        when {
+                                            probing || okState == null -> CircularProgressIndicator(
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                            okState -> Icon(
+                                                imageVector = MiuixIcons.Extended.Ok.imageVector,
+                                                contentDescription = null,
+                                                tint = MiuixTheme.colorScheme.primary,
+                                            )
+                                            else -> Icon(
+                                                imageVector = MiuixIcons.Extended.Close.imageVector,
+                                                contentDescription = null,
+                                                tint = MiuixTheme.colorScheme.error,
+                                            )
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Icon(
+                                            imageVector = MiuixIcons.Extended.ChevronForward.imageVector,
+                                            contentDescription = null,
+                                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        )
+                                    },
+                                )
+                            }
+                            Spacer(Modifier.height(10.dp))
                         }
 
                         if (lastMsg.isNotBlank()) {
-                            Spacer(Modifier.height(12.dp))
-                            Text(lastMsg, fontSize = 12.sp, color = if (state.anyReady) Accent else Sub)
-                        }
-                    }
-
-                    // ------------------------------------------------------ 登录
-                    2 -> {
-                        StepHeader(
-                            icon = Icons.Rounded.Person,
-                            title = "登录账户",
-                            subtitle = "登录后设备列表会自动同步到网页控制台，换设备也不用重新配。",
-                        )
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(16.dp)) {
-                                Text("登录后自动同步", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Ink)
-                                Spacer(Modifier.height(6.dp))
-                                Text("网页端、另一台手机都能看到同一份设备列表。", fontSize = 12.sp, color = Sub)
-                            }
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        Text("不登录也能用，本地配对照常工作，只是不同步到云端。", fontSize = 12.sp, color = Sub)
-                    }
-
-                    // ------------------------------------------------------ 清单
-                    3 -> {
-                        StepHeader(
-                            icon = Icons.Rounded.List,
-                            title = "把权限补齐",
-                            subtitle = if (state.anyReady) "有提权通道，下面这些可以直接一键改掉。"
-                            else "当前没有提权通道，点每一项会跳到对应系统页面。",
-                        )
-
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                                items.forEachIndexed { index, item ->
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text(item.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Ink)
-                                            Spacer(Modifier.height(3.dp))
-                                            Text(item.desc, fontSize = 12.sp, color = Sub)
-                                        }
-                                        val ok = granted[item.id] == true
-                                        Text(
-                                            if (ok) "已开启" else "待开启",
-                                            fontSize = 12.sp,
-                                            color = if (ok) Accent else Sub,
-                                        )
-                                    }
-                                    if (index != items.lastIndex) {
-                                        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x0F000000)))
-                                    }
-                                }
-                            }
-                        }
-
-                        Spacer(Modifier.height(14.dp))
-                        if (state.anyReady) {
-                            TextButton(
-                                text = if (busy) "正在开启…" else "一键全部开启",
-                                onClick = {
-                                    if (busy) return@TextButton
-                                    busy = true
-                                    scope.launch {
-                                        var okCount = 0
-                                        items.forEach { item ->
-                                            val r = PermissionWizard.apply(privilege, item)
-                                            granted[item.id] = r.ok
-                                            if (r.ok) okCount++
-                                        }
-                                        busy = false
-                                        lastMsg = "已自动开启 $okCount / ${items.size} 项"
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            if (lastMsg.isNotBlank()) {
-                                Spacer(Modifier.height(10.dp))
-                                Text(lastMsg, fontSize = 12.sp, color = Sub)
-                            }
-                        } else {
                             Text(
-                                "需要 Root 或 Shizuku 才能代你修改；否则请在弹出的系统页面里手动打开。",
-                                fontSize = 12.sp, color = Sub,
+                                text = lastMsg,
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
                             )
                         }
                     }
 
-                    // ------------------------------------------------------ 完成
-                    else -> {
-                        StepHeader(
-                            icon = Icons.Rounded.CheckCircle,
-                            title = "准备完成",
-                            subtitle = when {
-                                state.rootAvailable -> "已就绪：Root 通道，画面、声音、控制全开。"
-                                state.shizukuAuthorized -> "已就绪：Shizuku 通道，声音可转发。"
-                                else -> "已就绪：普通模式，随时可以在设置里提升权限。"
-                            },
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(180.dp))
-            }
-
-            Column(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 20.dp)
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(bottom = 16.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    repeat(4) { index ->
-                        Box(
-                            Modifier
-                                .padding(horizontal = 3.dp)
-                                .height(6.dp)
-                                .width(if (index == step - 1) 20.dp else 6.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(if (index == step - 1) Accent else Color(0x1F000000))
-                        )
-                    }
-                }
-                when (step) {
-                    1 -> PrimaryButton("继续") { step = 2 }
-                    2 -> {
-                        PrimaryButton("去登录") { onFinish(true) }
-                        Spacer(Modifier.height(8.dp))
-                        TextButton(
-                            text = "跳过登录",
-                            onClick = { step = 3 },
+                    STEP_LOGIN -> StepPage(
+                        icon = MiuixIcons.Extended.Contacts.imageVector,
+                        title = "登录账户",
+                        subtitle = "登录后设备列表会同步到网页控制台，换设备不用重新配对",
+                    ) {
+                        AppCard {
+                            BasicComponent(
+                                title = "登录后自动同步",
+                                summary = "网页端、另一台手机看到的都是同一份设备列表",
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = "不登录也能用，局域网内配对照常工作，只是不会同步到云端。",
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center,
                         )
                     }
-                    3 -> PrimaryButton("继续") { step = 4 }
-                    else -> PrimaryButton("开始使用") { onFinish(false) }
+
+                    else -> CenteredFinish()
                 }
             }
+
+            OnboardingControls(
+                step = step,
+                primaryEnabled = when (step) {
+                    STEP_TERMS -> termsChecked
+                    else -> !busy
+                },
+                primaryText = when (step) {
+                    STEP_LOGIN -> "去登录"
+                    STEP_DONE -> "开始使用"
+                    else -> "继续"
+                },
+                onBack = { step -= 1 },
+                onPrimary = {
+                    when (step) {
+                        STEP_TERMS -> step = STEP_PRIVILEGE
+                        STEP_PRIVILEGE -> step = STEP_PERMISSIONS
+                        STEP_PERMISSIONS -> step = STEP_LOGIN
+                        STEP_LOGIN -> onFinish(true)
+                        STEP_DONE -> onFinish(false)
+                    }
+                },
+                secondaryText = when (step) {
+                    STEP_LOGIN -> "以后再说"
+                    else -> null
+                },
+                onSecondary = {
+                    if (step == STEP_LOGIN) {
+                        step = STEP_DONE
+                    }
+                },
+            )
+        }
+    }
+}
+
+/** 顶部条：返回箭头在上一步，右侧是「第 X 步 / 共 6 步」。 */
+@Composable
+private fun OnboardingHeader(step: Int, onBack: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(
+                imageVector = MiuixIcons.Extended.ChevronBackward.imageVector,
+                contentDescription = "上一步",
+                tint = MiuixTheme.colorScheme.onSurface,
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        Text(
+            text = "第 ${step + 1} 步 / 共 $STEP_COUNT 步",
+            style = MiuixTheme.textStyles.footnote2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(end = 8.dp),
+        )
+    }
+}
+
+/** 设置类页面统一布局：图标 + 标题 + 副标题，下面是可滚动的卡片区。 */
+@Composable
+private fun StepPage(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MiuixTheme.colorScheme.primary,
+            modifier = Modifier.size(64.dp),
+        )
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = title,
+            style = MiuixTheme.textStyles.title1,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = subtitle,
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(max = 460.dp),
+        )
+        Spacer(Modifier.height(20.dp))
+        Column(Modifier.fillMaxWidth(), content = content)
+        Spacer(Modifier.height(20.dp))
+    }
+}
+
+/** 统一卡片壳：Miuix Card，内容由 BasicComponent 撑起。 */
+@Composable
+private fun AppCard(
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        onClick = onClick,
+        content = content,
+    )
+}
+
+/** 条款与声明：一段隐私说明。 */
+@Composable
+private fun TermsPanel() {
+    AppCard {
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+            Text(
+                text = "我们收集什么",
+                style = MiuixTheme.textStyles.subtitle,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "设备名称、型号与连接状态，用于在两台设备之间建立连接并显示列表。",
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = "数据怎么走",
+                style = MiuixTheme.textStyles.subtitle,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "剪贴板、通知和画面只在你的设备之间通过局域网或加密隧道传输，不经过我们的服务器。",
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = "你能改什么",
+                style = MiuixTheme.textStyles.subtitle,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "任何一项权限都可以在系统设置里撤回，登录的账户也可以在应用内退出。",
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+    }
+}
+
+/** 同意行：Miuix Checkbox + 文案，整行可点。 */
+@Composable
+private fun AgreementRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(role = Role.Checkbox) { onCheckedChange(!checked) }
+            .padding(horizontal = 6.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(
+            state = if (checked) ToggleableState.On else ToggleableState.Off,
+            onClick = { onCheckedChange(!checked) },
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = "我已阅读并同意上述说明",
+            style = MiuixTheme.textStyles.body1,
+            color = MiuixTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+/** 控制权限：Root 与 Shizuku 各一张卡。 */
+@Composable
+private fun PrivilegePanel(
+    rootAvailable: Boolean,
+    shizukuAuthorized: Boolean,
+    shizukuAvailable: Boolean,
+    shizukuInstalled: Boolean,
+    busy: Boolean,
+    onRoot: () -> Unit,
+    onShizuku: () -> Unit,
+) {
+    AppCard {
+        BasicComponent(
+            title = "Root 权限",
+            summary = if (rootAvailable) "已授权，画面、声音、控制全部可以直接接管" else "最高权限通道，画面与声音都能免确认",
+            endActions = {
+                if (rootAvailable) {
+                    Icon(
+                        imageVector = MiuixIcons.Extended.Ok.imageVector,
+                        contentDescription = null,
+                        tint = MiuixTheme.colorScheme.primary,
+                    )
+                }
+            },
+        )
+        if (!rootAvailable) {
+            Button(
+                onClick = onRoot,
+                enabled = !busy,
+                colors = ButtonDefaults.buttonColorsPrimary(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                Text("去授权")
+            }
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    AppCard {
+        BasicComponent(
+            title = "Shizuku",
+            summary = when {
+                shizukuAuthorized -> "已授权，可以抓取系统播放的声音"
+                shizukuAvailable -> "已运行，等待授权"
+                shizukuInstalled -> "已安装，还没有运行"
+                else -> "没有安装也能用，之后可以再开"
+            },
+            endActions = {
+                if (shizukuAuthorized) {
+                    Icon(
+                        imageVector = MiuixIcons.Extended.Ok.imageVector,
+                        contentDescription = null,
+                        tint = MiuixTheme.colorScheme.primary,
+                    )
+                }
+            },
+        )
+        if (!shizukuAuthorized) {
+            TextButton(
+                text = "去授权",
+                onClick = onShizuku,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
+/** 普通模式入口：不授权也能继续，之后可改。 */
+@Composable
+private fun NormalModeCard(onContinue: () -> Unit) {
+    AppCard {
+        BasicComponent(
+            title = "先不提权也能用",
+            summary = "普通模式下每次投屏需要确认一次，声音无法转发；随时可以在设置里补上",
+        )
+        TextButton(
+            text = "以普通用户继续",
+            onClick = onContinue,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+    }
+}
+
+/** 完成页：图标 + 标题 + 一句说明，居中。 */
+@Composable
+private fun CenteredFinish() {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = MiuixIcons.Extended.Ok.imageVector,
+            contentDescription = null,
+            tint = MiuixTheme.colorScheme.primary,
+            modifier = Modifier.size(80.dp),
+        )
+        Spacer(Modifier.height(22.dp))
+        Text(
+            text = "准备完成",
+            style = MiuixTheme.textStyles.title1,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "引导完成后也可以在设置里随时调整这些开关",
+            style = MiuixTheme.textStyles.body1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+/**
+ * 底部操作区：欢迎页是一颗圆形箭头，其余页面是「上一步 / 继续」并排，
+ * 跟 HyperIsland 引导页的按钮布局一致。
+ */
+@Composable
+private fun OnboardingControls(
+    step: Int,
+    primaryEnabled: Boolean,
+    primaryText: String,
+    onBack: () -> Unit,
+    onPrimary: () -> Unit,
+    secondaryText: String?,
+    onSecondary: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 24.dp, vertical = 16.dp),
+    ) {
+        if (step == STEP_WELCOME) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Button(
+                    onClick = onPrimary,
+                    cornerRadius = 48.dp,
+                    minWidth = 96.dp,
+                    minHeight = 96.dp,
+                    insideMargin = PaddingValues(0.dp),
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                ) {
+                    Icon(
+                        imageVector = MiuixIcons.Extended.ChevronForward.imageVector,
+                        contentDescription = "继续",
+                        tint = MiuixTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(34.dp),
+                    )
+                }
+            }
+            return@Column
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Button(
+                onClick = onBack,
+                modifier = Modifier.weight(1f),
+                minHeight = 48.dp,
+            ) {
+                Text("上一步")
+            }
+            Button(
+                onClick = onPrimary,
+                enabled = primaryEnabled,
+                colors = ButtonDefaults.buttonColorsPrimary(),
+                modifier = Modifier.weight(1f),
+                minHeight = 48.dp,
+            ) {
+                Text(primaryText)
+            }
+        }
+        if (secondaryText != null) {
+            Spacer(Modifier.height(4.dp))
+            TextButton(
+                text = secondaryText,
+                onClick = onSecondary,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }
@@ -322,140 +711,53 @@ fun OnboardingScreen(
 private fun WelcomePage(onContinue: () -> Unit) {
     val alpha = remember { Animatable(0f) }
     val scale = remember { Animatable(0.86f) }
-    var ready by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        launch {
-            alpha.animateTo(1f, tween(320, easing = IntroSinOut))
-            ready = true
-        }
+        launch { alpha.animateTo(1f, tween(320, easing = IntroSinOut)) }
         scale.animateTo(1f, tween(460, easing = IntroCubicOut))
     }
 
-    Box(Modifier.fillMaxSize()) {
-        Column(
-            Modifier.fillMaxSize().padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Image(
-                painter = painterResource(R.mipmap.ic_launcher),
-                contentDescription = null,
-                modifier = Modifier
-                    .size(104.dp)
-                    .graphicsLayer {
-                        this.alpha = alpha.value
-                        scaleX = scale.value
-                        scaleY = scale.value
-                    }
-                    .clip(RoundedCornerShape(26.dp)),
-                contentScale = ContentScale.Crop,
-            )
-            Spacer(Modifier.height(26.dp))
-            Text(
-                "Demu互联",
-                fontSize = 34.sp,
-                fontWeight = FontWeight.Bold,
-                color = Ink,
-                modifier = Modifier.graphicsLayer { this.alpha = alpha.value },
-            )
-        }
-
-        Button(
-            onClick = { if (ready) onContinue() },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 96.dp),
-            cornerRadius = 48.dp,
-            minWidth = 96.dp,
-            minHeight = 96.dp,
-            insideMargin = PaddingValues(0.dp),
-        ) {
-            Image(
-                painter = rememberVectorPainter(Icons.Rounded.ArrowForward),
-                contentDescription = "继续",
-                colorFilter = ColorFilter.tint(Color.White),
-                modifier = Modifier.size(30.dp),
-            )
-        }
-    }
-}
-
-/** 设置页统一的头部：系统风格的线性图标 + 标题 + 说明。 */
-@Composable
-private fun StepHeader(icon: ImageVector, title: String, subtitle: String) {
     Column(
-        Modifier.fillMaxWidth().padding(top = 40.dp, bottom = 22.dp),
+        Modifier.fillMaxSize().padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
         Image(
-            painter = rememberVectorPainter(icon),
+            painter = painterResource(R.mipmap.ic_launcher),
             contentDescription = null,
-            colorFilter = ColorFilter.tint(Accent),
-            modifier = Modifier.size(60.dp),
-        )
-        Spacer(Modifier.height(16.dp))
-        Text(title, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Ink)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            subtitle,
-            fontSize = 13.sp,
-            color = Sub,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
-}
-
-/** 主操作按钮：Miuix Button，跟 HyperIsland 引导页的「下一步」同一套组件。 */
-@Composable
-private fun PrimaryButton(text: String, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        minHeight = 48.dp,
-    ) {
-        Text(text, fontSize = 16.sp, color = Color.White)
-    }
-}
-
-@Composable
-private fun PrivCard(
-    name: String,
-    tag: String,
-    desc: String,
-    enabled: Boolean,
-    actionLabel: String,
-    onAction: () -> Unit,
-) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(name, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = Ink)
-                Spacer(Modifier.size(8.dp))
-                Box(
-                    Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0x143482FF))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    Text(tag, fontSize = 10.sp, color = Accent)
+            modifier = Modifier
+                .size(108.dp)
+                .graphicsLayer {
+                    this.alpha = alpha.value
+                    scaleX = scale.value
+                    scaleY = scale.value
                 }
-                Spacer(Modifier.weight(1f))
-                Box(
-                    Modifier.size(8.dp).clip(CircleShape)
-                        .background(if (enabled) Color(0xFF2ECC71) else Color(0xFFC9CDD4))
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(desc, fontSize = 12.sp, color = Sub)
-            Spacer(Modifier.height(10.dp))
-            TextButton(
-                text = actionLabel,
-                onClick = onAction,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
+                .clip(RoundedCornerShape(26.dp)),
+            contentScale = ContentScale.Crop,
+        )
+        Spacer(Modifier.height(26.dp))
+        Text(
+            text = "Demu互联",
+            fontSize = 36.sp,
+            fontWeight = FontWeight.Bold,
+            color = MiuixTheme.colorScheme.onBackground,
+            modifier = Modifier.graphicsLayer { this.alpha = alpha.value },
+        )
     }
+}
+
+/** 没有提权通道时，点权限项跳到对应的系统设置页。 */
+private fun openSystemPage(context: android.content.Context, item: PermissionWizard.Item) {
+    val pkg = context.packageName
+    val intent = when (item.id) {
+        "notification_listener" -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+        "post_notification" -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, pkg)
+        "overlay" -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$pkg"))
+        "battery" -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
+    }
+    runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }
 
 /** 入场曲线：sinOut 淡入 + cubicOut 收尾。 */
