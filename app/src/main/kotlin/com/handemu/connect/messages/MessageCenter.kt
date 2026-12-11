@@ -509,9 +509,12 @@ class MessageCenter(
         occurredAt: Long,
         own: Boolean,
     ) {
+        // 自己发出的消息经云端同步回来时，来源设备就是本机——一律算“我发的”，
+        // 否则同一条会既出现在发送侧又出现在接收侧，看着像两台设备各说一句。
+        val mine = own || sourceId == crypto.deviceId
         // 对方把通知划掉了：本机通知栏里那条也撤掉，消息列表不动。
         if (payload.optString("type") == TYPE_NOTIFICATION_REMOVED) {
-            if (!own) FlowNotifier.cancel(context, payload.optString("notificationKey"))
+            if (!mine) FlowNotifier.cancel(context, payload.optString("notificationKey"))
             return
         }
         val kind = runCatching { FlowKind.valueOf(payload.getString("type")) }.getOrNull() ?: return
@@ -519,7 +522,7 @@ class MessageCenter(
             if (kind == FlowKind.USER_TEXT || kind == FlowKind.CLIPBOARD || kind == FlowKind.IMAGE) "text" else "body"
         )
         // 别人复制的东西只用来更新本机剪贴板，不再记一行：一次复制只该有一条记录（发起设备那条）。
-        if (kind == FlowKind.CLIPBOARD && !own) {
+        if (kind == FlowKind.CLIPBOARD && !mine) {
             onClipboard?.invoke(body, id)
             return
         }
@@ -537,7 +540,7 @@ class MessageCenter(
             notificationKey = payload.optString("notificationKey"),
             imagePath = if (kind == FlowKind.IMAGE) saveThumbnail(id, payload.optString("thumb")) else "",
             transferId = payload.optString("transferId"),
-            own = own,
+            own = mine,
         )
         var updated = _messages.value.filterNot { it.id == id } + item
         val window = when (kind) {
@@ -559,7 +562,7 @@ class MessageCenter(
         _messages.value = updated
         saveMessages(updated)
         // 对方流转过来的通知直接投到本机通知栏，不要求用户先打开 Demu。
-        if (!own && kind == FlowKind.APP_NOTIFICATION) {
+        if (!mine && kind == FlowKind.APP_NOTIFICATION) {
             runCatching { FlowNotifier.show(context, item) }
                 .onFailure { DLog.i(context, "flow notify failed: ${it.message}") }
         }

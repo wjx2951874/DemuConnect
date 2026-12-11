@@ -14,6 +14,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.InsertDriveFile
@@ -23,6 +24,7 @@ import com.handemu.connect.transfer.TransferDirection
 import com.handemu.connect.transfer.TransferStatus
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -112,6 +114,8 @@ fun MessageCenterScreen(
     var deviceFilter by remember { mutableStateOf<String?>(null) }
     // 验证码短信默认藏原文，点一下才展开；按消息 id 记，滚动回来还保持。
     val revealed = remember { mutableStateMapOf<String, Boolean>() }
+    // 长消息默认截断，点一下展开。以前是“点一下就复制”，长消息根本没法看全。
+    val expanded = remember { mutableStateMapOf<String, Boolean>() }
     var draft by remember { mutableStateOf("") }
     // 消息和文件传输合成一条时间线：传过的文件也要像聊天记录一样留在消息页里。
     val filtered = remember(messages, transfers, filter, deviceFilter) {
@@ -204,11 +208,19 @@ fun MessageCenterScreen(
                                     onOpen = onOpenFile,
                                 )
                                 entry.msg.kind == FlowKind.CLIPBOARD -> ClipboardLine(entry.msg, copyText)
-                                entry.msg.kind == FlowKind.USER_TEXT && entry.msg.own -> OwnBubble(entry.msg, copyText)
+                                entry.msg.kind == FlowKind.USER_TEXT -> ChatBubble(
+                                    item = entry.msg,
+                                    mine = entry.msg.own,
+                                    expanded = expanded[entry.msg.id] == true,
+                                    onToggleExpand = { expanded[entry.msg.id] = expanded[entry.msg.id] != true },
+                                    onCopy = copyText,
+                                )
                                 else -> MessageRow(
                                     item = entry.msg,
                                     revealed = revealed[entry.msg.id] == true,
                                     onToggleReveal = { revealed[entry.msg.id] = revealed[entry.msg.id] != true },
+                                    expanded = expanded[entry.msg.id] == true,
+                                    onToggleExpand = { expanded[entry.msg.id] = expanded[entry.msg.id] != true },
                                     onCopy = copyText,
                                     highlighted = entry.msg.id == highlightId,
                                 )
@@ -373,6 +385,14 @@ private fun DeviceStrip(devices: List<DeviceBadge>, selected: String?, onSelect:
                     .padding(horizontal = 9.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Icon(
+                    imageVector = if (looksLikeComputer(device.name)) Icons.Filled.Computer else Icons.Filled.Smartphone,
+                    contentDescription = null,
+                    modifier = Modifier.size(13.dp),
+                    tint = if (active) MiuixTheme.colorScheme.primary
+                    else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                )
+                Spacer(Modifier.width(4.dp))
                 Box(
                     Modifier.size(6.dp).background(
                         if (device.online) Color(0xFF34C759) else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.22f),
@@ -465,6 +485,8 @@ private fun MessageRow(
     item: FlowMessage,
     revealed: Boolean,
     onToggleReveal: () -> Unit,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
     onCopy: (String) -> Unit,
     highlighted: Boolean = false,
 ) {
@@ -475,7 +497,10 @@ private fun MessageRow(
                 if (highlighted) MiuixTheme.colorScheme.primary.copy(alpha = 0.09f)
                 else androidx.compose.ui.graphics.Color.Transparent,
             )
-            .clickable { if (item.body.isNotBlank()) onCopy(item.body) }
+            .combinedClickable(
+                onClick = { if (needsExpand(item)) onToggleExpand() },
+                onLongClick = { if (item.body.isNotBlank()) onCopy(item.body) },
+            )
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.Top,
     ) {
@@ -528,9 +553,20 @@ private fun MessageRow(
             } else {
                 Text(
                     displayBody(item), fontSize = 14.5.sp, lineHeight = 21.sp,
-                    maxLines = if (item.kind == FlowKind.SMS) 6 else 4, overflow = TextOverflow.Ellipsis,
+                    maxLines = if (expanded) Int.MAX_VALUE else if (item.kind == FlowKind.SMS) 6 else 4,
+                    overflow = TextOverflow.Ellipsis,
                     color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                 )
+                if (needsExpand(item)) {
+                    Text(
+                        if (expanded) "收起" else "全文",
+                        fontSize = 11.sp,
+                        color = MiuixTheme.colorScheme.primary.copy(alpha = 0.75f),
+                        modifier = Modifier
+                            .clickable { onToggleExpand() }
+                            .padding(top = 4.dp, bottom = 2.dp),
+                    )
+                }
                 if (code != null) {
                     Text(
                         "收起原文", fontSize = 11.sp,
@@ -549,30 +585,83 @@ private fun MessageRow(
     }
 }
 
-/** 自己发出的文字：右侧气泡，时间压在气泡右下角。 */
+/**
+ * 文字消息统一用这一个气泡：自己发的靠右，对端发的靠左。
+ * 以前“自己发的”和“收到的”是两套完全不同的排版，同一条消息在发送端同步回来时
+ * 还会跑到左边，看起来既像发送又像接收。
+ */
 @Composable
-private fun OwnBubble(item: FlowMessage, onCopy: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.End) {
+private fun ChatBubble(
+    item: FlowMessage,
+    mine: Boolean,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onCopy: (String) -> Unit,
+) {
+    val long = needsExpand(item)
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.Top,
+    ) {
+        if (!mine) {
+            SourceIcon(item)
+            Spacer(Modifier.width(10.dp))
+        }
         Column(
-            Modifier.widthIn(max = 292.dp)
-                .clip(RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp))
-                .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.13f))
-                .clickable { onCopy(item.body) }
-                .padding(horizontal = 13.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.End,
+            Modifier.widthIn(max = 290.dp)
+                .clip(
+                    if (mine) RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp)
+                    else RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp)
+                )
+                .background(
+                    if (mine) MiuixTheme.colorScheme.primary.copy(alpha = 0.14f)
+                    else MiuixTheme.colorScheme.surfaceContainer
+                )
+                .combinedClickable(
+                    onClick = { if (long) onToggleExpand() },
+                    onLongClick = { if (item.body.isNotBlank()) onCopy(item.body) },
+                )
+                .padding(horizontal = 13.dp, vertical = 9.dp),
+            horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
         ) {
+            if (!mine) {
+                Text(
+                    text = if (item.sourceName.isBlank()) "同账户设备" else item.sourceName,
+                    fontSize = 10.sp,
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.42f),
+                )
+                Spacer(Modifier.height(3.dp))
+            }
             Text(
-                item.body, fontSize = 14.5.sp, lineHeight = 21.sp,
+                item.body,
+                fontSize = 15.sp,
+                lineHeight = 22.sp,
+                maxLines = if (expanded) Int.MAX_VALUE else 5,
+                overflow = TextOverflow.Ellipsis,
                 color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.95f),
             )
+            if (long) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    if (expanded) "收起" else "展开全文",
+                    fontSize = 10.5.sp,
+                    color = MiuixTheme.colorScheme.primary.copy(alpha = 0.85f),
+                )
+            }
             Spacer(Modifier.height(2.dp))
             Text(
-                formatTime(item.occurredAt), fontSize = 9.5.sp,
+                formatTime(item.occurredAt),
+                fontSize = 9.5.sp,
                 color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.34f),
             )
         }
     }
 }
+
+/** 太长的正文才值得给“展开”。 */
+private fun needsExpand(item: FlowMessage): Boolean =
+    item.body.length > 90 || item.body.count { it == '\n' } >= 4
 
 @Composable
 private fun SourceIcon(item: FlowMessage) {
@@ -982,3 +1071,13 @@ private fun formatTime(timestamp: Long): String =
 private fun isSameDay(left: Long, right: Long): Boolean =
     SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(Date(left)) ==
         SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(Date(right))
+
+/**
+ * 设备名里能看出是电脑的，就画电脑图标，其余按手机画。
+ * 账户接口目前只回设备名，没有平台字段；想做准，需要服务端加一列 platform。
+ */
+private fun looksLikeComputer(name: String): Boolean {
+    val lower = name.lowercase()
+    return listOf("windows", "win11", "win10", "mac", "macbook", "linux", "pc", "desktop",
+        "电脑", "桌面", "网页", "web", "console", "chrome").any { lower.contains(it) }
+}
