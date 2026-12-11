@@ -1,0 +1,62 @@
+package com.handemu.connect
+
+import java.io.File
+
+/**
+ * 桌面端复用 Android 的 iroh 内核（`native/src/lib.rs`）。
+ *
+ * JNI 符号名是 `Java_com_handemu_connect_NativeLink_nativeXxx`，所以这里必须保持
+ * **同包同名同方法签名**——这样同一份 Rust 代码编出来的 .dll/.so 两边都能用，
+ * Rust 侧一行都不用改。
+ */
+object NativeLink {
+    var available: Boolean = false
+        private set
+
+    @Volatile
+    var loadedFrom: String = ""
+
+    init {
+        available = runCatching {
+            val candidates = buildList {
+                System.getenv("DEMU_NATIVE_LIB")?.takeIf { it.isNotBlank() }?.let { add(File(it)) }
+                // 开发态：直接用 cargo 产物
+                add(File("native/target/release/libdemulink.so"))
+                add(File("native/target/release/demulink.dll"))
+                // 打包态：与可执行文件同级的 native 目录
+                System.getProperty("jpackage.app-path")?.let { appPath ->
+                    val dir = File(appPath).parentFile
+                    add(File(dir, "native/demulink.dll"))
+                    add(File(dir, "native/libdemulink.so"))
+                }
+                add(File("native/demulink.dll"))
+                add(File("native/libdemulink.so"))
+            }
+            val direct = candidates.firstOrNull { it.isFile }
+            when {
+                direct != null -> {
+                    System.load(direct.absolutePath)
+                    loadedFrom = direct.absolutePath
+                }
+                else -> {
+                    System.loadLibrary("demulink")
+                    loadedFrom = "java.library.path"
+                }
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    external fun nativeStart(seedHex: String): String?
+    external fun nativeDial(nodeId: String): Long
+    external fun nativeTakeIncoming(): Long
+    external fun nativePrepareIncoming(handle: Long): Boolean
+    external fun nativeChan(handle: Long, index: Int): Long
+    external fun nativeRead(chan: Long, max: Int): ByteArray?
+    external fun nativeWrite(chan: Long, data: ByteArray): Int
+    external fun nativeClose(handle: Long)
+    external fun nativePath(handle: Long): String
+    external fun nativeSelfTest(): String
+    external fun nativeLastError(): String?
+    external fun nativeDiagnose(): String?
+}

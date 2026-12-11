@@ -26,3 +26,8 @@ server/webconsole/*.png
 
 # relay 交叉编译产物（CI/本地重新编译，不入库）
 server/relay/*-linux-*
+
+# 本地工具链（临时解压，不入库）
+desktop/gradle-*/
+desktop/jdk-*/
+native/target/

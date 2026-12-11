@@ -50,3 +50,16 @@ tasks.register<JavaExec>("selfTest") {
     mainClass.set("core.SelfTestKt")
     classpath = sourceSets["main"].runtimeClasspath
 }
+
+tasks.register("printCp") {
+    doLast { println(sourceSets["main"].runtimeClasspath.asPath) }
+}
+
+// 本机/CI 验证原生库：iroh 端点能否起来、通道字节流能否回环
+tasks.register<JavaExec>("irohProbe") {
+    group = "verification"
+    mainClass.set("core.IrohProbeKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    args = (project.findProperty("probeArgs") as String? ?: "serve").split(" ")
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+}

@@ -258,7 +258,14 @@ fn dial(target_text: &str) -> i64 {
     let opened = rt.block_on(async {
         for index in 0..CHANNELS {
             match conn.open_bi().await {
-                Ok((send, recv)) => register(handle, index, send, recv),
+                Ok((mut send, recv)) => {
+                    // QUIC 里对端只有在流上有数据时才会「看见」这条流，
+                    // 所以每条流先写 1 字节通道号，接收侧据此登记，和到达顺序无关。
+                    if send.write_all(&[index as u8]).await.is_err() {
+                        return false;
+                    }
+                    register(handle, index, send, recv)
+                }
                 Err(_) => return false,
             }
         }
@@ -383,16 +390,34 @@ pub extern "system" fn Java_com_handemu_connect_NativeLink_nativePrepareIncoming
             return 0;
         };
         let Some(rt) = runtime() else { return 0 };
-        let ok = rt.block_on(async {
-            for index in 0..CHANNELS {
-                match conn.accept_bi().await {
-                    Ok((send, recv)) => register(handle, index, send, recv),
-                    Err(_) => return false,
+
+        // 后台把这条连接上到来的流一条条收下，读到首字节就知道它是第几路。
+        rt.spawn(async move {
+            for _ in 0..CHANNELS {
+                let Ok((send, mut recv)) = conn.accept_bi().await else { break };
+                let mut head = [0u8; 1];
+                if recv.read_exact(&mut head).await.is_err() {
+                    break;
                 }
+                let index = head[0] as i32;
+                if !(0..CHANNELS).contains(&index) {
+                    break;
+                }
+                register(handle, index, send, recv);
             }
-            true
         });
-        if ok { 1 } else { 0 }
+
+        // 通道 0（控制面）到了才算这条连接可用；其余通道等上层按需取。
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while std::time::Instant::now() < deadline {
+            if lk(chan_index()).contains_key(&(handle, 0)) {
+                note(format!("连接就绪 通道0 已收 用时{}ms", 0));
+                return 1;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        record_error("等待控制通道超时".to_string());
+        0
     })
 }
 

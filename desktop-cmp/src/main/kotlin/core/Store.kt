@@ -55,6 +55,10 @@ class Store(private val dir: File = dataDir()) {
     var receiveDir: String = File(System.getProperty("user.home"), "Downloads").absolutePath
         private set
 
+    /** iroh 的 32 字节种子（64 位 hex）。与配对用的 P-256 密钥分开：node id 是 Ed25519 公钥。 */
+    var irohSeed: String = ""
+        private set
+
     init {
         load()
     }
@@ -76,6 +80,11 @@ class Store(private val dir: File = dataDir()) {
         name = json?.optString("device_name")?.takeIf { it.isNotBlank() } ?: defaultName()
         receiveDir = json?.optString("receive_dir")?.takeIf { it.isNotBlank() }
             ?: File(System.getProperty("user.home"), "Downloads").absolutePath
+        irohSeed = json?.optString("iroh_seed")?.takeIf { it.length == 64 } ?: run {
+            val bytes = ByteArray(32)
+            java.security.SecureRandom().nextBytes(bytes)
+            bytes.joinToString("") { "%02x".format(it) }
+        }
         saveIdentity()
     }
 
@@ -98,6 +107,7 @@ class Store(private val dir: File = dataDir()) {
             .put("device_id", id)
             .put("device_name", name)
             .put("receive_dir", receiveDir)
+            .put("iroh_seed", irohSeed)
         runCatching { file.writeText(json.toString(2)) }
     }
 

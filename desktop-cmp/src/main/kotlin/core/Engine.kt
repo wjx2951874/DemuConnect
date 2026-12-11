@@ -3,11 +3,12 @@ package core
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.BufferedWriter
+import java.io.InputStream
 import java.io.InputStreamReader
+import java.io.OutputStream
 import java.io.OutputStreamWriter
 import java.net.DatagramPacket
 import java.net.DatagramSocket
-import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
@@ -29,17 +30,19 @@ data class PeerView(
     val model: String = "",
 )
 
-/** 单条链路：一个 socket + 一行一条 JSON。收发都加锁，避免心跳与业务消息交叉写坏报文。 */
+/**
+ * 一条链路 = 一对字节流 + 一个关闭动作。
+ * 这样 TCP 与 iroh 通道走同一套 JSON 协议，业务代码不用分叉。
+ */
 class LinkSession(
     val peerId: String,
-    private val socket: Socket,
+    private val reader: BufferedReader,
+    private val writer: BufferedWriter,
+    private val closer: () -> Unit,
+    @Volatile var kind: String = "局域网",
     private val onMessage: (LinkSession, JSONObject) -> Unit,
     private val onClose: (LinkSession) -> Unit,
-    reader: BufferedReader? = null,
-    writer: BufferedWriter? = null,
 ) {
-    private val reader: BufferedReader = reader ?: BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
-    private val writer: BufferedWriter = writer ?: BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
     private val sendLock = Any()
 
     @Volatile
@@ -75,14 +78,14 @@ class LinkSession(
     fun close() {
         if (!alive) return
         alive = false
-        runCatching { socket.close() }
+        runCatching { closer() }
         onClose(this)
     }
 }
 
 /**
- * 桌面端引擎：发现、配对、链路、设备信息、剪贴板。
- * 线程模型很朴素——每台设备一条读线程，写操作加锁；心跳用单线程调度器。
+ * 桌面端引擎：局域网发现、配对、链路（局域网 TCP + iroh）、设备信息、剪贴板。
+ * 优先级：局域网 TCP 最快；跨网或直连不通时走 iroh。
  */
 class Engine(val store: Store, private val onChange: () -> Unit) {
 
@@ -97,18 +100,18 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
     @Volatile private var discoverySocket: DatagramSocket? = null
     @Volatile private var localPort: Int = 0
 
-    private val links = ConcurrentHashMap<String, LinkSession>()
-    private val discovered = ConcurrentHashMap<String, DiscoveredPeer>()
-
     /** 监听端口，自测与调试用。 */
     val port: Int get() = localPort
+
+    private val links = ConcurrentHashMap<String, LinkSession>()
+    private val discovered = ConcurrentHashMap<String, DiscoveredPeer>()
+    private val infoCache = ConcurrentHashMap<String, JSONObject>()
 
     @Volatile var peers: List<PeerView> = emptyList()
         private set
     @Volatile var nearby: List<DiscoveredPeer> = emptyList()
         private set
 
-    // 配对状态
     @Volatile var pairCode: String = ""
     @Volatile var pairPeerName: String = ""
     @Volatile var pairPeerId: String = ""
@@ -120,12 +123,25 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
     @Volatile var autoAccept: Boolean = true
     @Volatile var clipboardSync: Boolean = true
 
+    @Volatile var irohReady: Boolean = false
+        private set
+    val irohNodeId: String? get() = IrohLink.nodeId()
+
     var onClipboardReceived: ((String) -> Unit)? = null
     var onPairCodeChanged: (() -> Unit)? = null
 
     fun start() {
         runCatching { startServer() }
         runCatching { startDiscovery() }
+        // iroh 起得慢（建 tokio 运行时 + bind 端点），放后台，不拖住界面
+        thread(isDaemon = true, name = "iroh-boot") {
+            IrohLink.start(store.irohSeed)
+            if (IrohLink.isReady()) {
+                irohReady = true
+                IrohLink.startAcceptLoop { handle, input, output -> handleIrohIncoming(handle, input, output) }
+                onChange()
+            }
+        }
         scheduler.scheduleWithFixedDelay({ tick() }, 3, 3, TimeUnit.SECONDS)
         refreshPeers()
     }
@@ -137,7 +153,7 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
         scheduler.shutdownNow()
     }
 
-    // ---------------- 服务端 ----------------
+    // ---------------- 局域网服务端 ----------------
 
     private fun startServer() {
         val server = ServerSocket()
@@ -148,39 +164,46 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
         thread(isDaemon = true, name = "demu-accept") {
             while (!server.isClosed) {
                 val socket = runCatching { server.accept() }.getOrNull() ?: break
-                thread(isDaemon = true) { handleIncoming(socket) }
+                thread(isDaemon = true) {
+                    runCatching {
+                        socket.soTimeout = 30_000
+                        val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+                        val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
+                        val first = reader.readLine()
+                        if (first == null) {
+                            socket.close()
+                            return@runCatching
+                        }
+                        val message = JSONObject(first)
+                        val closer: () -> Unit = { runCatching { socket.close() } }
+                        val peerIp = socket.inetAddress?.hostAddress ?: ""
+                        when (message.optString("type")) {
+                            "PAIR_REQ" -> acceptPairing(reader, writer, message, peerIp, closer)
+                            "LINK_HELLO" -> acceptLink(reader, writer, message, peerIp, closer, "局域网")
+                            else -> socket.close()
+                        }
+                    }.onFailure { runCatching { socket.close() } }
+                }
             }
         }
     }
 
-    /** 入站连接的第一行决定它是配对请求还是链路握手。 */
-    private fun handleIncoming(socket: Socket) {
-        runCatching {
-            socket.soTimeout = 30_000
-            val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
-            val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
-            val first = reader.readLine()
-            if (first == null) {
-                socket.close()
-                return
-            }
-            val message = JSONObject(first)
-            when (message.optString("type")) {
-                "PAIR_REQ" -> acceptPairing(socket, reader, writer, message)
-                "LINK_HELLO" -> acceptLink(socket, reader, writer, message)
-                else -> socket.close()
-            }
-        }.onFailure { runCatching { socket.close() } }
-    }
-
-    private fun acceptPairing(socket: Socket, reader: BufferedReader, writer: BufferedWriter, request: JSONObject) {
-        if (pairing) { socket.close(); return }
+    private fun acceptPairing(
+        reader: BufferedReader,
+        writer: BufferedWriter,
+        request: JSONObject,
+        peerIp: String,
+        closer: () -> Unit,
+    ) {
+        if (pairing) {
+            closer()
+            return
+        }
         val peerId = request.getString("id")
         val peerName = request.optString("name", "Android 设备")
         val peerPublic = request.getString("pub")
         val peerEphemeral = request.getString("epub")
         val nonceA = request.getString("nonce")
-        val peerPort = if (socket.inetAddress is Inet6Address) request.optInt("port6", request.optInt("port")) else request.optInt("port")
 
         val ephemeral = Crypto.newKeyPair()
         val nonceB = Crypto.randomNonce()
@@ -190,8 +213,8 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
             id = peerId,
             name = peerName,
             publicKey = Crypto.normalizePublic(peerPublic),
-            lastIp = socket.inetAddress?.hostAddress ?: "",
-            lastPort = peerPort,
+            lastIp = peerIp,
+            lastPort = request.optInt("port"),
             node = request.optString("node"),
         )
 
@@ -208,7 +231,7 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
         )
         writer.flush()
 
-        pairSession = PairSession(socket, reader, writer, secret, peer, code)
+        pairSession = PairSession(reader, writer, closer, secret, peer, code)
         pairCode = code
         pairPeerName = peerName
         pairPeerId = peerId
@@ -217,22 +240,34 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
         onChange()
     }
 
-    private fun acceptLink(socket: Socket, reader: BufferedReader, writer: BufferedWriter, hello: JSONObject) {
+    private fun acceptLink(
+        reader: BufferedReader,
+        writer: BufferedWriter,
+        hello: JSONObject,
+        peerIp: String,
+        closer: () -> Unit,
+        kind: String,
+    ) {
         val peerId = hello.optString("id")
-        val pub = hello.optString("pub")
         val stored = store.peer(peerId)
-        // 必须 id 与公钥同时命中已配对记录，否则任何人都能冒充
-        if (stored == null || Crypto.normalizePublic(pub) != stored.publicKey) error("未配对设备")
+        // id 与公钥必须同时命中已配对记录，否则任何人都能冒充
+        if (stored == null || Crypto.normalizePublic(hello.optString("pub")) != stored.publicKey) {
+            closer()
+            return
+        }
         val nonceA = hello.optString("nonce")
         val nonceB = Crypto.randomNonce()
         writer.write(JSONObject().put("type", "LINK_CHALLENGE").put("nonce", nonceB).toString() + "\n")
         writer.flush()
 
-        val authLine = reader.readLine() ?: error("认证无响应")
-        val auth = JSONObject(authLine)
-        if (auth.optString("type") != "LINK_AUTH") error("认证类型无效")
+        val auth = JSONObject(reader.readLine() ?: run { closer(); return })
+        if (auth.optString("type") != "LINK_AUTH") {
+            closer()
+            return
+        }
         if (!Crypto.verify(Crypto.decodePublic(stored.publicKey), "link:$nonceA:$nonceB", auth.optString("proof"))) {
-            error("签名校验失败")
+            closer()
+            return
         }
         writer.write(
             JSONObject()
@@ -242,24 +277,66 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
         )
         writer.flush()
 
-        adoption(socket, reader, writer, stored)
+        val node = hello.optString("node")
+        var updated = stored
+        if (node.isNotBlank() && node != stored.node) updated = updated.copy(node = node)
+        if (peerIp.isNotBlank() && peerIp != updated.lastIp) updated = updated.copy(lastIp = peerIp)
+        if (updated != stored) store.upsert(updated)
+
+        adoption(updated, reader, writer, closer, kind)
     }
 
-    /** 链路建立后接管这条 socket（握手阶段用的 reader/writer 直接复用，不重建）。 */
-    private fun adoption(socket: Socket, reader: BufferedReader, writer: BufferedWriter, peer: PairedPeer) {
-        // 注意顺序：先登记到 links，再启动读线程。
-        // 反过来会丢握手后立刻到达的第一批消息（Node 版踩过这个坑）。
-        val session = LinkSession(peer.id, socket, { s, m -> onLinkMessage(s, m) }, { s ->
-            links.remove(s.peerId, s)
-            refreshPeers()
-        }, reader, writer)
+    /** 先登记再启动读线程，否则握手后第一批消息会丢（Node 版踩过这个坑）。 */
+    private fun adoption(
+        peer: PairedPeer,
+        reader: BufferedReader,
+        writer: BufferedWriter,
+        closer: () -> Unit,
+        kind: String,
+    ) {
+        val session = LinkSession(
+            peerId = peer.id,
+            reader = reader,
+            writer = writer,
+            closer = closer,
+            kind = kind,
+            onMessage = { s, m -> onLinkMessage(s, m) },
+            onClose = { s ->
+                links.remove(s.peerId, s)
+                refreshPeers()
+            },
+        )
+        links[peer.id]?.close()
         links[peer.id] = session
         refreshPeers()
         session.start()
         session.send(JSONObject().put("type", "INFO_REQ"))
     }
 
-    // ---------------- 客户端 ----------------
+    // ---------------- iroh 入站 ----------------
+
+    private fun handleIrohIncoming(handle: Long, input: InputStream, output: OutputStream) {
+        runCatching {
+            val reader = BufferedReader(InputStreamReader(input, Charsets.UTF_8))
+            val writer = BufferedWriter(OutputStreamWriter(output, Charsets.UTF_8))
+            val first = reader.readLine()
+            if (first == null) {
+                IrohLink.close(handle)
+                return
+            }
+            val message = JSONObject(first)
+            val closer = { IrohLink.close(handle) }
+            val path = IrohLink.waitForPath(handle, 6_000)
+            val kind = if (path.startsWith("direct")) "iroh 直连" else "iroh 中继"
+            when (message.optString("type")) {
+                "LINK_HELLO" -> acceptLink(reader, writer, message, "", closer, kind)
+                "PAIR_REQ" -> acceptPairing(reader, writer, message, "", closer)
+                else -> closer()
+            }
+        }.onFailure { IrohLink.close(handle) }
+    }
+
+    // ---------------- 主动发起 ----------------
 
     fun pairWith(peer: DiscoveredPeer) {
         pairError = ""
@@ -284,7 +361,7 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
                         .put("nonce", nonceA)
                         .put("port", localPort)
                         .put("port6", 0)
-                        .put("node", "")
+                        .put("node", IrohLink.nodeId().orEmpty())
                         .toString() + "\n",
                 )
                 writer.flush()
@@ -300,9 +377,8 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
                     publicKey = Crypto.normalizePublic(response.getString("pub")),
                     lastIp = peer.ip,
                     lastPort = peer.port,
-                    node = "",
                 )
-                pairSession = PairSession(socket, reader, writer, secret, stored, code)
+                pairSession = PairSession(reader, writer, { runCatching { socket.close() }.let { } }, secret, stored, code)
                 pairCode = code
                 pairPeerName = stored.name
                 pairPeerId = stored.id
@@ -330,7 +406,7 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
                 }
                 store.upsert(session.peer)
                 // 配对用的通道已双向认证，直接升级成链路，不等下一轮广播
-                adoption(session.socket, session.reader, session.writer, session.peer)
+                adoption(session.peer, session.reader, session.writer, session.closer, "局域网")
                 pairSession = null
                 pairing = false
                 pairCode = ""
@@ -338,7 +414,7 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
             }.onFailure {
                 pairError = it.message ?: "确认失败"
                 pairing = false
-                runCatching { session.socket.close() }
+                runCatching { session.closer() }
                 pairSession = null
                 onChange()
             }
@@ -346,58 +422,96 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
     }
 
     fun cancelPairing() {
-        runCatching { pairSession?.socket?.close() }
+        runCatching { pairSession?.closer?.invoke() }
         pairSession = null
         pairing = false
         pairCode = ""
         onChange()
     }
 
+    /** 连一台已配对设备：先局域网 TCP，不通再 iroh。 */
     fun connect(peerId: String) {
         val stored = store.peer(peerId) ?: return
-        if (stored.lastIp.isBlank() || stored.lastPort <= 0) return
+        if (links[peerId]?.alive == true) return
         thread(isDaemon = true, name = "demu-dial") {
-            runCatching {
-                val socket = Socket()
-                socket.connect(InetSocketAddress(stored.lastIp, stored.lastPort), 5_000)
-                socket.soTimeout = 8_000
-                val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
-                val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
-                val nonceA = Crypto.randomNonce()
-                writer.write(
-                    JSONObject()
-                        .put("type", "LINK_HELLO")
-                        .put("protocol", PROTOCOL)
-                        .put("id", store.id)
-                        .put("name", store.name)
-                        .put("pub", store.publicKey)
-                        .put("nonce", nonceA)
-                        .put("port", localPort)
-                        .put("port6", 0)
-                        .put("node", "")
-                        .toString() + "\n",
-                )
-                writer.flush()
-                val challenge = JSONObject(reader.readLine() ?: error("无响应"))
-                if (challenge.optString("type") != "LINK_CHALLENGE") error("挑战无效")
-                val nonceB = challenge.getString("nonce")
-                writer.write(
-                    JSONObject()
-                        .put("type", "LINK_AUTH")
-                        .put("proof", Crypto.sign(store.privateKey, "link:$nonceA:$nonceB"))
-                        .toString() + "\n",
-                )
-                writer.flush()
-                val ok = JSONObject(reader.readLine() ?: error("无确认"))
-                if (ok.optString("type") != "LINK_OK") error(ok.optString("message", "被拒绝"))
-                if (!Crypto.verify(Crypto.decodePublic(stored.publicKey), "link-ok:$nonceA:$nonceB", ok.getString("proof"))) {
-                    error("对方身份校验失败")
-                }
-                socket.soTimeout = 0
-                adoption(socket, reader, writer, stored)
-            }.onFailure {
-                onChange()
-            }
+            val lanOk = runCatching { dialLan(stored) }.getOrDefault(false)
+            if (!lanOk && stored.node.isNotBlank()) runCatching { dialIroh(stored) }
+            refreshPeers()
+        }
+    }
+
+    private fun dialLan(stored: PairedPeer): Boolean {
+        if (stored.lastIp.isBlank() || stored.lastPort <= 0) return false
+        val socket = Socket()
+        socket.connect(InetSocketAddress(stored.lastIp, stored.lastPort), 4_000)
+        socket.soTimeout = 8_000
+        val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+        val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
+        val closer: () -> Unit = { runCatching { socket.close() } }
+        return runCatching {
+            handshakeAsClient(stored, reader, writer)
+            socket.soTimeout = 0
+            adoption(stored, reader, writer, closer, "局域网")
+            true
+        }.getOrElse {
+            closer()
+            false
+        }
+    }
+
+    private fun dialIroh(stored: PairedPeer): Boolean {
+        val handle = IrohLink.dial(stored.node)
+        if (handle == 0L) return false
+        val chan = IrohLink.channel(handle, 0)
+        if (chan == 0L) {
+            IrohLink.close(handle)
+            return false
+        }
+        val reader = BufferedReader(InputStreamReader(IrohChanInputStream(chan), Charsets.UTF_8))
+        val writer = BufferedWriter(OutputStreamWriter(IrohChanOutputStream(chan), Charsets.UTF_8))
+        val closer = { IrohLink.close(handle) }
+        return runCatching {
+            handshakeAsClient(stored, reader, writer)
+            val path = IrohLink.waitForPath(handle, 8_000)
+            val kind = if (path.startsWith("direct")) "iroh 直连" else "iroh 中继"
+            adoption(stored, reader, writer, closer, kind)
+            true
+        }.getOrElse {
+            closer()
+            false
+        }
+    }
+
+    private fun handshakeAsClient(stored: PairedPeer, reader: BufferedReader, writer: BufferedWriter) {
+        val nonceA = Crypto.randomNonce()
+        writer.write(
+            JSONObject()
+                .put("type", "LINK_HELLO")
+                .put("protocol", PROTOCOL)
+                .put("id", store.id)
+                .put("name", store.name)
+                .put("pub", store.publicKey)
+                .put("nonce", nonceA)
+                .put("port", localPort)
+                .put("port6", 0)
+                .put("node", IrohLink.nodeId().orEmpty())
+                .toString() + "\n",
+        )
+        writer.flush()
+        val challenge = JSONObject(reader.readLine() ?: error("无响应"))
+        if (challenge.optString("type") != "LINK_CHALLENGE") error("挑战无效")
+        val nonceB = challenge.getString("nonce")
+        writer.write(
+            JSONObject()
+                .put("type", "LINK_AUTH")
+                .put("proof", Crypto.sign(store.privateKey, "link:$nonceA:$nonceB"))
+                .toString() + "\n",
+        )
+        writer.flush()
+        val ok = JSONObject(reader.readLine() ?: error("无确认"))
+        if (ok.optString("type") != "LINK_OK") error(ok.optString("message", "被拒绝"))
+        if (!Crypto.verify(Crypto.decodePublic(stored.publicKey), "link-ok:$nonceA:$nonceB", ok.getString("proof"))) {
+            error("对方身份校验失败")
         }
     }
 
@@ -409,10 +523,12 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
             "INFO_REQ" -> session.send(infoPayload())
             "INFO_RES" -> {
                 val peer = store.peer(session.peerId) ?: return
+                val node = message.optString("node")
                 store.upsert(
                     peer.copy(
                         name = message.optString("model", peer.name),
                         lastIp = message.optString("ip", peer.lastIp),
+                        node = if (node.isNotBlank()) node else peer.node,
                     ),
                 )
                 infoCache[session.peerId] = message
@@ -424,8 +540,6 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
             }
         }
     }
-
-    private val infoCache = ConcurrentHashMap<String, JSONObject>()
 
     private fun infoPayload(): JSONObject = JSONObject()
         .put("type", "INFO_RES")
@@ -440,9 +554,12 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
         .put("deviceModel", "Windows PC")
         .put("brand", "Windows")
         .put("sdk", 0)
+        .put("node", IrohLink.nodeId().orEmpty())
 
     fun sendClipboard(text: String) {
-        links.values.forEach { it.send(JSONObject().put("type", "CLIPBOARD_SET").put("text", text).put("sentAt", System.currentTimeMillis())) }
+        links.values.forEach {
+            it.send(JSONObject().put("type", "CLIPBOARD_SET").put("text", text).put("sentAt", System.currentTimeMillis()))
+        }
     }
 
     private fun localAddress(): String = runCatching {
@@ -468,13 +585,12 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
                 runCatching {
                     val packet = DatagramPacket(buffer, buffer.size)
                     socket.receive(packet)
-                    val text = String(packet.data, 0, packet.length, Charsets.UTF_8)
-                    val json = JSONObject(text)
+                    val json = JSONObject(String(packet.data, 0, packet.length, Charsets.UTF_8))
                     if (json.optString("type") != "identity") return@runCatching
                     if (json.optString("protocol") != PROTOCOL) return@runCatching
                     val id = json.optString("id")
                     if (id == store.id) return@runCatching
-                    val peer = DiscoveredPeer(
+                    discovered[id] = DiscoveredPeer(
                         id = id,
                         name = json.optString("name", "Android 设备"),
                         publicKey = json.optString("pub"),
@@ -482,9 +598,7 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
                         port = json.optInt("port"),
                         port6 = json.optInt("port6"),
                     )
-                    discovered[id] = peer
-                    // 已配对但还没链路的，顺手连一下
-                    if (!links.containsKey(id)) runCatching { connect(id) }
+                    if (links[id]?.alive != true) runCatching { connect(id) }
                     refreshNearby()
                 }
             }
@@ -501,6 +615,7 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
                     .put("port", localPort)
                     .put("port6", 0)
                     .put("ip6", "")
+                    .put("node", IrohLink.nodeId().orEmpty())
                     .toString()
                     .toByteArray(Charsets.UTF_8)
                 broadcastAddresses().forEach { address ->
@@ -544,7 +659,7 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
                 battery = info?.optInt("battery", -1) ?: -1,
                 charging = info?.optBoolean("charging", false) ?: false,
                 ip = info?.optString("ip").orEmpty().ifBlank { peer.lastIp },
-                link = if (session != null) "局域网" else "离线",
+                link = session?.kind ?: "离线",
                 model = info?.optString("deviceModel").orEmpty(),
             )
         }
@@ -564,9 +679,9 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
 }
 
 class PairSession(
-    val socket: Socket,
     val reader: BufferedReader,
     val writer: BufferedWriter,
+    val closer: () -> Unit,
     val secret: ByteArray,
     val peer: PairedPeer,
     val code: String,
