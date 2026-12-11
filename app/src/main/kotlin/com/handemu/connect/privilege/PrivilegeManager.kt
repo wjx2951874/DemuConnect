@@ -293,6 +293,39 @@ class PrivilegeManager(private val context: Context) {
                 // rootAvailable 只是 UI 缓存，绝不能作为执行门禁，否则一次历史失败
                 // 或 Shizuku 中途失效都会把已授权的 KernelSU 错误排除。
                 if (channel == PrivilegeChannel.Shizuku && !_state.value.ready(channel)) continue
+
+                // 先走常驻会话：省掉每条命令 fork su 的开销，这是面板「同步中」变慢的主因。
+                val shell = ShellPool.get(channel)
+                if (shell != null) {
+                    val startedAt = System.currentTimeMillis()
+                    val (code, output) = shell.run(command, timeoutMs)
+                    val cost = System.currentTimeMillis() - startedAt
+                    val result = ExecResult(code, output, channel)
+                    DLog.i(context, "exec[${channel.label}] ${cost}ms code=$code out=${output.take(60)}")
+                    if (result.ok) {
+                        if (channel == PrivilegeChannel.Root) {
+                            prefs.edit().putBoolean(KEY_ROOT_OK, true).putBoolean(KEY_ROOT_CHECKED, true).apply()
+                            _state.update { it.copy(rootAvailable = true, rootChecked = true) }
+                        }
+                        _state.update { it.copy(active = channel, lastMessage = "") }
+                        return@withContext result
+                    }
+                    if (!shell.alive) {
+                        // 会话在命令执行期间断了：命令到底跑没跑无法判断，
+                        // 绝不换通道重放（重启、卸载这类重放一次就是事故）。
+                        ShellPool.reset(channel)
+                        _state.update { it.copy(lastMessage = "${channel.label} 会话中断") }
+                        return@withContext ExecResult(
+                            -1,
+                            "会话中断，命令状态未知：${output.take(80)}",
+                            channel,
+                        )
+                    }
+                    // 会话还活着，说明是这条命令自己失败，按原逻辑换下一条通道。
+                    last = result
+                    continue
+                }
+
                 val result = runCommand(command, timeoutMs, channel)
                 if (result.ok) {
                     if (channel == PrivilegeChannel.Root) {
