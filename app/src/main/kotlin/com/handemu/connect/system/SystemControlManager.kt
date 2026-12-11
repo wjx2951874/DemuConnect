@@ -840,9 +840,7 @@ class SystemControlManager(
             "screenshot" -> note = "已在对方相册保存截图"
             "cap15" -> note = "正在录 15 秒，结束后存进对方相册"
             "killfg" -> note = "已强停对方前台应用"
-            "reboot_recovery" -> note = if (result.ok) {
-                "已写入 boot-recovery 并重启；若还是回到系统，说明这台机器的 bootloader 不读 misc 标记"
-            } else "写标记失败：${result.output.take(40)}"
+            "reboot_recovery" -> note = "正在写入 Recovery 标记并重启"
             "reboot_fastboot" -> note = "已重启到 Fastboot"
             "text" -> note = "已输入到对方焦点输入框"
             "app_trim" -> note = "已清理各应用缓存"
@@ -854,6 +852,11 @@ class SystemControlManager(
         val result = privilege.exec(command, 12_000, preferRoot = true)
         DLog.i(context, "sys set $key=$value ok=${result.ok} out=${result.output.take(80)}")
         if (!result.ok && key == "screenshot") note = "截图失败：${result.output.take(60)}"
+        if (key == "reboot_recovery") {
+            note = if (result.ok) {
+                "已写入 boot-recovery 并重启；若还是回到系统，说明这台机器的 bootloader 不读 misc 标记"
+            } else "写标记失败：${result.output.take(40)}"
+        }
         when (key) {
             "diag_ping" -> note = "延迟：" + (
                 result.output.lines().lastOrNull { it.contains("time=") || it.contains("rtt") }?.trim()
