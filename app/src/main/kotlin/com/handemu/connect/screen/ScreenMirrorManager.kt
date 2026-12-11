@@ -331,6 +331,25 @@ class ScreenMirrorManager(
      * 锁屏密码页带 FLAG_SECURE，画面必然是全黑，但按键注入不受影响。
      * 这里直接点亮屏幕、上滑、逐位发送数字键，最后回车，等于盲输密码。
      */
+    /** 双击画面：点亮屏幕并停在锁屏界面，不解锁、不误触。 */
+    fun wakeScreen() {
+        val session = viewer
+        val control = session?.control
+        if (control != null) {
+            control.screenPowerMode(2)
+            control.key(224) // KEYCODE_WAKEUP
+            _state.update { it.copy(message = "已点亮屏幕") }
+            return
+        }
+        // 控制通道还没接通时退回系统注入，至少能把屏点亮。
+        scope.launch {
+            val result = runCatching { privilege.exec("input keyevent 224", 4_000) }
+            _state.update {
+                it.copy(message = if (result?.ok == true) "已点亮屏幕" else "点亮失败，请稍后再试")
+            }
+        }
+    }
+
     fun unlockWithPin(pin: String) {
         if (!pin.matches(Regex("^[0-9]{4,16}$"))) {
             _state.update { it.copy(message = "密码只能是 4–16 位数字") }

@@ -58,6 +58,7 @@ fun ScreenControlScreen(
     onRetry: () -> Unit,
     onStop: () -> Unit,
     onUnlock: (String) -> Unit,
+    onWake: () -> Unit,
     onSwipeTest: () -> Unit,
     onBack: () -> Unit,
     linkMode: LinkMode? = null,
@@ -114,9 +115,27 @@ fun ScreenControlScreen(
                             event.getPointerId(index).toLong(),
                         )
                     }
+                    var lastUpAt = 0L
+                    var lastUpX = 0f
+                    var lastUpY = 0f
                     setOnTouchListener { _, event ->
                         // 对端没允许控制时，手势一个都不发：发了也只会被对方关掉通道。
                         if (!currentState.canControl) return@setOnTouchListener true
+                        // 连续两下轻点（350ms 内、位置相距不到一指宽）当作「点亮锁屏」，
+                        // 不用去菜单里找按钮——息屏后第一件事总是要先看见画面。
+                        if (event.actionMasked == android.view.MotionEvent.ACTION_UP && event.pointerCount == 1) {
+                            val now = System.currentTimeMillis()
+                            val dx = event.x - lastUpX
+                            val dy = event.y - lastUpY
+                            if (now - lastUpAt < 350 && dx * dx + dy * dy < 90f * 90f) {
+                                lastUpAt = 0L
+                                onWake()
+                            } else {
+                                lastUpAt = now
+                                lastUpX = event.x
+                                lastUpY = event.y
+                            }
+                        }
                         when (event.actionMasked) {
                             android.view.MotionEvent.ACTION_MOVE -> {
                                 for (index in 0 until event.pointerCount) sendMapped(event, 2, index)
