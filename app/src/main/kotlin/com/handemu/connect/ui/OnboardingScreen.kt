@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import com.handemu.connect.R
 import com.handemu.connect.privilege.ExecResult
 import com.handemu.connect.privilege.PermissionWizard
+import com.handemu.connect.privilege.PrivilegeChannel
 import com.handemu.connect.privilege.PrivilegeManager
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
@@ -114,6 +115,11 @@ fun OnboardingScreen(
     var busy by remember { mutableStateOf(false) }
     var probing by remember { mutableStateOf(false) }
     var lastMsg by remember { mutableStateOf("") }
+
+    // 进到「控制权限」时刷一次通道状态：之前已经授过权的，进来就该显示对号。
+    LaunchedEffect(step) {
+        if (step == STEP_PRIVILEGE) runCatching { privilege.refresh() }
+    }
 
     // 进到「更多权限」时先探一遍现状，卡片上才能显示真实的对勾/叉。
     LaunchedEffect(step) {
@@ -206,7 +212,13 @@ fun OnboardingScreen(
                                     scope.launch {
                                         val r = privilege.exec("id", preferRoot = true)
                                         busy = false
-                                        lastMsg = if (r.ok) "已获得 Root 权限" else "Root 未授权"
+                                        // 成功也可能是 Shizuku 通道顶上的，别把功劳记到 Root 头上，
+                                        // 否则面板显示“已获得 Root 权限”，Root 那行却还是“去授权”。
+                                        lastMsg = when {
+                                            r.ok && r.channel == PrivilegeChannel.Root -> "Root 已授权"
+                                            r.ok -> "Root 没成功，当前走 ${r.channel?.label ?: "其他"} 通道"
+                                            else -> "Root 未授权：${r.output.take(40)}"
+                                        }
                                     }
                                 }
                             },
@@ -371,7 +383,7 @@ fun OnboardingScreen(
     }
 }
 
-/** 顶部条：返回箭头在上一步，右侧是「第 X 步 / 共 6 步」。 */
+/** 顶部条：只留返回箭头，步数进度不再显示。 */
 @Composable
 private fun OnboardingHeader(step: Int, onBack: () -> Unit) {
     Row(
@@ -519,6 +531,25 @@ private fun AgreementRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
 
 /** 控制权限：Root 与 Shizuku 各一张卡。 */
 @Composable
+/** 复选框样式的“已授权”标记：实心圆角方块 + 白色对号，比单独一个描边对号更像勾选状态。 */
+@Composable
+private fun CheckBoxMark() {
+    Box(
+        modifier = Modifier
+            .size(22.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(MiuixTheme.colorScheme.primary),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = MiuixIcons.Ok,
+            contentDescription = "已授权",
+            tint = androidx.compose.ui.graphics.Color.White,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
 private fun PrivilegePanel(
     rootAvailable: Boolean,
     shizukuAuthorized: Boolean,
@@ -533,13 +564,7 @@ private fun PrivilegePanel(
             title = "Root 权限",
             summary = if (rootAvailable) "已授权，画面、声音、控制全部可以直接接管" else "最高权限通道，画面与声音都能免确认",
             endActions = {
-                if (rootAvailable) {
-                    Icon(
-                        imageVector = MiuixIcons.Ok,
-                        contentDescription = null,
-                        tint = MiuixTheme.colorScheme.primary,
-                    )
-                }
+                if (rootAvailable) CheckBoxMark()
             },
         )
         if (!rootAvailable) {
@@ -566,13 +591,7 @@ private fun PrivilegePanel(
                 else -> "没有安装也能用，之后可以再开"
             },
             endActions = {
-                if (shizukuAuthorized) {
-                    Icon(
-                        imageVector = MiuixIcons.Ok,
-                        contentDescription = null,
-                        tint = MiuixTheme.colorScheme.primary,
-                    )
-                }
+                if (shizukuAuthorized) CheckBoxMark()
             },
         )
         if (!shizukuAuthorized) {
@@ -655,7 +674,8 @@ private fun OnboardingControls(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 16.dp),
+            .padding(horizontal = 24.dp)
+            .padding(top = 16.dp, bottom = 34.dp),
     ) {
         if (step == STEP_WELCOME) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
