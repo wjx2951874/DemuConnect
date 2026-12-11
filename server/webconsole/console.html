@@ -68,6 +68,21 @@
   .keys button:hover{border-color:rgba(47,107,255,.45);color:var(--blue)}
   .kbd{font-size:11.5px;color:var(--ink-3);margin-top:12px;line-height:1.8}
   code{background:rgba(47,107,255,.10);color:#1b4bd0;padding:1px 5px;border-radius:6px;font-size:11.5px}
+  .dev-list{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+  .dev-item{
+    display:flex;align-items:center;gap:10px;padding:11px 13px;border-radius:14px;
+    background:#fff;border:1px solid var(--line);
+  }
+  .dev-item .nm{flex:1;min-width:0;font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .dev-item .st{font-size:11px;color:#16a34a;background:rgba(22,163,74,.10);padding:2px 8px;border-radius:999px;white-space:nowrap}
+  .dev-item .st.busy{color:#b45309;background:rgba(245,158,11,.12)}
+  .dev-item button{width:auto;margin:0;padding:7px 13px;font-size:12.5px;border-radius:11px}
+  .dev-item.empty{justify-content:center;color:var(--ink-3);font-size:12.5px;background:transparent;border-style:dashed}
+  .who{display:flex;flex-direction:column;gap:2px;margin-top:6px}
+  .who .sub{font-size:12px;color:var(--ink-3)}
+  details.pair summary{cursor:pointer;font-size:13.5px;font-weight:600;list-style:none}
+  details.pair summary::-webkit-details-marker{display:none}
+  details.pair input{font-size:18px}
   .banner{
     display:none;margin-top:10px;padding:10px 12px;border-radius:12px;font-size:12.5px;
     background:rgba(245,158,11,.12);color:#91530a;border:1px solid rgba(245,158,11,.25);
@@ -87,18 +102,37 @@
 <main>
   <div class="stage" id="stage">
     <div class="hint" id="hint">
-      <div><b>还没有画面</b>在手机上打开 DemuConnect →「网页控制台」，把 6 位配对码填到右边。</div>
+      <div><b>还没有画面</b>登录后从右侧「在线设备」里点一台设备就能连上；没登录也可以用配对码连。</div>
     </div>
     <div class="fps" id="fps"></div>
     <canvas id="cv" width="720" height="1280"></canvas>
   </div>
 
   <aside>
+    <div class="card" id="cardAccount">
+      <h3>账户</h3>
+      <div id="loginForm">
+        <p>和 App 同一个账号，登录后自动列出在线设备。</p>
+        <input type="text" id="acctUser" placeholder="账号 / 邮箱" autocomplete="username" style="font-size:15px;letter-spacing:0;text-align:left;font-weight:500">
+        <input type="password" id="acctPass" placeholder="密码" autocomplete="current-password" style="font-size:15px;letter-spacing:0;text-align:left;font-weight:500">
+        <button id="btnLogin">登录</button>
+      </div>
+      <div id="profileBox" style="display:none">
+        <div class="who"><span id="whoName">—</span><span id="whoSub" class="sub"></span></div>
+        <button id="btnLogout" class="ghost">退出登录</button>
+      </div>
+      <div class="banner" id="acctBanner"></div>
+    </div>
+
     <div class="card">
-      <h3>连接设备</h3>
-      <p>配对码由手机端生成，3 分钟内有效。</p>
-      <input type="text" id="code" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="off">
-      <button id="btnConnect">连接</button>
+      <h3>在线设备</h3>
+      <p id="devHint">登录后这里会显示已上线的设备。</p>
+      <div id="devList" class="dev-list"></div>
+      <button id="btnRefresh" class="ghost" disabled>刷新列表</button>
+    </div>
+
+    <div class="card">
+      <h3>连接与声音</h3>
       <button id="btnHangup" class="ghost" disabled>断开</button>
       <button id="btnAudio" class="ghost" disabled>静音</button>
       <div class="banner" id="banner"></div>
@@ -119,6 +153,13 @@
         键盘：<code>Esc</code> 返回 · <code>方向键</code> 移动焦点 · <code>滚轮</code> 滑动列表
       </div>
     </div>
+
+    <details class="card pair">
+      <summary>用配对码连接（未登录时）</summary>
+      <p>在手机 App 的「更多 → 网页控制台」里生成 6 位码，3 分钟内有效。</p>
+      <input type="text" id="code" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="off">
+      <button id="btnConnect">用配对码连接</button>
+    </details>
   </aside>
 </main>
 
@@ -592,16 +633,158 @@
     opusHead = null;
   }
 
-  function connect(){
-    var code = ($("code").value || "").trim();
-    if (!/^\d{6}$/.test(code)){ showBanner("配对码是 6 位数字。"); return; }
-    clearBanner();
-    disconnect(true);
-    resetPipeline();
-    ensureAudio();   // 必须发生在用户点击里，否则浏览器会挂起音频
+  /* ---------------- 账户 ---------------- */
+  var TOKEN_KEY = "demu_web_token";
+  var token = localStorage.getItem(TOKEN_KEY) || "";
+  var onlineDevices = [];
 
-    var proto = location.protocol === "https:" ? "wss:" : "ws:";
-    var url = proto + "//" + location.host + "/ws?role=client&code=" + encodeURIComponent(code);
+  function acctBanner(text, isError){
+    var el = $("acctBanner");
+    if (!text){ el.classList.remove("show"); return; }
+    el.textContent = text;
+    el.style.background = isError ? "rgba(225,29,72,.10)" : "rgba(22,163,74,.10)";
+    el.style.color = isError ? "#9f1239" : "#166534";
+    el.style.borderColor = isError ? "rgba(225,29,72,.22)" : "rgba(22,163,74,.22)";
+    el.classList.add("show");
+  }
+
+  function apiCall(path, options){
+    options = options || {};
+    var headers = options.headers || {};
+    if (token) headers["Authorization"] = "Bearer " + token;
+    if (options.body) headers["Content-Type"] = "application/json";
+    return fetch(path, {
+      method: options.method || "GET",
+      headers: headers,
+      body: options.body ? JSON.stringify(options.body) : undefined
+    }).then(function(res){
+      return res.text().then(function(text){
+        var json = {};
+        try { json = JSON.parse(text || "{}"); } catch(e){}
+        if (!res.ok) {
+          var msg = json.detail || json.message || ("HTTP " + res.status);
+          throw new Error(msg);
+        }
+        return json;
+      });
+    });
+  }
+
+  function pickToken(json){
+    if (json.token) return json.token;
+    if (json.access_token) return json.access_token;
+    var d = json.data || json.user;
+    if (d && d.token) return d.token;
+    if (d && d.access_token) return d.access_token;
+    return "";
+  }
+
+  function login(){
+    var user = ($("acctUser").value || "").trim();
+    var pass = $("acctPass").value || "";
+    if (!user || !pass){ acctBanner("请输入账号和密码", true); return; }
+    $("btnLogin").disabled = true;
+    acctBanner("正在登录…");
+    apiCall("/acct/api/auth/login", { method: "POST", body: { identifier: user, password: pass } })
+      .then(function(json){
+        var t = pickToken(json);
+        if (!t) throw new Error("登录成功但没拿到 token");
+        token = t;
+        localStorage.setItem(TOKEN_KEY, t);
+        $("acctPass").value = "";
+        acctBanner("");
+        return refreshAccount();
+      })
+      .catch(function(err){ acctBanner(err.message || "登录失败", true); })
+      .finally(function(){ $("btnLogin").disabled = false; });
+  }
+
+  function logout(){
+    token = "";
+    localStorage.removeItem(TOKEN_KEY);
+    onlineDevices = [];
+    renderProfile(null);
+    renderDevices();
+    disconnect(false);
+  }
+
+  function renderProfile(me){
+    if (me){
+      $("loginForm").style.display = "none";
+      $("profileBox").style.display = "block";
+      $("whoName").textContent = me.nickname || me.username || "已登录";
+      $("whoSub").textContent = me.email || "";
+      $("btnRefresh").disabled = false;
+      $("devHint").textContent = "点击设备即可连接，同一时间只能连一台。";
+    } else {
+      $("loginForm").style.display = "block";
+      $("profileBox").style.display = "none";
+      $("btnRefresh").disabled = true;
+      $("devHint").textContent = "登录后这里会显示已上线的设备。";
+    }
+  }
+
+  function refreshAccount(){
+    var me = null;
+    return apiCall("/acct/api/auth/me").then(function(json){
+      me = json.data || json.user || json;
+      renderProfile(me);
+      return loadDevices();
+    }).catch(function(err){
+      if (/登录|401|Unauthorized|凭证/.test(err.message || "")){
+        token = "";
+        localStorage.removeItem(TOKEN_KEY);
+      }
+      renderProfile(null);
+      renderDevices();
+      acctBanner(err.message || "读取账户失败", true);
+    });
+  }
+
+  function renderDevices(){
+    var box = $("devList");
+    box.innerHTML = "";
+    if (!token){
+      box.innerHTML = '<div class="dev-item empty">登录后显示</div>';
+      return;
+    }
+    if (!onlineDevices.length){
+      box.innerHTML = '<div class="dev-item empty">当前没有设备上线，去手机上打开「网页控制台」</div>';
+      return;
+    }
+    onlineDevices.forEach(function(dev){
+      var row = document.createElement("div");
+      row.className = "dev-item";
+      var nm = document.createElement("span");
+      nm.className = "nm";
+      nm.textContent = dev.name || dev.device_id;
+      var st = document.createElement("span");
+      st.className = "st" + (dev.busy ? " busy" : "");
+      st.textContent = dev.busy ? "占用中" : "在线";
+      var btn = document.createElement("button");
+      btn.textContent = "连接";
+      btn.addEventListener("click", function(){ connectDevice(dev.device_id); });
+      row.appendChild(nm); row.appendChild(st); row.appendChild(btn);
+      box.appendChild(row);
+    });
+  }
+
+  function loadDevices(){
+    return apiCall("/api/online").then(function(json){
+      onlineDevices = json.devices || [];
+      renderDevices();
+    }).catch(function(err){
+      onlineDevices = [];
+      renderDevices();
+      acctBanner(err.message || "读取设备失败", true);
+    });
+  }
+
+  /* ---------------- 建立连接 ---------------- */
+  function startStream(url, failHint){
+    if (ws){ try { ws.close(); } catch(e){} ws = null; }
+    resetPipeline();
+    ensureAudio();
     setStatus("连接中…", "wait");
     ws = new WebSocket(url);
     ws.binaryType = "arraybuffer";
@@ -610,7 +793,6 @@
       setStatus("等待手机端…", "wait");
       $("btnHangup").disabled = false;
       $("btnAudio").disabled = false;
-      $("btnConnect").disabled = true;
     };
     ws.onmessage = function(ev){
       if (typeof ev.data === "string") onJson(ev.data);
@@ -618,36 +800,54 @@
     };
     ws.onclose = function(){
       if (statusText.textContent.indexOf("设备已断开") < 0) setStatus("已断开", "");
-      $("btnConnect").disabled = false;
       $("btnHangup").disabled = true;
       stage.classList.remove("connected");
     };
     ws.onerror = function(){
-      showBanner("连不上服务器，检查网络或配对码。");
+      showBanner(failHint || "连不上服务器，检查网络。");
       setStatus("连接失败", "err");
     };
+  }
+
+  function connectDevice(deviceId){
+    if (!token){ acctBanner("请先登录", true); return; }
+    clearBanner();
+    var proto = location.protocol === "https:" ? "wss:" : "ws:";
+    var url = proto + "//" + location.host + "/ws?role=client&device=" +
+      encodeURIComponent(deviceId) + "&token=" + encodeURIComponent(token);
+    startStream(url, "连不上这台设备，可能它刚断开。");
+    setTimeout(loadDevices, 1500);
+  }
+
+  function connect(){
+    var code = ($("code").value || "").trim();
+    if (!/^\d{6}$/.test(code)){ showBanner("配对码是 6 位数字。"); return; }
+    clearBanner();
+    var proto = location.protocol === "https:" ? "wss:" : "ws:";
+    startStream(proto + "//" + location.host + "/ws?role=client&code=" + encodeURIComponent(code),
+                "连不上服务器，检查网络或配对码。");
   }
 
   function disconnect(silent){
     if (ws){ try { ws.close(); } catch(e){} ws = null; }
     if (decoder && decoder.state !== "closed"){ try { decoder.close(); } catch(e){} decoder = null; }
     if (audioDecoder && audioDecoder.state !== "closed"){ try { audioDecoder.close(); } catch(e){} audioDecoder = null; }
-    $("btnConnect").disabled = false;
     $("btnHangup").disabled = true;
     stage.classList.remove("connected");
     if (!silent) setStatus("未连接", "");
   }
 
-  $("btnAudio").addEventListener("click", function(){
-    if (!audioCtx) ensureAudio();
-    audioOn = !audioOn;
-    if (audioGain) audioGain.gain.value = audioOn ? 1 : 0;
-    this.textContent = audioOn ? "静音" : "取消静音";
-  });
-
   $("btnConnect").addEventListener("click", connect);
   $("btnHangup").addEventListener("click", function(){ disconnect(false); });
   $("code").addEventListener("keydown", function(ev){ if (ev.key === "Enter") connect(); });
+  $("btnLogin").addEventListener("click", login);
+  $("btnLogout").addEventListener("click", logout);
+  $("btnRefresh").addEventListener("click", function(){ loadDevices(); });
+  $("acctPass").addEventListener("keydown", function(ev){ if (ev.key === "Enter") login(); });
+
+  renderDevices();
+  if (token) refreshAccount();
+  setInterval(function(){ if (token) loadDevices(); }, 8000);
 
   var m = /[?&]code=(\d{6})/.exec(location.search || "");
   if (m){ $("code").value = m[1]; connect(); }

@@ -279,6 +279,9 @@ class DemuAccount(private val context: Context) {
     }
 
     /** 拉取账户下已配对设备（只含元数据和公钥，不含私钥）。 */
+    /** 当前登录令牌；未登录返回空串。给网页控制台这类「同账号互认」的模块用。 */
+    fun token(): String = prefs.getString("token", "").orEmpty()
+
     suspend fun listCloudDevices(): List<DemuCloudDevice> = withContext(Dispatchers.IO) {
         val response = authorizedRequest("/api/devices", "GET", null)
         parseDevices(okJson(response, "读取设备列表失败"))

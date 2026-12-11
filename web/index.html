@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>DemuConnect · 手机与手机，直连</title>
+<meta name="description" content="DemuConnect 用 iroh 做点对点直连，把屏幕、声音、文件、短信在设备之间搬来搬去，不经过中转服务器。">
+<style>
+  :root{
+    --bg:#f5f6fa;
+    --ink:#0f1222;
+    --ink-2:#5b6070;
+    --ink-3:#8c92a3;
+    --line:rgba(18,22,40,.08);
+    --blue:#2f6bff;
+    --blue-2:#5b8cff;
+    --green:#16a34a;
+    --card:rgba(255,255,255,.72);
+    --shadow:0 18px 40px -22px rgba(20,30,60,.35);
+    --radius:26px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:
+      radial-gradient(1200px 600px at 88% -10%, #dfe8ff 0%, rgba(223,232,255,0) 60%),
+      radial-gradient(900px 500px at 0% 8%, #e8f0ff 0%, rgba(232,240,255,0) 55%),
+      var(--bg);
+    color:var(--ink);
+    font-family:"HarmonyOS Sans SC","PingFang SC","Noto Sans SC","Microsoft YaHei",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    -webkit-font-smoothing:antialiased;
+    line-height:1.6;
+  }
+  a{color:inherit;text-decoration:none}
+  .wrap{width:min(1120px,calc(100% - 40px));margin:0 auto}
+
+  /* ===== 顶部导航 ===== */
+  nav{
+    position:sticky;top:0;z-index:50;
+    backdrop-filter:blur(18px) saturate(160%);
+    -webkit-backdrop-filter:blur(18px) saturate(160%);
+    background:rgba(248,249,253,.72);
+    border-bottom:1px solid var(--line);
+  }
+  .nav-in{display:flex;align-items:center;gap:14px;height:62px}
+  .logo{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:-.02em;font-size:17px}
+  .logo-mark{
+    width:30px;height:30px;border-radius:10px;
+    background:linear-gradient(150deg,#3f7bff,#1d4ed8);
+    box-shadow:0 6px 14px -6px rgba(47,107,255,.9);
+    display:grid;place-items:center;color:#fff;font-size:14px;font-weight:900;
+  }
+  .nav-links{display:flex;gap:22px;margin-left:auto;font-size:14px;color:var(--ink-2)}
+  .nav-links a:hover{color:var(--blue)}
+  .nav-cta{
+    margin-left:8px;padding:9px 16px;border-radius:999px;font-size:14px;font-weight:600;
+    color:#fff;background:linear-gradient(140deg,#3f7bff,#2257e0);
+    box-shadow:0 10px 22px -12px rgba(47,107,255,.95);
+  }
+  @media(max-width:720px){.nav-links{display:none}}
+
+  /* ===== Hero ===== */
+  header.hero{padding:76px 0 40px}
+  .hero-grid{display:grid;grid-template-columns:1.1fr .9fr;gap:56px;align-items:center}
+  @media(max-width:900px){.hero-grid{grid-template-columns:1fr;gap:36px}header.hero{padding:44px 0 20px}}
+  .tag{
+    display:inline-flex;align-items:center;gap:8px;
+    padding:6px 13px;border-radius:999px;font-size:12.5px;font-weight:600;color:#1b4bd0;
+    background:rgba(47,107,255,.10);border:1px solid rgba(47,107,255,.20);
+  }
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 0 4px rgba(22,163,74,.14)}
+  h1{
+    font-size:clamp(38px,5.4vw,62px);line-height:1.06;letter-spacing:-.035em;
+    margin:20px 0 0;font-weight:850;
+  }
+  h1 em{font-style:normal;background:linear-gradient(100deg,#2f6bff,#8b5cf6);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .lead{margin:20px 0 0;font-size:17px;color:var(--ink-2);max-width:30em}
+  .cta-row{display:flex;flex-wrap:wrap;gap:12px;margin-top:30px}
+  .btn{
+    display:inline-flex;align-items:center;gap:10px;padding:15px 26px;border-radius:18px;
+    font-weight:700;font-size:15.5px;border:1px solid transparent;transition:transform .18s ease, box-shadow .18s ease;
+  }
+  .btn:hover{transform:translateY(-2px)}
+  .btn-primary{color:#fff;background:linear-gradient(140deg,#3f7bff,#1f4fd8);box-shadow:0 20px 34px -20px rgba(47,107,255,1)}
+  .btn-ghost{background:rgba(255,255,255,.8);border-color:var(--line);color:var(--ink);box-shadow:var(--shadow)}
+  .meta-line{display:flex;flex-wrap:wrap;gap:16px;margin-top:22px;font-size:13px;color:var(--ink-3)}
+  .meta-line span{display:inline-flex;align-items:center;gap:6px}
+  .meta-line b{color:var(--ink-2);font-weight:600}
+
+  /* ===== 手机模型（纯 CSS） ===== */
+  .phone-stage{position:relative;display:grid;place-items:center;min-height:440px}
+  .glow{
+    position:absolute;width:340px;height:340px;border-radius:50%;
+    background:radial-gradient(circle,rgba(91,140,255,.42),rgba(91,140,255,0) 68%);
+    filter:blur(6px);
+  }
+  .phone{
+    position:relative;width:268px;height:540px;border-radius:42px;
+    background:linear-gradient(160deg,#fdfdff,#e6ebf7);
+    border:1px solid rgba(255,255,255,.9);
+    box-shadow:0 50px 80px -40px rgba(18,28,60,.55), inset 0 0 0 8px rgba(255,255,255,.55);
+    padding:14px;overflow:hidden;
+  }
+  .phone::before{
+    content:"";position:absolute;top:12px;left:50%;transform:translateX(-50%);
+    width:78px;height:20px;border-radius:999px;background:#10131f;
+  }
+  .screen{
+    height:100%;border-radius:30px;overflow:hidden;
+    background:linear-gradient(175deg,#0d1224,#141b33 40%,#1b2545);
+    display:flex;flex-direction:column;padding:34px 16px 16px;color:#e8edff;
+  }
+  .s-top{display:flex;align-items:center;justify-content:space-between;font-size:11px;color:#8e9ac2;letter-spacing:.04em}
+  .s-title{font-size:19px;font-weight:800;letter-spacing:-.02em;margin-top:16px}
+  .s-sub{font-size:11.5px;color:#8e9ac2;margin-top:4px}
+  .s-card{
+    margin-top:14px;border-radius:18px;padding:12px 13px;
+    background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.10);
+    backdrop-filter:blur(10px);
+  }
+  .s-card .row{display:flex;align-items:center;justify-content:space-between}
+  .s-card .name{font-size:12.5px;font-weight:700}
+  .s-badge{font-size:10px;font-weight:700;color:#7ef0b2;background:rgba(22,163,74,.18);border:1px solid rgba(126,240,178,.35);padding:2px 7px;border-radius:999px}
+  .s-addr{
+    margin-top:8px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:9.5px;color:#9fb0e0;
+    word-break:break-all;line-height:1.5;
+  }
+  .s-toggle{display:flex;align-items:center;justify-content:space-between;margin-top:10px;font-size:11px;color:#aab6dd}
+  .sw{width:34px;height:19px;border-radius:999px;background:#2f6bff;position:relative}
+  .sw::after{content:"";position:absolute;top:2px;right:2px;width:15px;height:15px;border-radius:50%;background:#fff}
+  .s-btn{
+    margin-top:auto;display:flex;align-items:center;justify-content:center;gap:7px;
+    height:42px;border-radius:14px;font-size:13px;font-weight:700;
+    background:linear-gradient(140deg,#3f7bff,#1f4fd8);color:#fff;
+  }
+  .float-chip{
+    position:absolute;padding:9px 14px;border-radius:14px;font-size:11.5px;font-weight:700;
+    background:rgba(255,255,255,.86);backdrop-filter:blur(14px);border:1px solid var(--line);
+    box-shadow:var(--shadow);color:var(--ink-2);white-space:nowrap;
+  }
+  .chip-a{top:54px;left:-6px;color:#166534}
+  .chip-b{bottom:96px;right:-14px;color:#1e40af}
+  @media(max-width:900px){.chip-a{left:-2px}.chip-b{right:-2px}}
+
+  /* ===== 段落通用 ===== */
+  section{padding:64px 0}
+  .sec-head{max-width:34em}
+  .kicker{font-size:12.5px;font-weight:800;letter-spacing:.14em;color:var(--blue);text-transform:uppercase}
+  h2{font-size:clamp(26px,3.2vw,38px);line-height:1.15;letter-spacing:-.03em;margin:12px 0 0;font-weight:820}
+  .sec-head p{margin:14px 0 0;color:var(--ink-2);font-size:16px}
+
+  .grid{display:grid;gap:16px;margin-top:34px}
+  .g4{grid-template-columns:repeat(4,1fr)}
+  .g3{grid-template-columns:repeat(3,1fr)}
+  .g2{grid-template-columns:repeat(2,1fr)}
+  @media(max-width:960px){.g4{grid-template-columns:repeat(2,1fr)}.g3{grid-template-columns:1fr}.g2{grid-template-columns:1fr}}
+  @media(max-width:560px){.g4{grid-template-columns:1fr}}
+
+  .card{
+    background:var(--card);border:1px solid rgba(255,255,255,.9);
+    border-radius:var(--radius);padding:24px;
+    box-shadow:var(--shadow);
+    backdrop-filter:blur(16px) saturate(150%);
+  }
+  .card h3{margin:14px 0 0;font-size:16.5px;letter-spacing:-.01em}
+  .card p{margin:8px 0 0;font-size:14px;color:var(--ink-2);line-height:1.65}
+  .ico{
+    width:42px;height:42px;border-radius:14px;display:grid;place-items:center;font-size:19px;
+    background:linear-gradient(150deg,rgba(47,107,255,.14),rgba(139,92,246,.14));
+    border:1px solid rgba(47,107,255,.16);
+  }
+
+  /* ===== 链路段 ===== */
+  .link-box{
+    margin-top:34px;border-radius:32px;padding:34px;
+    background:linear-gradient(150deg,#0e1428,#182045 55%,#131a35);
+    color:#e9eeff;box-shadow:0 40px 70px -45px rgba(10,18,45,.9);
+    display:grid;grid-template-columns:1fr 1fr;gap:32px;align-items:center;
+  }
+  @media(max-width:860px){.link-box{grid-template-columns:1fr;padding:26px}}
+  .link-box h3{margin:0;font-size:24px;letter-spacing:-.02em}
+  .link-box p{margin:12px 0 0;color:#a6b3da;font-size:14.5px}
+  .trace{
+    border-radius:20px;padding:18px;background:rgba(255,255,255,.05);
+    border:1px solid rgba(255,255,255,.10);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+    font-size:12px;line-height:1.9;color:#b9c6ee;overflow:auto;
+  }
+  .trace .ok{color:#7ef0b2}
+  .trace .k{color:#8fa3d8}
+  .trace .hl{color:#fff}
+  .badge-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+  .pill{font-size:12px;padding:5px 11px;border-radius:999px;border:1px solid rgba(255,255,255,.16);color:#c7d2f5}
+
+  /* ===== 更新日志 ===== */
+  .log{margin-top:30px;border-left:2px solid rgba(47,107,255,.22);padding-left:0}
+  .log-item{position:relative;padding:0 0 26px 26px}
+  .log-item::before{
+    content:"";position:absolute;left:-7px;top:6px;width:12px;height:12px;border-radius:50%;
+    background:#fff;border:3px solid var(--blue);
+  }
+  .log-item time{font-size:12.5px;color:var(--ink-3);font-weight:600}
+  .log-item h4{margin:4px 0 0;font-size:15.5px;letter-spacing:-.01em}
+  .log-item p{margin:6px 0 0;font-size:13.8px;color:var(--ink-2)}
+
+  /* ===== 下载 ===== */
+  .dl{
+    margin-top:12px;border-radius:34px;padding:44px 40px;
+    background:linear-gradient(140deg,#ffffff,#eef3ff);
+    border:1px solid rgba(255,255,255,.9);box-shadow:var(--shadow);
+    display:grid;grid-template-columns:1.2fr .8fr;gap:30px;align-items:center;
+  }
+  @media(max-width:820px){.dl{grid-template-columns:1fr;padding:30px 24px}}
+  .dl h2{margin-top:8px}
+  .dl .ver{
+    margin-top:16px;display:inline-flex;align-items:center;gap:10px;font-size:13px;color:var(--ink-2);
+    background:#fff;border:1px solid var(--line);padding:7px 14px;border-radius:999px;
+  }
+  .dl .ver b{color:var(--ink)}
+  .steps{display:grid;gap:12px}
+  .step{
+    display:flex;gap:12px;align-items:flex-start;background:rgba(255,255,255,.75);
+    border:1px solid var(--line);border-radius:18px;padding:13px 15px;
+  }
+  .step .n{
+    flex:0 0 auto;width:22px;height:22px;border-radius:8px;display:grid;place-items:center;
+    font-size:12px;font-weight:800;color:#fff;background:linear-gradient(140deg,#3f7bff,#2257e0);
+  }
+  .step span.t{font-size:13.5px;color:var(--ink-2)}
+  .step span.t b{color:var(--ink)}
+
+  footer{margin-top:40px;padding:34px 0 54px;border-top:1px solid var(--line);color:var(--ink-3);font-size:13px}
+  .foot-in{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between}
+  .foot-links{display:flex;gap:18px}
+  .foot-links a:hover{color:var(--blue)}
+  .note{margin-top:16px;font-size:12.5px;color:var(--ink-3)}
+
+  /* 滚动区块轻微上浮 */
+  .reveal{opacity:0;transform:translateY(16px);transition:opacity .6s ease,transform .6s ease}
+  .reveal.in{opacity:1;transform:none}
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap nav-in">
+    <a class="logo" href="#top">
+      <span class="logo-mark">D</span><span>DemuConnect</span>
+    </a>
+    <div class="nav-links">
+      <a href="#features">功能</a>
+      <a href="#link">直连</a>
+      <a href="#changelog">更新</a>
+      <a href="#download">下载</a>
+    </div>
+    <a class="nav-cta" href="#download">获取安装包</a>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="tag"><span class="dot"></span> v0.1.93 · iroh 直连已上线</div>
+      <h1>手机连手机，<br><em>不绕云</em>。</h1>
+      <p class="lead">
+        DemuConnect 用 iroh 做点对点打洞，把屏幕画面、设备声音、文件、短信在设备之间直接搬。
+        局域网走本地，跨网走 IPv6，实在打不通才落到中继。不需要账号，不需要公网 IP。
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="#download">下载 APK <span style="opacity:.75;font-weight:600">· 25 MB</span></a>
+        <a class="btn btn-ghost" href="#features">看看能干什么</a>
+      </div>
+      <div class="meta-line">
+        <span>系统 <b>Android 9+</b></span>
+        <span>传输 <b>Rust · iroh 1.6</b></span>
+        <span>通道 <b>四路独立流</b></span>
+      </div>
+    </div>
+
+    <div class="phone-stage">
+      <div class="glow"></div>
+      <div class="float-chip chip-a">● 直连 · IPv6</div>
+      <div class="phone">
+        <div class="screen">
+          <div class="s-top"><span>07:32</span><span>5G · 71%</span></div>
+          <div class="s-title">Redmi Note 12 Turbo</div>
+          <div class="s-sub">已配对 26 天</div>
+          <div class="s-card">
+            <div class="row"><span class="name">在线 · 直连</span><span class="s-badge">direct</span></div>
+            <div class="s-addr">2409:893d:586b:9e36:a0c1:6dff:fe7b:ab36:39201</div>
+          </div>
+          <div class="s-card">
+            <div class="s-toggle"><span>剪贴板同步</span><span class="sw"></span></div>
+            <div class="s-toggle"><span>屏幕共享</span><span class="sw"></span></div>
+            <div class="s-toggle"><span>远程控制</span><span class="sw"></span></div>
+          </div>
+          <div class="s-btn">屏幕控制</div>
+        </div>
+      </div>
+      <div class="float-chip chip-b">音频 64 kbps · Opus</div>
+    </div>
+  </div>
+</header>
+
+<section id="features">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <div class="kicker">Features</div>
+      <h2>四条通道，各走各的路</h2>
+      <p>屏幕、声音、文件、短信不是挤在一条连接里，而是 iroh 上的四路独立流。一路卡住，其余照常。</p>
+    </div>
+    <div class="grid g4">
+      <div class="card reveal">
+        <div class="ico">🖥️</div>
+        <h3>屏幕镜像</h3>
+        <p>基于 scrcpy 5.0.1，H.264 硬解，局域网 10 Mbps / 跨网 3 Mbps 自动切换码率，最高 60 fps。</p>
+      </div>
+      <div class="card reveal">
+        <div class="ico">🔊</div>
+        <h3>声音同步</h3>
+        <p>Opus 64 kbps 采集系统输出，视频与音频通道按序建链，不会互相抢位导致「时有时无」。</p>
+      </div>
+      <div class="card reveal">
+        <div class="ico">📁</div>
+        <h3>文件直传</h3>
+        <p>点对点传输，不落盘中转。同一个 Wi-Fi 下速度基本跑满局域网带宽。</p>
+      </div>
+      <div class="card reveal">
+        <div class="ico">✉️</div>
+        <h3>短信与剪贴板</h3>
+        <p>在另一台设备上读短信、复制验证码，剪贴板双向同步，省掉来回复制的麻烦。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="link" style="padding-top:8px">
+  <div class="wrap">
+    <div class="link-box reveal">
+      <div>
+        <div class="kicker" style="color:#8fb0ff">Transport</div>
+        <h3 style="margin-top:10px">为什么值得换掉自研隧道</h3>
+        <p>
+          早先是自己写的打洞探针加 UDP 隧道，两端都在移动数据时基本只能落到公网中继。
+          换成 iroh 之后，双端 5G 也能靠 IPv6 直连打通——这是实测，不是理论值。
+        </p>
+        <div class="badge-row">
+          <span class="pill">mDNS 局域网发现</span>
+          <span class="pill">QUIC 多路径</span>
+          <span class="pill">打洞失败自动回落</span>
+        </div>
+      </div>
+      <div class="trace">
+        <div><span class="k">path</span> <span class="ok">direct</span> <span class="hl">ip:[2409:8a3c:5891:6a40:785b:71ff:fe46:a13d]:41055</span></div>
+        <div><span class="k">path</span> <span class="ok">direct</span> <span class="hl">ip:[2409:893d:586b:9e36:a0c1:6dff:fe7b:ab36]:39201</span></div>
+        <div><span class="k">rtt </span> 18 ms · 21 ms · 19 ms</div>
+        <div><span class="k">relay</span> standby（未启用）</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="changelog">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <div class="kicker">Changelog</div>
+      <h2>最近几版在修什么</h2>
+    </div>
+    <div class="log">
+      <div class="log-item reveal">
+        <time>0.1.93</time>
+        <h4>只查看不给控制时不再黑屏</h4>
+        <p>被控端原先在未授权控制时只把控制流读掉丢弃，没有连上 scrcpy 的本地 socket，服务端会卡在第三次 accept，视频帧根本发不出来。现在照常接上但零注入。</p>
+      </div>
+      <div class="log-item reveal">
+        <time>0.1.92</time>
+        <h4>声音时有时无 · 静音失灵 · 共享卡片消失</h4>
+        <p>给本地 socket 加了按 video→audio→control 的顺序闸门；静音改为先更新界面状态再记偏好；共享卡片改为按会话状态而非文案判断。</p>
+      </div>
+      <div class="log-item reveal">
+        <time>0.1.85 – 0.1.86</time>
+        <h4>局域网直连真正生效</h4>
+        <p>接入 mDNS 发现并持有 MulticastLock，探针只认 direct 路径；握手前等待端点就绪，解决后台启动导致的 node 空串超时。</p>
+      </div>
+      <div class="log-item reveal">
+        <time>0.1.81</time>
+        <h4>修复启动闪退</h4>
+        <p>原生库把 panic 从 abort 改成 unwind，每个 JNI 入口加 catch_unwind；iroh 初始化挪到后台线程，不再让主线程陪着一起崩。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="download" style="padding-top:8px">
+  <div class="wrap">
+    <div class="dl reveal">
+      <div>
+        <div class="kicker">Download</div>
+        <h2>装到两台手机上就能用</h2>
+        <div class="ver">最新版 <b>0.1.93</b> · versionCode 93 · 25.0 MB</div>
+        <div class="cta-row" style="margin-top:22px">
+          <a class="btn btn-primary" href="https://dl.handemu.com/connect/DemuConnect-0.1.93.apk">下载 APK</a>
+        </div>
+        <p class="note">安装后在「设备」页添加对方，扫码或输入配对码即可完成配对。应用内会提示后续更新。</p>
+      </div>
+      <div class="steps">
+        <div class="step"><span class="n">1</span><span class="t"><b>两台都装上</b>，版本需要一致，跨版本会直接拒绝连接</span></div>
+        <div class="step"><span class="n">2</span><span class="t"><b>配对</b>，互相确认身份后节点密钥会长期保存</span></div>
+        <div class="step"><span class="n">3</span><span class="t"><b>按需开权限</b>，查看、控制、短信是三个独立开关</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap foot-in">
+    <div>DemuConnect · 个人项目，非商业分发</div>
+    <div class="foot-links">
+      <a href="https://github.com/wjx2951874/DemuConnect">GitHub</a>
+      <a href="https://dl.handemu.com/connect/latest.json">版本信息</a>
+      <a href="#top">回到顶部</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+  // 滚动进场：只做一次，不支持时直接显示
+  (function(){
+    var items = document.querySelectorAll('.reveal');
+    if (!('IntersectionObserver' in window)) {
+      items.forEach(function(el){ el.classList.add('in'); });
+      return;
+    }
+    var io = new IntersectionObserver(function(entries){
+      entries.forEach(function(e){
+        if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
+      });
+    }, { threshold: 0.12 });
+    items.forEach(function(el){ io.observe(el); });
+  })();
+
+  // 平滑滚动（尊重系统减弱动效设置）
+  (function(){
+    var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    document.querySelectorAll('a[href^="#"]').forEach(function(a){
+      a.addEventListener('click', function(ev){
+        var id = a.getAttribute('href');
+        if (id.length < 2) return;
+        var target = document.querySelector(id);
+        if (!target) return;
+        ev.preventDefault();
+        target.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+      });
+    });
+  })();
+</script>
+</body>
+</html>

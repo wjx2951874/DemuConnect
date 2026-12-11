@@ -3,6 +3,8 @@ package com.handemu.connect.web
 import android.content.Context
 import android.os.Build
 import com.handemu.connect.DLog
+import com.handemu.connect.account.DemuAccount
+import com.handemu.connect.pairing.DeviceIdentity
 import com.handemu.connect.privilege.PrivilegeManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +43,7 @@ import java.util.concurrent.TimeUnit
 class WebConsole(
     private val context: Context,
     private val privilege: PrivilegeManager,
+    private val account: DemuAccount,
 ) {
     data class UiState(
         val running: Boolean = false,
@@ -48,6 +51,8 @@ class WebConsole(
         val message: String = "未开启",
         val viewers: Int = 0,
         val videoBytes: Long = 0,
+        /** true = 走账号上线（网页端自动可见），false = 走 6 位配对码 */
+        val accountMode: Boolean = false,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -69,10 +74,33 @@ class WebConsole(
     @Volatile private var sessionActive = false
     private val scid = (System.nanoTime() and 0x7fffffff).toInt()
 
+    private val identity by lazy { DeviceIdentity(context) }
+
     fun start() {
         if (_state.value.running) return
-        _state.update { it.copy(running = true, code = "", message = "正在申请配对码…", viewers = 0) }
+        val token = account.token()
+        if (token.isNotBlank()) {
+            // 已登录：直接以账号身份上线，网页端登录同一个账号就能看到这台设备。
+            _state.update {
+                it.copy(running = true, code = "", accountMode = true, viewers = 0, message = "正在上线…")
+            }
+            openAccountSocket(token)
+            return
+        }
+        _state.update {
+            it.copy(running = true, code = "", accountMode = false, viewers = 0, message = "正在申请配对码…")
+        }
         scope.launch { requestCode() }
+    }
+
+    /** 账号模式：phone 带着 token 和本机设备号上线，不需要配对码。 */
+    private fun openAccountSocket(token: String) {
+        val raw = "$BASE_WS/ws?role=device&device=${encodeURIComponent(identity.id)}" +
+            "&name=${encodeURIComponent(identity.name)}&token=${encodeURIComponent(token)}"
+        // 注意括号：replace 只作用在拼接结果上，否则只换了后半段
+        val url = raw.replace("https://", "wss://").replace("http://", "ws://")
+        _state.update { it.copy(message = "已上线，等待网页连接…") }
+        attachSocket(url)
     }
 
     fun stop() {
@@ -109,9 +137,13 @@ class WebConsole(
     }
 
     private fun openSocket(code: String, token: String) {
-        val url = "$BASE_WS/ws?role=device&code=$code&token=$token".replace("https://", "wss://")
-            .replace("http://", "ws://")
-        val request = Request.Builder().url(url).build()
+        val url = "$BASE_WS/ws?role=device&code=$code&token=$token"
+        attachSocket(url)
+    }
+
+    private fun attachSocket(url: String) {
+        val prepared = url.replace("https://", "wss://").replace("http://", "ws://")
+        val request = Request.Builder().url(prepared).build()
         socket = http.newWebSocket(request, object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val type = runCatching { JSONObject(text).optString("t") }.getOrDefault("")

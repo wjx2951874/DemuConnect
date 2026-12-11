@@ -661,47 +661,55 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
     }
 
     if (webConsoleOpen) {
+        val loggedIn = accountState.loggedIn
         DemuBottomSheet(onDismiss = { webConsoleOpen = false }) {
             Text("网页控制台", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
             Text(
-                "在浏览器打开 connect.handemu.com，输入下面这串配对码即可看到并操作这台手机。",
+                if (loggedIn) {
+                    "在电脑上打开 connect.handemu.com，用同一个账号登录，这台设备会直接出现在「在线设备」里，点一下就能看画面和操作。"
+                } else {
+                    "现在没登录账号，只能走 6 位配对码。登录后在网页端同一账号登录即可自动同步，不必每次输码。"
+                },
                 fontSize = 13.sp,
                 color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                 lineHeight = 19.sp,
             )
-            Spacer(Modifier.height(16.dp))
-            Box(
-                Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = if (webConsole.code.isBlank()) "— — — — — —" else webConsole.code
-                        .toCharArray().joinToString(" "),
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 2.sp,
-                )
+            if (!loggedIn) {
+                Spacer(Modifier.height(14.dp))
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (webConsole.code.isBlank()) "— — — — — —" else webConsole.code
+                            .toCharArray().joinToString(" "),
+                        fontSize = 32.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.sp,
+                    )
+                }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             Text(
                 webConsole.message,
                 fontSize = 13.sp,
                 color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.6f),
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
             if (!webConsole.running) {
-                MoreSheetRow("生成配对码并开始") { app.web.start() }
+                MoreSheetRow(if (loggedIn) "上线（网页可见）" else "生成配对码并开始") { app.web.start() }
             } else {
-                MoreSheetRow("停止网页控制台") { app.web.stop() }
-                MoreSheetRow("换一个配对码") {
+                MoreSheetRow("下线") { app.web.stop() }
+                MoreSheetRow(if (loggedIn) "重新上线" else "换一个配对码") {
                     app.web.stop()
                     app.web.start()
                 }
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                "网页端目前只有画面和操作，声音还没有接通；配对码 3 分钟内有效，浏览器断开后服务会自动停。",
+                if (loggedIn) {
+                    "同一个账号下的设备会互相可见；网页端可以看画面、听声音、操作触摸和按键。"
+                } else {
+                    "配对码 3 分钟内有效，浏览器断开后服务会自动停。"
+                },
                 fontSize = 12.sp,
                 color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                 lineHeight = 18.sp,

@@ -28,7 +28,9 @@ import random
 import secrets
 import struct
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 
 HOST = "0.0.0.0"
 PORT = int(os.environ.get("PORT", "3020"))
@@ -38,6 +40,10 @@ CODE_TTL = 180          # 配对码有效期（秒）
 PEER_IDLE_TIMEOUT = 600  # 一方断开后保留另一方的等待窗口
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+ACCOUNT = "https://account.handemu.com"
+
+# (owner_id, device_id) -> {"conn": WsConn|None, "peer": WsConn|None, "name": str}
+devices = {}
 
 # code -> {"token": str, "device": WsConn|None, "client": WsConn|None,
 #          "created": float, "device_name": str}
@@ -142,6 +148,95 @@ async def read_frame(conn: WsConn):
         return op, payload
 
 
+def account_call(path, method="GET", token=None, body=None):
+    """直接转发到账户服务。网页同源访问这里，省掉 CORS 与 Cookie 的一堆麻烦。"""
+    data = None
+    request = urllib.request.Request(ACCOUNT + path, method=method)
+    request.add_header("Accept", "application/json")
+    # Cloudflare 会把 python-urllib 的默认 UA 当成机器人直接 1010 拦掉，这里伪装成普通客户端
+    request.add_header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                                     "AppleWebKit/537.36 (KHTML, like Gecko) "
+                                     "Chrome/131.0.0.0 Safari/537.36")
+    request.add_header("Accept-Language", "zh-CN,zh;q=0.9")
+    if body is not None:
+        data = body
+        request.data = data
+        request.add_header("Content-Type", "application/json; charset=utf-8")
+    if token:
+        request.add_header("Authorization", "Bearer " + token)
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            return response.status, response.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read() or b"{}"
+    except Exception as exc:
+        log("account call failed", path, repr(exc))
+        return 502, json.dumps({"detail": "账户服务暂时不可达"}).encode()
+
+
+def owner_of(token):
+    """token 换成账户 id；无效就返回 None。"""
+    if not token:
+        return None
+    code, body = account_call("/api/auth/me", token=token)
+    if code not in (200, 201):
+        return None
+    try:
+        payload = json.loads(body or b"{}")
+    except Exception:
+        return None
+    user = payload.get("data") or payload.get("user") or payload
+    return (user.get("id") or user.get("uid") or user.get("demuUserId") or None)
+
+
+async def pipe_loop(conn, peer_getter):
+    """把一端收到的帧原样丢给另一端。"""
+    while True:
+        opcode, payload = await read_frame(conn)
+        if opcode is None:
+            return
+        peer = peer_getter()
+        if peer and not peer.closed:
+            await peer.send(payload, opcode=opcode)
+
+
+async def serve_device_token(conn, owner, device, name):
+    key = (owner, device)
+    entry = {"conn": conn, "peer": None, "name": name}
+    devices[key] = entry
+    log("device online", owner[:8], device[:8], name)
+    try:
+        await pipe_loop(conn, lambda: entry["peer"] if entry["conn"] is not None else None)
+    finally:
+        entry["conn"] = None
+        if devices.get(key) is entry:
+            devices.pop(key, None)
+        peer = entry["peer"]
+        entry["peer"] = None
+        if peer and not peer.closed:
+            await peer.send_text(json.dumps({"t": "peer-gone"}))
+        log("device offline", device[:8])
+
+
+async def serve_client_token(conn, owner, device):
+    entry = devices.get((owner, device))
+    if not entry or entry["conn"] is None or entry["conn"].closed:
+        await conn.send_text(json.dumps({"t": "offline"}))
+        return
+    dev = entry["conn"]
+    entry["peer"] = conn
+    await conn.send_text(json.dumps({"t": "ready", "name": entry["name"]}))
+    await dev.send_text(json.dumps({"t": "ready", "name": entry["name"]}))
+    log("paired by account", device[:8])
+    try:
+        await pipe_loop(conn, lambda: entry["conn"] if entry["peer"] is conn else None)
+    finally:
+        if entry["peer"] is conn:
+            entry["peer"] = None
+            if entry["conn"] is not None and not entry["conn"].closed:
+                await entry["conn"].send_text(json.dumps({"t": "peer-gone"}))
+
+
 def http_response(writer, status, body: bytes, ctype="text/plain; charset=utf-8", extra=""):
     head = (
         f"HTTP/1.1 {status}\r\n"
@@ -189,6 +284,38 @@ async def handle(request_line, headers, reader, writer):
         writer.close()
         return
 
+    # ---------- 账户代理（网页同源调用，避免 CORS） ----------
+    if route.startswith("/acct/"):
+        token = ""
+        auth = headers.get("authorization", "")
+        if auth.lower().startswith("bearer "):
+            token = auth[7:].strip()
+        code, payload = account_call(route[5:], method, token, body or None)
+        http_response(writer, f"{code} RESPONSE", payload, "application/json; charset=utf-8")
+        writer.close()
+        return
+
+    # ---------- 当前账号下在线的设备 ----------
+    if route == "/api/online":
+        auth = headers.get("authorization", "")
+        token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        owner = owner_of(token)
+        if not owner:
+            http_response(writer, "401 Unauthorized",
+                          json.dumps({"detail": "登录已失效"}).encode(),
+                          "application/json; charset=utf-8")
+            writer.close()
+            return
+        items = [
+            {"device_id": device, "name": entry["name"], "busy": entry["peer"] is not None}
+            for (own, device), entry in devices.items()
+            if own == owner and entry["conn"] is not None
+        ]
+        http_response(writer, "200 OK", json.dumps({"devices": items}).encode(),
+                      "application/json; charset=utf-8")
+        writer.close()
+        return
+
     # ---------- 手机申请配对码 ----------
     if route == "/api/session" and method == "POST":
         name = "未知设备"
@@ -224,6 +351,40 @@ async def handle(request_line, headers, reader, writer):
         if not key or "websocket" not in headers.get("upgrade", "").lower():
             http_response(writer, "400 Bad Request", b"websocket only")
             writer.close()
+            return
+
+        # ---- 账号直连：手机带着 token 上线，浏览器带着同一个账号的 token 来接 ----
+        token_q = (query.get("token") or [""])[0]
+        device_q = (query.get("device") or [""])[0]
+        if token_q and device_q and role in ("device", "client"):
+            owner = owner_of(token_q)
+            accept = base64.b64encode(
+                hashlib.sha1((key + WS_GUID).encode()).digest()
+            ).decode()
+            if not owner:
+                http_response(writer, "401 Unauthorized", b"bad token")
+                writer.close()
+                return
+            writer.write(
+                (
+                    "HTTP/1.1 101 Switching Protocols\r\n"
+                    "Upgrade: websocket\r\n"
+                    "Connection: Upgrade\r\n"
+                    f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
+                ).encode()
+            )
+            await writer.drain()
+            conn = WsConn(reader, writer)
+            try:
+                if role == "device":
+                    name = (query.get("name") or ["设备"])[0][:40]
+                    await serve_device_token(conn, owner, device_q, name)
+                else:
+                    await serve_client_token(conn, owner, device_q)
+            except Exception as exc:
+                log("token ws error", role, repr(exc))
+            finally:
+                await conn.close()
             return
 
         session = sessions.get(code)
