@@ -209,6 +209,22 @@ class WebConsole(
                     "ready" -> beginSession()
                     "sig" -> onSignal(JSONObject(text))
                     "frames" -> lastAck = System.currentTimeMillis()
+                    "browser-log" -> trace("网页: " + JSONObject(text).optString("msg"))
+                    "stats" -> {
+                        val j = JSONObject(text)
+                        trace(
+                            "网页收到 chunks=" + j.optInt("chunks") + " 帧=" + j.optInt("frames") +
+                                " 字节=" + j.optLong("bytes") + " dc=" + j.optString("dc"),
+                        )
+                    }
+                    "force-relay" -> {
+                        trace("网页 6 秒没画面，按请求强制改走中继并重启会话")
+                        transport = "relay"
+                        sendJson(JSONObject().put("t", "restart"))
+                        teardown()
+                        sessionActive = false
+                        startSession()
+                    }
                     "audio-on" -> requestAudio()
                     "peer-gone" -> {
                         teardown()
