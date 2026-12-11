@@ -72,6 +72,88 @@ fun main(args: Array<String>) {
             Thread.sleep(240_000)
         }
 
+        // 按需开流的端到端用例：A 只等，B 连上之后自己开一条数据流灌数据。
+        // 这正是跨网看画面的动作，只是把视频换成了确定性字节。
+        "streamserve" -> {
+            log("DIAG=" + IrohLink.diagnose())
+            thread(isDaemon = true, name = "probe-stream-accept") {
+                while (true) {
+                    val handle = com.handemu.connect.NativeLink.nativeTakeIncoming()
+                    if (handle == 0L) { Thread.sleep(500); continue }
+                    val prepared = com.handemu.connect.NativeLink.nativePrepareIncoming(handle)
+                    log("PREPARE=$prepared")
+                    val c0 = IrohLink.channel(handle, 0)
+                    val r0 = BufferedReader(InputStreamReader(IrohChanInputStream(c0), Charsets.UTF_8))
+                    log("CTRL=" + r0.readLine())
+                    thread(isDaemon = true, name = "probe-stream-watch-$handle") {
+                        val seen = HashSet<Int>()
+                        while (true) {
+                            for (index in 1..15) {
+                                if (!seen.add(index)) continue
+                                val chan = com.handemu.connect.NativeLink.nativeChan(handle, index)
+                                if (chan == 0L) { seen.remove(index); continue }
+                                log("STREAM_OPEN index=$index chan=$chan")
+                                thread(isDaemon = true, name = "probe-stream-read-$index") {
+                                    var total = 0L
+                                    val buffer = ByteArray(1 shl 16)
+                                    val input = IrohChanInputStream(chan)
+                                    while (true) {
+                                        val read = input.read(buffer, 0, buffer.size)
+                                        if (read <= 0) break
+                                        total += read
+                                    }
+                                    log("STREAM_BYTES index=$index total=$total")
+                                }
+                            }
+                            Thread.sleep(100)
+                        }
+                    }
+                }
+            }
+            Thread.sleep(240_000)
+        }
+
+        "streamdial" -> {
+            val target = args.getOrNull(2)
+            if (target.isNullOrBlank()) {
+                log("DIAL_NO_TARGET")
+                kotlin.system.exitProcess(4)
+            }
+            var handle = 0L
+            var tries = 0
+            while (handle == 0L && tries < 30) {
+                tries++
+                handle = IrohLink.dial(target)
+                if (handle == 0L) Thread.sleep(1_000)
+            }
+            log("DIALED handle=$handle path=" + IrohLink.pathOf(handle))
+            if (handle == 0L) { log("DIAL_FAILED"); kotlin.system.exitProcess(5) }
+            val c0 = IrohLink.channel(handle, 0)
+            BufferedWriter(OutputStreamWriter(IrohChanOutputStream(c0), Charsets.UTF_8)).apply {
+                write("STREAM_TEST\n")
+                flush()
+            }
+            val started = System.currentTimeMillis()
+            val chan = IrohLink.openChannel(handle, 1)
+            log("OPEN1=$chan err=" + IrohLink.lastError())
+            if (chan == 0L) kotlin.system.exitProcess(8)
+            val output = IrohChanOutputStream(chan)
+            val chunk = ByteArray(1 shl 16)
+            var sent = 0L
+            val goal = 2L * 1024 * 1024
+            while (sent < goal) {
+                output.write(chunk)
+                sent += chunk.size
+            }
+            val cost = System.currentTimeMillis() - started
+            val mbps = if (cost > 0) sent * 8.0 / cost / 1000 else 0.0
+            log("SENT=$sent cost=${cost}ms rate=%.2fMbps".format(mbps))
+            Thread.sleep(1_500)
+            IrohLink.close(handle)
+            log("STREAM_OK")
+            kotlin.system.exitProcess(0)
+        }
+
         "dial" -> {
             val target = args.getOrNull(2)
             if (target.isNullOrBlank()) {
