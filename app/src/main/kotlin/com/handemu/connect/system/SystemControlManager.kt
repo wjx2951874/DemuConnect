@@ -303,6 +303,7 @@ class SystemControlManager(
     fun killForeground() = send("killfg", 1)
 
     fun rebootRecovery() = send("reboot_recovery", 1)
+    fun rebootFastboot() = send("reboot_fastboot", 1)
 
     fun setDarkMode(value: Boolean) = send("night", if (value) 1 else 0)
     fun setPowerSave(value: Boolean) = send("powersave", if (value) 1 else 0)
@@ -763,7 +764,13 @@ class SystemControlManager(
                 "(sleep 16; am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d \"file://\$shot\" >/dev/null 2>&1 &)"
             "killfg" -> "pkg=\$(dumpsys window 2>/dev/null | grep -m1 -o 'u0 [a-zA-Z0-9_.]*/' | sed 's/^u0 //; s#/\$##'); " +
                 "[ -n \"\$pkg\" ] && am force-stop \"\$pkg\""
-            "reboot_recovery" -> "svc power reboot recovery || reboot recovery"
+            // 小米/多数 OEM 的 bootloader 只读 misc 里的 BCB，不认 cmdline 的 reason：
+            // 先写 boot-recovery 标记再重启，才真能进 Recovery；找不到 misc 才退回 svc。
+            "reboot_recovery" -> "M=\$(readlink -f /dev/block/by-name/misc 2>/dev/null); " +
+                "[ -z \"\$M\" ] && M=\$(readlink -f /dev/block/bootdevice/by-name/misc 2>/dev/null); " +
+                "if [ -n \"\$M\" ]; then printf 'boot-recovery' | dd of=\"\$M\" bs=1 count=13 conv=notrunc 2>/dev/null; sync; sleep 1; fi; " +
+                "svc power reboot recovery || reboot"
+            "reboot_fastboot" -> "svc power reboot bootloader || reboot bootloader"
             "text" -> message.optString("arg")
                 .replace("\"", " ").replace("`", " ").replace("\$", " ").replace("\n", " ")
                 .trim().takeIf { it.isNotBlank() }?.let { "input text \"$it\"" }
@@ -833,7 +840,10 @@ class SystemControlManager(
             "screenshot" -> note = "已在对方相册保存截图"
             "cap15" -> note = "正在录 15 秒，结束后存进对方相册"
             "killfg" -> note = "已强停对方前台应用"
-            "reboot_recovery" -> note = "已发送重启到 Recovery 指令"
+            "reboot_recovery" -> note = if (result.ok) {
+                "已写入 boot-recovery 并重启；若还是回到系统，说明这台机器的 bootloader 不读 misc 标记"
+            } else "写标记失败：${result.output.take(40)}"
+            "reboot_fastboot" -> note = "已重启到 Fastboot"
             "text" -> note = "已输入到对方焦点输入框"
             "app_trim" -> note = "已清理各应用缓存"
             "kill_bg" -> note = "已清理对方后台进程"
