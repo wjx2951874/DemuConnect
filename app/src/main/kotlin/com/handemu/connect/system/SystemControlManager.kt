@@ -767,15 +767,34 @@ class SystemControlManager(
             .filter { it.isLetterOrDigit() || it == '.' || it == '_' }
             .takeIf { it.isNotBlank() }
 
+        /**
+         * 在被控机前台启动一个应用。
+         *
+         * 不用 monkey：它拉完 Activity 还会随机注入 1 个事件，可能点到别的按钮、
+         * 滑走页面甚至直接退出，看起来就像"打开后画面不对"；对没有
+         * CATEGORY_LAUNCHER 的应用还会直接找不到入口。
+         * 这里先用系统 Launcher 同一套解析拿到真正的入口组件，再 am start 精确拉起；
+         * 屏幕熄灭时镜像是全黑的，所以先唤醒并划掉锁屏。
+         */
+        fun launch(pkg: String): String =
+            "input keyevent 224 >/dev/null 2>&1; " +
+                "wm dismiss-keyguard >/dev/null 2>&1; " +
+                "C=\$(cmd package resolve-activity --brief --user 0 $pkg 2>/dev/null | tail -n 1); " +
+                "ok=0; " +
+                "case \"\$C\" in */*) am start -n \"\$C\" -f 0x10000000 >/dev/null 2>&1 && ok=1;; esac; " +
+                "if [ \"\$ok\" = 0 ]; then " +
+                "monkey -p $pkg -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; fi"
+
         // 点通知不是 shell 能干的活：要在本机把那条通知自己的 PendingIntent 发出去，
         // 系统才会带着原始参数打开对应会话页。缓存里没有（进程重启/通知已撤销）就退回开首页。
         if (key == "notification_click") {
             val clickKey = message.optString("arg")
             val fallbackPkg = message.optString("pkg")
+                .filter { it.isLetterOrDigit() || it == '.' || it == '_' }
             val clicked = com.handemu.connect.messages.NotificationClickBridge.click(clickKey)
             var note = if (clicked) "已在对方设备点开该通知" else "通知入口已失效"
             if (!clicked && fallbackPkg.isNotBlank()) {
-                privilege.exec("monkey -p $fallbackPkg -c android.intent.category.LAUNCHER 1", 8_000)
+                privilege.exec(launch(fallbackPkg), 12_000)
                 note = "通知入口已失效，已改为打开应用首页"
             }
             DLog.i(context, "notification_click key=${clickKey.take(40)} ok=$clicked")
@@ -856,7 +875,7 @@ class SystemControlManager(
                 ?.let { "(sleep ${it * 60}; input keyevent 223 &)" }
             "later_mute" -> message.optString("arg").toIntOrNull()?.takeIf { it in 1..600 }
                 ?.let { "(sleep ${it * 60}; input keyevent 164 &)" }
-            "app_start" -> pkgArg(message)?.let { "monkey -p $it -c android.intent.category.LAUNCHER 1" }
+            "app_start" -> pkgArg(message)?.let { launch(it) }
             "app_stop" -> pkgArg(message)?.let { "am force-stop $it" }
             "app_uninstall" -> pkgArg(message)?.let { "pm uninstall --user 0 $it" }
             "app_trim" -> "pm trim-caches 999G"
