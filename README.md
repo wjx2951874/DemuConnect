@@ -1,5 +1,8 @@
 # DemuConnect（Demu 互联）
 
+> **应用图标（唯一指定）**：蓝色弥散底 + 白色循环双箭头，母版在 [`assets/brand/app-icon-1536.png`](assets/brand/app-icon-1536.png)。
+> Android、Windows、macOS、iOS、Web/PWA **全部使用这一张**，各端已按平台规范导出，别再自绘或换别的图标。详见 [`assets/brand/README.md`](assets/brand/README.md)。
+
 跨 Android、桌面端与网页端的个人设备互联工具：文件互传、剪贴板互贴、屏幕与开关控制、短信转发/反向发送、远程拨号、摄像头互看。UI 采用 Xiaomi HyperOS 风格（Miuix / Compose Multiplatform），云端可选接入 Demu 账户体系。
 
 ## 文档
