@@ -439,6 +439,7 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
                         onRetry = { app.screen.reconnectViewer(peerId, peerName) },
                         onStop = { app.screen.stopViewer(); detail = DEVICE_DETAIL_PREFIX + peerId },
                         onUnlock = { app.screen.unlockWithPin(it) },
+                        onWake = { app.screen.wakeScreen() },
                         onSwipeTest = { app.screen.swipeTest() },
                         onBack = { detail = DEVICE_DETAIL_PREFIX + peerId },
                         linkMode = linkModes[screenState.peerId],

@@ -60,6 +60,14 @@ class ControlSender(
         enqueue(buffer.array(), action == 2)
     }
 
+    /** scrcpy 的 SET_SCREEN_POWER_MODE：只点屏、不解锁，锁屏界面会亮起来。 */
+    fun screenPowerMode(mode: Int) {
+        val buffer = ByteBuffer.allocate(2).order(ByteOrder.BIG_ENDIAN)
+        buffer.put(10) // TYPE_SET_SCREEN_POWER_MODE
+        buffer.put(mode.toByte())
+        enqueue(buffer.array(), false)
+    }
+
     fun key(keyCode: Int) {
         sendKey(0, keyCode)
         sendKey(1, keyCode)
