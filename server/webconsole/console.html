@@ -487,6 +487,7 @@
   var TOKEN_KEY = "demu_console_token";
 
   /* ================= 状态 ================= */
+  var ME_KEY = "demu.me";
   var token = localStorage.getItem(TOKEN_KEY) || "";
   var me = null;
   var devices = [];
@@ -549,7 +550,12 @@
       return res.text().then(function(text){
         var json = {};
         try { json = JSON.parse(text || "{}"); } catch(e){}
-        if (!res.ok) throw new Error(json.detail || json.message || ("HTTP " + res.status));
+        if (!res.ok){
+          var err = new Error(json.detail || json.message || ("HTTP " + res.status));
+          err.status = res.status;
+          err.kind = (res.status === 401 || res.status === 403) ? "auth" : "http";
+          throw err;
+        }
         return json;
       });
     });
@@ -593,19 +599,42 @@
   }
 
   function boot(){
+    var cachedMe = null;
+    try { cachedMe = JSON.parse(localStorage.getItem(ME_KEY) || "null"); } catch(e){}
+    if (cachedMe) { me = cachedMe; fillAccount(); }
+
+    // 有 token 就先把界面放出来，不要卡在登录页等网络
+    if (token){
+      $("login").style.display = "none";
+      $("app").classList.add("on");
+    }
+
     return api("/acct/api/auth/me").then(function(json){
       me = json.data || json.user || json;
+      localStorage.setItem(ME_KEY, JSON.stringify(me));
       fillAccount();
-      return refreshDevices();
-    }).then(function(){
       $("login").style.display = "none";
       $("app").classList.add("on");
       logEvent("ok", "已登录：" + (me.nickname || me.username || ""));
+      // 设备列表拿不到不影响登录态，别因为一次网络抖动把人踢回登录页
+      return refreshDevices().catch(function(err){
+        logEvent("warn", "设备列表加载失败：" + (err.message || "网络异常"));
+      });
+    }).then(function(){
       logEvent("", "已加载 " + devices.length + " 台设备，在线 " + devices.filter(function(d){ return d.online; }).length + " 台");
     }).catch(function(err){
-      token = "";
-      localStorage.removeItem(TOKEN_KEY);
-      throw err;
+      if (err && err.kind === "auth"){
+        // 令牌真的失效了，才回登录页
+        token = "";
+        localStorage.removeItem(TOKEN_KEY);
+        localStorage.removeItem(ME_KEY);
+        $("app").classList.remove("on");
+        $("login").style.display = "flex";
+        throw err;
+      }
+      // 网络问题：保持登录态，界面可用，稍后自己会再拉
+      logEvent("warn", "账户信息暂时拉不到：" + (err.message || "网络异常"));
+      if (!token) throw err;
     });
   }
 
@@ -625,6 +654,7 @@
   function logout(){
     token = ""; me = null; devices = [];
     localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(ME_KEY);
     stopSession(true);
     $("app").classList.remove("on");
     $("login").style.display = "flex";
