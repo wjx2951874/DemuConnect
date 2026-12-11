@@ -74,7 +74,7 @@ fun DemuAccountScreen(
     api: DemuAuthApi,
     onLoggedIn: (DemuAuthSession) -> Unit,
     onClose: () -> Unit,
-    subtitle: String = "一个账户，连接 DemuSteps、DemuConnect 等所有服务",
+    subtitle: String = "登录 Demu 账户后即可畅享完整服务",
     initialMode: DemuAuthMode = DemuAuthMode.Login,
     showRegister: Boolean = true,
     showReset: Boolean = true,
