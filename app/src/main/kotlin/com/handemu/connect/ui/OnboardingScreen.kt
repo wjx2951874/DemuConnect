@@ -102,6 +102,7 @@ private const val STEP_DONE = 5
 @Composable
 fun OnboardingScreen(
     privilege: PrivilegeManager,
+    loggedIn: Boolean,
     onFinish: (openLogin: Boolean) -> Unit,
 ) {
     val context = LocalContext.current
@@ -115,23 +116,27 @@ fun OnboardingScreen(
     var busy by remember { mutableStateOf(false) }
     var probing by remember { mutableStateOf(false) }
     var lastMsg by remember { mutableStateOf("") }
+    // 上次批量操作里没改成功的项，单独标出来，别让人以为已经开好了。
+    val failedIds = remember { mutableStateMapOf<String, Boolean>() }
 
     // 进到「控制权限」时刷一次通道状态：之前已经授过权的，进来就该显示对号。
     LaunchedEffect(step) {
         if (step == STEP_PRIVILEGE) runCatching { privilege.refresh() }
     }
 
-    // 进到「更多权限」时先探一遍现状，卡片上才能显示真实的对勾/叉。
+    // 进到「更多权限」时先探一遍现状，卡片上才能显示真实状态。
     LaunchedEffect(step) {
         if (step != STEP_PERMISSIONS) return@LaunchedEffect
         probing = true
         items.forEach { item ->
-            granted[item.id] = runCatching {
-                val r = privilege.exec(item.probeCommand, preferRoot = true)
-                r.ok && r.output.contains(item.probe)
-            }.getOrDefault(false)
+            granted[item.id] = PermissionWizard.readState(privilege, item)
         }
         probing = false
+    }
+
+    // 已经登录过就不该再让人看登录页，直接跳到完成。
+    LaunchedEffect(step, loggedIn) {
+        if (step == STEP_LOGIN && loggedIn) step = STEP_DONE
     }
 
     fun togglePermission(item: PermissionWizard.Item) {
@@ -143,28 +148,64 @@ fun OnboardingScreen(
         busy = true
         lastMsg = ""
         scope.launch {
-            val r = runCatching { PermissionWizard.apply(privilege, item) }
-                .getOrElse { ExecResult(-1, it.message ?: "执行失败", null) }
-            granted[item.id] = r.ok
+            val wasOn = granted[item.id] == true
+            val r = runCatching {
+                if (wasOn) PermissionWizard.applyDisable(privilege, item)
+                else PermissionWizard.apply(privilege, item)
+            }.getOrElse { ExecResult(-1, it.message ?: "执行失败", null) }
+            // 命令成功不等于生效，一律回读为准。
+            val real = PermissionWizard.readState(privilege, item)
+            granted[item.id] = real
+            failedIds.remove(item.id)
             busy = false
-            lastMsg = if (r.ok) "「${item.title}」已开启" else "「${item.title}」没能自动开启，请手动打开"
+            lastMsg = when {
+                r.ok && real -> "「${item.title}」已生效"
+                r.ok && !real -> {
+                    failedIds[item.id] = true
+                    "「${item.title}」命令执行了但系统没接受，请按下面的路径手动改"
+                }
+                else -> {
+                    failedIds[item.id] = true
+                    "「${item.title}」自动修改失败：${r.output.take(60).ifBlank { "权限不足" }}"
+                }
+            }
         }
     }
 
-    fun applyAll() {
+    /** 批量改：开或关都走这里。返回实际生效项数。 */
+    suspend fun applyAll(open: Boolean): Int {
+        var done = 0
+        items.forEach { item ->
+            if (!open && !item.canDisable) return@forEach
+            val r = runCatching {
+                if (open) PermissionWizard.apply(privilege, item)
+                else PermissionWizard.applyDisable(privilege, item)
+            }.getOrElse { ExecResult(-1, "", null) }
+            val real = PermissionWizard.readState(privilege, item)
+            granted[item.id] = real
+            val hit = if (open) real else (r.ok && !real)
+            if (hit) {
+                done++
+                failedIds.remove(item.id)
+            } else {
+                failedIds[item.id] = true
+            }
+        }
+        return done
+    }
+
+    fun runAll(open: Boolean) {
         if (busy) return
         busy = true
         lastMsg = ""
         scope.launch {
-            var ok = 0
-            items.forEach { item ->
-                val r = runCatching { PermissionWizard.apply(privilege, item) }
-                    .getOrElse { ExecResult(-1, "", null) }
-                granted[item.id] = r.ok
-                if (r.ok) ok++
-            }
+            val done = applyAll(open)
             busy = false
-            lastMsg = "已自动开启 $ok / ${items.size} 项"
+            lastMsg = if (open) {
+                "已开启 $done / ${items.size} 项，其余的需要手动处理"
+            } else {
+                "已关闭 $done 项；标着「需手动」的系统不让改"
+            }
         }
     }
 
@@ -253,26 +294,38 @@ fun OnboardingScreen(
                         icon = MiuixIcons.Settings,
                         title = "更多权限",
                         subtitle = if (state.anyReady) {
-                            "能一键改的直接替你改，其余的会跳到系统页面"
+                            "能替你改的直接改，改不动的会告诉你手动路径"
                         } else {
-                            "还没有提权通道，点每一项会跳到对应的系统页面手动打开"
+                            "没有提权通道，点每一项会跳到对应的系统页面手动开"
                         },
                     ) {
                         if (state.anyReady) {
                             AppCard {
                                 BasicComponent(
-                                    title = "一键开启全部",
-                                    summary = if (busy) "正在处理…" else "把下面能自动改的一次性开好",
+                                    title = "批量操作",
+                                    summary = if (busy) "正在处理…" else "开和关都能一键，改不动的会标出来",
                                 )
-                                Button(
-                                    onClick = { applyAll() },
-                                    enabled = !busy,
-                                    colors = ButtonDefaults.buttonColorsPrimary(),
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    Text(if (busy) "正在开启…" else "一键开启")
+                                    Button(
+                                        onClick = { runAll(true) },
+                                        enabled = !busy,
+                                        colors = ButtonDefaults.buttonColorsPrimary(),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text(if (busy) "处理中…" else "一键开启")
+                                    }
+                                    Button(
+                                        onClick = { runAll(false) },
+                                        enabled = !busy,
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("一键关闭")
+                                    }
                                 }
                             }
                             Spacer(Modifier.height(12.dp))
@@ -280,21 +333,41 @@ fun OnboardingScreen(
 
                         items.forEach { item ->
                             val okState = granted[item.id]
+                            val failed = failedIds[item.id] == true
                             AppCard(
                                 onClick = { togglePermission(item) },
                             ) {
                                 BasicComponent(
                                     title = item.title,
-                                    summary = item.desc,
+                                    // 小字说明：这项管什么 + 自动改不动时去哪儿点。
+                                    summary = if (failed) {
+                                        "${item.desc}\n自动修改没生效，${item.manualHint}"
+                                    } else {
+                                        "${item.desc}\n${item.manualHint}"
+                                    },
+                                    summaryColor = if (failed) {
+                                        MiuixTheme.colorScheme.error
+                                    } else {
+                                        MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    },
                                     endActions = {
                                         when {
                                             probing || okState == null -> CircularProgressIndicator(
                                                 modifier = Modifier.size(20.dp),
                                             )
-                                            else -> Switch(
-                                                checked = okState == true,
-                                                onCheckedChange = { togglePermission(item) },
-                                            )
+                                            else -> Column(horizontalAlignment = Alignment.End) {
+                                                Switch(
+                                                    checked = okState == true,
+                                                    onCheckedChange = { togglePermission(item) },
+                                                )
+                                                if (failed) {
+                                                    Text(
+                                                        text = "未生效",
+                                                        style = MiuixTheme.textStyles.footnote2,
+                                                        color = MiuixTheme.colorScheme.error,
+                                                    )
+                                                }
+                                            }
                                         }
                                         Spacer(Modifier.width(8.dp))
                                         Icon(
@@ -308,7 +381,36 @@ fun OnboardingScreen(
                             Spacer(Modifier.height(10.dp))
                         }
 
+                        // 系统不让第三方代改的（小米省电策略、自启动、最近任务加锁），
+                        // 只给路径，点了直接进应用详情页。
+                        AppCard(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            Uri.parse("package:${context.packageName}"),
+                                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
+                            },
+                        ) {
+                            BasicComponent(
+                                title = "后台保活（小米必看）",
+                                summary = "系统不允许应用自己改这几项，需要你手动点：\n" +
+                                    "省电策略 → 无限制；自启动 → 允许；最近任务里把本应用下拉加锁",
+                                endActions = {
+                                    Icon(
+                                        imageVector = MiuixIcons.ChevronForward,
+                                        contentDescription = null,
+                                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    )
+                                },
+                            )
+                        }
+
                         if (lastMsg.isNotBlank()) {
+                            Spacer(Modifier.height(12.dp))
                             Text(
                                 text = lastMsg,
                                 style = MiuixTheme.textStyles.footnote1,
@@ -361,7 +463,7 @@ fun OnboardingScreen(
                         STEP_WELCOME -> step = STEP_TERMS
                         STEP_TERMS -> step = STEP_PRIVILEGE
                         STEP_PRIVILEGE -> step = STEP_PERMISSIONS
-                        STEP_PERMISSIONS -> step = STEP_LOGIN
+                        STEP_PERMISSIONS -> step = if (loggedIn) STEP_DONE else STEP_LOGIN
                         STEP_LOGIN -> onFinish(true)
                         STEP_DONE -> onFinish(false)
                     }
@@ -641,9 +743,10 @@ private fun NormalModeCard(onContinue: () -> Unit) {
     }
 }
 
-/** 完成页：图标 + 标题 + 一句说明，居中。 */
+/** 完成页：应用图标 + 标题 + 一句说明，居中。 */
 @Composable
 private fun CenteredFinish() {
+    val icon = rememberAppIcon()
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -651,12 +754,13 @@ private fun CenteredFinish() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(
-            imageVector = MiuixIcons.Ok,
-            contentDescription = null,
-            tint = MiuixTheme.colorScheme.primary,
-            modifier = Modifier.size(80.dp),
-        )
+        if (icon != null) {
+            Image(
+                bitmap = icon,
+                contentDescription = null,
+                modifier = Modifier.size(88.dp),
+            )
+        }
         Spacer(Modifier.height(22.dp))
         Text(
             text = "准备完成",

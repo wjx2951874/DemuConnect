@@ -291,13 +291,16 @@ private fun DemuConnectApp(
     if (!onboarded) {
         OnboardingScreen(
             privilege = app.privilege,
+            loggedIn = account.state.value.loggedIn,
             onFinish = { openLogin ->
                 onboardPrefs.edit()
                     .putBoolean("done", true)
                     .putInt("version", BuildConfig.VERSION_CODE)
                     .apply()
                 onboarded = true
-                if (openLogin) tab = 2
+                // 引导里点「去登录」必须真的打开登录页：账户页是 detail 二级页，
+                // 只切 tab 是看不到它的（这是之前点了没反应的原因）。
+                if (openLogin && !account.state.value.loggedIn) detail = "账户登录"
             },
         )
         return
