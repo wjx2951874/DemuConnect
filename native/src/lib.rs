@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use iroh::endpoint::{presets, Connection, RecvStream, SendStream};
-use iroh::{Endpoint, EndpointAddr, SecretKey};
+use iroh::{Endpoint, EndpointAddr, SecretKey, Watcher};
 use iroh_mdns_address_lookup::MdnsAddressLookup;
 use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jboolean, jbyteArray, jint, jlong, jstring};
@@ -343,6 +343,7 @@ pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeSetRelays<'loca
     1
 }
 
+#[no_mangle]
 pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeStart<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
@@ -372,6 +373,42 @@ pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeLastError<'loca
 }
 
 /// 内核自检报告：多行文本，给「iroh 测试」失败时一并显示。
+/// 家庭中继的真实状态，给自检和界面用。
+///
+/// 「设备一直离线」最常见的原因不是打洞失败，而是中继根本没连上：
+/// 两端不在同一张网络时，必须靠中继交换地址才能开始打洞。
+/// 所以这里把 URL / 是否连上 / 最近一次失败原因一起吐出来。
+fn relay_status_text() -> String {
+    let Some(ep) = lk(endpoint_slot()).clone() else {
+        return "-".to_string();
+    };
+    let status = ep.home_relay_status().get();
+    if status.is_empty() {
+        // 状态流还没建起来时，至少把配置的 relay 列出来，方便判断「配没配」
+        let configured = lk(relay_slot()).clone();
+        if configured.is_empty() {
+            return "无（未配置 relay）".to_string();
+        }
+        return format!("{} 尚未建立连接", configured.join(","));
+    }
+    status
+        .iter()
+        .map(|s| {
+            let url = s.url().to_string();
+            if s.is_connected() {
+                format!("{url} 已连接")
+            } else {
+                let err = s
+                    .last_error()
+                    .map(|e| e.to_string())
+                    .unwrap_or_else(|| "连接中".to_string());
+                format!("{url} 未连接（{err}）")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" , ")
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeDiagnose<'local>(
     mut env: JNIEnv<'local>,
@@ -384,6 +421,7 @@ pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeDiagnose<'local
         };
         let mut lines = vec![
             format!("node={node}"),
+            format!("中继={}", relay_status_text()),
             format!("连接数={}", lk(conns()).len()),
             format!("失败={}", lk(last_error_slot()).clone()),
         ];

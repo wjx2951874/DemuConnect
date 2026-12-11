@@ -24,8 +24,13 @@ fun main(args: Array<String>) {
         log("SEED_MISSING")
         kotlin.system.exitProcess(2)
     }
+    // 允许用环境变量指定中继，便于在服务器上直接验证自建 relay 是否真的连上
+    IrohLink.relays = System.getenv("DEMU_IROH_RELAYS").orEmpty()
     IrohLink.start(seed)
     if (!IrohLink.isReady()) {
+        log("AVAILABLE=${com.handemu.connect.NativeLink.available} FROM=${com.handemu.connect.NativeLink.loadedFrom}")
+        log("LAST_ERROR=" + IrohLink.lastError())
+        log("DIAG=" + IrohLink.diagnose())
         log("NATIVE_NOT_READY")
         kotlin.system.exitProcess(3)
     }
@@ -36,6 +41,9 @@ fun main(args: Array<String>) {
     when (mode) {
         "serve" -> {
             log("DIAG=" + IrohLink.diagnose())
+            // 端点 bind 是立即返回的，中继握手要几秒；等一会儿再看真实状态
+            Thread.sleep(8_000)
+            log("DIAG_LATE=" + IrohLink.diagnose())
             // 手工收一条连接，逐步打印，便于定位卡在哪
             thread(isDaemon = true, name = "probe-accept") {
                 while (true) {
