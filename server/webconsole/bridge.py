@@ -235,7 +235,11 @@ def owner_of(token):
     except Exception:
         return None
     user = payload.get("data") or payload.get("user") or payload
-    return (user.get("id") or user.get("uid") or user.get("demuUserId") or None)
+    if not isinstance(user, dict):
+        return None
+    raw = user.get("id") or user.get("uid") or user.get("demuUserId")
+    # 账号服务返回的 id 可能是数字，统一转字符串，后面都拿它当 key 用
+    return str(raw) if raw is not None else None
 
 
 async def pipe_loop(conn, peer_getter):
