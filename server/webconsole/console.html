@@ -2,287 +2,659 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>DemuConnect 网页控制台</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DemuConnect 控制台</title>
 <style>
   :root{
-    --ink:#0f1222;--ink-2:#5b6070;--ink-3:#8c92a3;--line:rgba(18,22,40,.08);
-    --blue:#2f6bff;--card:rgba(255,255,255,.72);--radius:22px;
-    --shadow:0 18px 40px -22px rgba(20,30,60,.35);
+    --bg:#f3f4f6;--panel:#fff;--line:#e5e7eb;--line-2:#eef0f3;
+    --ink:#0f1115;--ink-2:#4b5563;--ink-3:#8b929e;
+    --accent:#1f6feb;--ok:#15803d;--warn:#b45309;--err:#b91c1c;
+    --rail:#0b0d12;--rail-2:#141822;
   }
   *{box-sizing:border-box}
-  html,body{margin:0;height:100%}
-  body{
-    background:radial-gradient(1100px 520px at 85% -10%,#dfe8ff 0,rgba(223,232,255,0) 60%),#f5f6fa;
-    color:var(--ink);font-family:"HarmonyOS Sans SC","PingFang SC","Noto Sans SC","Microsoft YaHei",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
-    -webkit-font-smoothing:antialiased;display:flex;flex-direction:column;
-  }
-  header{
-    position:sticky;top:0;z-index:20;backdrop-filter:blur(18px) saturate(160%);
-    background:rgba(248,249,253,.75);border-bottom:1px solid var(--line);
-  }
-  .bar{display:flex;align-items:center;gap:12px;padding:12px 18px;max-width:1160px;margin:0 auto;width:100%}
-  .logo{display:flex;align-items:center;gap:9px;font-weight:800;font-size:15.5px;letter-spacing:-.02em}
-  .mark{width:26px;height:26px;border-radius:9px;background:linear-gradient(150deg,#3f7bff,#1d4ed8);display:grid;place-items:center;color:#fff;font-weight:900;font-size:12.5px}
-  .status{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink-2)}
-  .dot{width:8px;height:8px;border-radius:50%;background:#b9bfcc}
-  .dot.on{background:#16a34a;box-shadow:0 0 0 4px rgba(22,163,74,.14)}
-  .dot.wait{background:#f59e0b;box-shadow:0 0 0 4px rgba(245,158,11,.16)}
-  .dot.err{background:#e11d48;box-shadow:0 0 0 4px rgba(225,29,72,.14)}
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;
+    font-size:13.5px;-webkit-font-smoothing:antialiased}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+  button{font:inherit;cursor:pointer}
+  input{font:inherit}
 
-  main{flex:1;display:grid;grid-template-columns:1fr 300px;gap:20px;max-width:1160px;width:100%;margin:0 auto;padding:20px 18px 28px}
-  @media(max-width:940px){main{grid-template-columns:1fr}}
+  /* ============ 登录 ============ */
+  #login{position:fixed;inset:0;display:flex;background:#fff;z-index:40}
+  .brandside{width:44%;max-width:520px;min-width:340px;background:var(--rail);color:#e6e9ef;
+    padding:44px 44px 32px;display:flex;flex-direction:column;position:relative;overflow:hidden}
+  .brandside:after{content:"";position:absolute;right:-160px;bottom:-160px;width:420px;height:420px;
+    border-radius:50%;background:radial-gradient(circle,#1e3a8a 0,rgba(30,58,138,0) 70%);opacity:.55}
+  .blogo{display:flex;align-items:center;gap:10px;font-weight:650;font-size:15px;letter-spacing:-.01em}
+  .bmark{width:30px;height:30px;border-radius:7px;background:#2563eb;display:grid;place-items:center;
+    font-weight:700;font-size:14px;color:#fff}
+  .brandside h1{margin:auto 0 14px;font-size:30px;line-height:1.28;letter-spacing:-.02em;font-weight:600}
+  .brandside p{margin:0 0 26px;color:#9aa3b2;font-size:13px;line-height:1.75;max-width:360px}
+  .feat{display:flex;flex-direction:column;gap:14px;margin-bottom:8px}
+  .feat div{display:flex;gap:11px;align-items:flex-start;font-size:12.5px;color:#c4cbd8;line-height:1.6}
+  .feat i{flex:0 0 auto;width:20px;height:20px;border-radius:5px;background:#1b2230;border:1px solid #2a3446;
+    display:grid;place-items:center;font-style:normal;font-size:10px;color:#7f8da6}
+  .brandfoot{margin-top:auto;font-size:11.5px;color:#5c6675;padding-top:26px}
 
-  .stage{
-    position:relative;border-radius:28px;background:#0d1020;overflow:hidden;
-    display:grid;place-items:center;min-height:520px;padding:16px;
-    box-shadow:0 30px 60px -35px rgba(12,20,45,.7);
-  }
-  canvas{max-width:100%;max-height:74vh;border-radius:14px;display:block;background:#000;touch-action:none;cursor:default}
-  .stage .hint{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:#9aa6cc;font-size:14px;line-height:1.9}
-  .stage .hint b{display:block;color:#fff;font-size:17px;margin-bottom:8px;font-weight:700}
-  .stage.connected .hint{display:none}
-  .fps{position:absolute;left:14px;top:14px;font-size:11px;color:#8fa0c8;background:rgba(255,255,255,.07);padding:3px 9px;border-radius:999px;font-family:ui-monospace,Menlo,monospace}
+  .formside{flex:1;display:flex;align-items:center;justify-content:center;padding:32px}
+  .formbox{width:100%;max-width:348px}
+  .formbox h2{margin:0 0 6px;font-size:20px;font-weight:600;letter-spacing:-.01em}
+  .formbox .sub{margin:0 0 26px;color:var(--ink-2);font-size:12.5px;line-height:1.7}
+  .fld{margin-bottom:14px}
+  .fld label{display:block;font-size:12px;color:var(--ink-2);margin-bottom:6px}
+  .fld input{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:7px;background:#fff;
+    font-size:13.5px;color:var(--ink);outline:none;transition:border-color .15s,box-shadow .15s}
+  .fld input:focus{border-color:#93b4f5;box-shadow:0 0 0 3px rgba(31,111,235,.12)}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 14px;
+    border:1px solid var(--line);border-radius:7px;background:#fff;color:var(--ink);font-size:13px;
+    transition:background .15s,border-color .15s,opacity .15s}
+  .btn:hover{background:#f8f9fa}
+  .btn:disabled{opacity:.55;cursor:default}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:550}
+  .btn.primary:hover{background:#1a5fd0}
+  .btn.ghost{border-color:transparent;background:transparent;color:var(--ink-2)}
+  .btn.ghost:hover{background:#eceff3}
+  .btn.sm{padding:5px 10px;font-size:12px;border-radius:6px}
+  .btn.wide{width:100%}
+  .formnote{margin-top:14px;padding:9px 11px;border-radius:7px;font-size:12px;line-height:1.6;
+    background:#fef2f2;color:#991b1b;display:none}
+  .formnote.show{display:block}
+  .orline{display:flex;align-items:center;gap:10px;margin:22px 0 12px;color:var(--ink-3);font-size:11.5px}
+  .orline:before,.orline:after{content:"";flex:1;height:1px;background:var(--line)}
+  .pairbox{display:none;margin-top:10px}
+  .pairbox.on{display:block}
+  .pairbox input{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:7px;
+    font-size:17px;letter-spacing:.32em;text-align:center;font-family:ui-monospace,Menlo,monospace;font-weight:600}
+  .footnote{margin-top:22px;font-size:11.5px;color:var(--ink-3);line-height:1.7}
 
-  aside{display:flex;flex-direction:column;gap:14px}
-  .card{background:var(--card);border:1px solid rgba(255,255,255,.9);border-radius:var(--radius);padding:18px;box-shadow:var(--shadow);backdrop-filter:blur(16px)}
-  .card h3{margin:0 0 4px;font-size:14px}
-  .card p{margin:0;font-size:12.5px;color:var(--ink-2);line-height:1.65}
-  input[type=text]{
-    width:100%;margin-top:10px;padding:13px 14px;border-radius:14px;border:1px solid var(--line);
-    background:#fff;font-size:20px;letter-spacing:.34em;text-align:center;font-weight:700;
-    font-family:ui-monospace,Menlo,monospace;color:var(--ink);outline:none;
-  }
-  input[type=text]:focus{border-color:rgba(47,107,255,.5);box-shadow:0 0 0 4px rgba(47,107,255,.10)}
-  button{
-    width:100%;margin-top:10px;padding:13px 16px;border:0;border-radius:14px;font-size:14px;font-weight:700;
-    color:#fff;background:linear-gradient(140deg,#3f7bff,#1f4fd8);cursor:pointer;
-    box-shadow:0 14px 26px -16px rgba(47,107,255,.95);transition:transform .15s ease,opacity .15s ease;
-  }
-  button:hover{transform:translateY(-1px)}
-  button:disabled{opacity:.45;cursor:not-allowed;transform:none}
-  button.ghost{background:#fff;color:var(--ink);border:1px solid var(--line);box-shadow:var(--shadow)}
-  button.danger{background:linear-gradient(140deg,#f43f5e,#be123c)}
-  .keys{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
-  .keys button{margin:0;padding:11px 6px;font-size:12.5px;background:#fff;color:var(--ink);border:1px solid var(--line);box-shadow:none;font-weight:600}
-  .keys button:hover{border-color:rgba(47,107,255,.45);color:var(--blue)}
-  .kbd{font-size:11.5px;color:var(--ink-3);margin-top:12px;line-height:1.8}
-  code{background:rgba(47,107,255,.10);color:#1b4bd0;padding:1px 5px;border-radius:6px;font-size:11.5px}
-  .dev-list{display:flex;flex-direction:column;gap:8px;margin-top:10px}
-  .dev-item{
-    display:flex;align-items:center;gap:10px;padding:11px 13px;border-radius:14px;
-    background:#fff;border:1px solid var(--line);
-  }
-  .dev-item .nm{flex:1;min-width:0;font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .dev-item .st{font-size:11px;color:#16a34a;background:rgba(22,163,74,.10);padding:2px 8px;border-radius:999px;white-space:nowrap}
-  .dev-item .st.busy{color:#b45309;background:rgba(245,158,11,.12)}
-  .dev-item button{width:auto;margin:0;padding:7px 13px;font-size:12.5px;border-radius:11px}
-  .dev-item.off{background:rgba(255,255,255,.5);border-style:dashed}
-  .dev-item.off .nm{color:var(--ink-3);font-weight:500}
-  .dev-item .st.off{color:var(--ink-3);background:rgba(140,146,163,.12)}
-  .dev-item button:disabled{opacity:.5;cursor:default;box-shadow:none}
-  .dev-item.empty{justify-content:center;color:var(--ink-3);font-size:12.5px;background:transparent;border-style:dashed}
-  .who{display:flex;flex-direction:column;gap:2px;margin-top:6px}
-  .who .sub{font-size:12px;color:var(--ink-3)}
-  details.pair summary{cursor:pointer;font-size:13.5px;font-weight:600;list-style:none}
-  details.pair summary::-webkit-details-marker{display:none}
-  details.pair input{font-size:18px}
-  .banner{
-    display:none;margin-top:10px;padding:10px 12px;border-radius:12px;font-size:12.5px;
-    background:rgba(245,158,11,.12);color:#91530a;border:1px solid rgba(245,158,11,.25);
-  }
-  .banner.show{display:block}
+  /* ============ 应用骨架 ============ */
+  .app{display:none;height:100%}
+  .app.on{display:flex}
+  .rail{width:212px;flex:0 0 auto;background:var(--rail);color:#aab3c2;display:flex;flex-direction:column;padding:16px 10px}
+  .rail .blogo{padding:4px 8px 18px;font-size:13.5px}
+  .nav{display:flex;flex-direction:column;gap:2px}
+  .nav a{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:6px;color:#a8b1c0;
+    text-decoration:none;font-size:13px}
+  .nav a:hover{background:#151a24;color:#dfe4ec}
+  .nav a.active{background:#1a2130;color:#fff}
+  .nav a .ic{width:15px;height:15px;opacity:.85}
+  .railfoot{margin-top:auto;border-top:1px solid #1a1f29;padding:12px 8px 2px}
+  .who{display:flex;align-items:center;gap:9px}
+  .avatar{width:28px;height:28px;border-radius:6px;background:#243044;color:#cfd8e6;display:grid;place-items:center;
+    font-size:12px;font-weight:600}
+  .who .nm{flex:1;min-width:0;font-size:12.5px;color:#cfd6e2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .who .nm span{display:block;font-size:10.5px;color:#6b7484;margin-top:1px}
+  .railfoot .btn{background:#161b25;border-color:#232a36;color:#aab3c2;width:100%;margin-top:9px;font-size:12px;padding:6px}
+  .railfoot .btn:hover{background:#1c2331}
 
-  /* ---------- 登录门 ---------- */
-  #gate{
-    position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;
-    padding:24px;overflow:auto;
-    background:
-      radial-gradient(900px 520px at 18% -10%,#dbe6ff 0,rgba(219,230,255,0) 62%),
-      radial-gradient(760px 460px at 92% 108%,#e6dcff 0,rgba(230,220,255,0) 60%),
-      #f4f6fb;
-  }
-  body.entered #gate{display:none}
-  body:not(.entered) header,body:not(.entered) main{display:none}
-  .gate-card{
-    width:100%;max-width:404px;background:rgba(255,255,255,.86);
-    border:1px solid rgba(255,255,255,.95);border-radius:26px;padding:30px 28px 26px;
-    box-shadow:0 34px 70px -34px rgba(23,35,75,.42);backdrop-filter:blur(20px) saturate(150%);
-  }
-  .gate-brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:15px;margin-bottom:22px}
-  .gate-brand .mark{width:32px;height:32px;border-radius:11px;font-size:15px}
-  .gate-card h1{margin:0 0 6px;font-size:24px;letter-spacing:-.02em}
-  .gate-card .lead{margin:0 0 20px;font-size:13px;color:var(--ink-2);line-height:1.7}
-  .gate-card label{display:block;font-size:12px;font-weight:600;color:var(--ink-2);margin:14px 0 6px}
-  .gate-card input[type=text],.gate-card input[type=password]{
-    width:100%;margin:0;padding:13px 14px;border-radius:14px;border:1px solid var(--line);
-    background:#fff;font-size:14.5px;letter-spacing:0;text-align:left;font-weight:500;
-    font-family:inherit;color:var(--ink);outline:none;
-  }
-  .gate-card input:focus{border-color:rgba(47,107,255,.5);box-shadow:0 0 0 4px rgba(47,107,255,.10)}
-  .gate-card .primary{margin-top:20px}
-  .gate-sep{display:flex;align-items:center;gap:10px;margin:18px 0 4px;color:var(--ink-3);font-size:11.5px}
-  .gate-sep::before,.gate-sep::after{content:"";flex:1;height:1px;background:var(--line)}
-  .pair-mini{margin-top:6px;display:none}
-  .pair-mini.show{display:block}
-  .pair-mini input{font-size:19px;letter-spacing:.3em;text-align:center;font-family:ui-monospace,Menlo,monospace;font-weight:700}
-  .gate-foot{margin-top:16px;font-size:11.5px;color:var(--ink-3);line-height:1.7;text-align:center}
-  .gate-banner{display:none;margin-top:14px;padding:10px 12px;border-radius:12px;font-size:12.5px;line-height:1.6}
-  .gate-banner.show{display:block}
+  .main{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--bg)}
+  .topbar{height:54px;flex:0 0 auto;background:#fff;border-bottom:1px solid var(--line);
+    display:flex;align-items:center;gap:12px;padding:0 20px}
+  .topbar .crumb{font-size:13px;color:var(--ink-2)}
+  .topbar .crumb b{color:var(--ink);font-weight:550}
+  .topbar .right{margin-left:auto;display:flex;align-items:center;gap:10px}
+  .pill{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:999px;
+    font-size:11.5px;background:#f1f3f6;color:var(--ink-2);border:1px solid var(--line)}
+  .pill i{width:6px;height:6px;border-radius:50%;background:#9aa1ad}
+  .pill.on{background:#ecfdf3;border-color:#c7ebd4;color:#166534}
+  .pill.on i{background:#16a34a}
+  .pill.wait{background:#fffbeb;border-color:#fde68a;color:#92400e}
+  .pill.wait i{background:#f59e0b}
+  .pill.err{background:#fef2f2;border-color:#fecaca;color:#991b1b}
+  .pill.err i{background:#dc2626}
 
-  /* 侧栏用户条 */
-  .userchip{display:flex;align-items:center;gap:10px}
-  .avatar{width:34px;height:34px;border-radius:12px;background:linear-gradient(150deg,#3f7bff,#1d4ed8);color:#fff;
-    display:grid;place-items:center;font-weight:800;font-size:14px}
-  .userchip .meta{flex:1;min-width:0}
-  .userchip .meta b{display:block;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .userchip .meta span{font-size:11.5px;color:var(--ink-3)}
-  .userchip button{width:auto;margin:0;padding:7px 12px;font-size:12px;border-radius:11px}
+  .content{flex:1;overflow:auto;padding:20px}
+  .view{display:none}
+  .view.on{display:block}
+
+  .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+  @media(max-width:1080px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .stat{background:#fff;border:1px solid var(--line);border-radius:9px;padding:13px 15px}
+  .stat .k{font-size:11.5px;color:var(--ink-3);letter-spacing:.02em}
+  .stat .v{font-size:23px;font-weight:600;margin-top:7px;letter-spacing:-.02em}
+  .stat .v small{font-size:12px;font-weight:400;color:var(--ink-3);margin-left:3px}
+  .stat .s{font-size:11.5px;color:var(--ink-3);margin-top:5px}
+
+  .panel{background:#fff;border:1px solid var(--line);border-radius:9px;margin-top:14px;overflow:hidden}
+  .panel>.hd{display:flex;align-items:center;gap:10px;padding:11px 15px;border-bottom:1px solid var(--line-2)}
+  .panel>.hd h2{margin:0;font-size:13px;font-weight:600}
+  .panel>.hd .sp{margin-left:auto;display:flex;gap:8px;align-items:center}
+  table.list{width:100%;border-collapse:collapse;table-layout:fixed}
+  table.list th{text-align:left;font-weight:500;color:var(--ink-3);font-size:11.5px;padding:9px 15px;
+    border-bottom:1px solid var(--line-2);background:#fbfcfd}
+  table.list td{padding:11px 15px;border-bottom:1px solid var(--line-2);vertical-align:middle}
+  table.list tr:last-child td{border-bottom:0}
+  table.list tr.row:hover td{background:#fafbfc}
+  .devname{font-weight:550}
+  .devsub{font-size:11.5px;color:var(--ink-3);margin-top:2px}
+  .empty{padding:26px 15px;text-align:center;color:var(--ink-3);font-size:12.5px;line-height:1.8}
+
+  .eventbox{max-height:280px;overflow:auto;padding:6px 0}
+  .ev{display:flex;gap:10px;padding:6px 15px;font-size:12px;line-height:1.6;border-bottom:1px solid #f6f7f9}
+  .ev:last-child{border-bottom:0}
+  .ev .t{color:var(--ink-3);font-size:11px;flex:0 0 62px}
+  .ev .m{color:var(--ink-2);flex:1;word-break:break-word}
+  .ev.warn .m{color:#92400e}
+  .ev.err .m{color:#991b1b}
+  .ev.ok .m{color:#166534}
+
+  /* 设备页 */
+  .devhead{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+  .devhead h1{margin:0;font-size:17px;font-weight:600;letter-spacing:-.01em}
+  .devhead .sub{font-size:11.5px;color:var(--ink-3);margin-top:3px}
+  .devhead .sp{margin-left:auto;display:flex;gap:8px}
+  .devgrid{display:grid;grid-template-columns:minmax(0,1fr) 316px;gap:14px;align-items:start}
+  @media(max-width:1080px){.devgrid{grid-template-columns:minmax(0,1fr)}}
+
+  .screenpanel{background:#0a0c11;border:1px solid #14171e;border-radius:9px;overflow:hidden}
+  .screenwrap{position:relative;display:grid;place-items:center;background:#0a0c11;
+    min-height:300px;padding:10px}
+  .screenwrap canvas{max-width:100%;max-height:calc(100vh - 292px);display:block;background:#000;
+    touch-action:none;border-radius:3px}
+  .splash{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;
+    color:#6b7688;font-size:12.5px;line-height:1.9}
+  .splash b{display:block;color:#c9d2e0;font-size:13.5px;margin-bottom:6px;font-weight:550}
+  .screenwrap.ready .splash{display:none}
+  .statbar{display:flex;gap:16px;padding:7px 13px;border-top:1px solid #171b23;background:#0c0f15;
+    color:#79839a;font-size:11px}
+  .statbar span b{color:#b6c0d1;font-weight:500}
+
+  .sidetabs{display:flex;border-bottom:1px solid var(--line-2);background:#fbfcfd}
+  .sidetabs button{flex:1;padding:10px 6px;background:none;border:0;border-bottom:2px solid transparent;
+    font-size:12.5px;color:var(--ink-2)}
+  .sidetabs button.on{color:var(--accent);border-bottom-color:var(--accent);background:#fff;font-weight:550}
+  .sidepane{display:none;padding:14px}
+  .sidepane.on{display:block}
+  .keygrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .keygrid .btn{justify-content:center}
+  .hint{font-size:11.5px;color:var(--ink-3);line-height:1.75;margin:12px 0 0}
+  .kv{display:grid;grid-template-columns:96px minmax(0,1fr);gap:8px 12px;font-size:12.5px}
+  .kv .k{color:var(--ink-3)}
+  .kv .v{color:var(--ink);word-break:break-all}
+
+  #toasts{position:fixed;right:18px;bottom:18px;display:flex;flex-direction:column;gap:8px;z-index:60}
+  .toast{background:#111827;color:#e5e7eb;padding:9px 13px;border-radius:7px;font-size:12.5px;
+    box-shadow:0 8px 24px rgba(0,0,0,.18);max-width:340px;line-height:1.6}
+  .toast.err{background:#7f1d1d}
+  .toast.ok{background:#14532d}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-thumb{background:#cfd4dc;border-radius:10px;border:2px solid var(--bg)}
 </style>
 </head>
 <body>
 
-<section id="gate">
-  <div class="gate-card">
-    <div class="gate-brand"><span class="mark">D</span><span>DemuConnect</span></div>
-    <h1>登录后开始</h1>
-    <p class="lead">用手机 App 里的同一个账号登录。登录后，你的设备会自动出现在列表里，点一下就能在浏览器里看到并操作。</p>
-
-    <label for="gUser">账号</label>
-    <input type="text" id="gUser" placeholder="邮箱或账号" autocomplete="username" autocapitalize="off" spellcheck="false">
-    <label for="gPass">密码</label>
-    <input type="password" id="gPass" placeholder="密码" autocomplete="current-password">
-    <button class="primary" id="gLogin">登录</button>
-    <div class="gate-banner" id="gBanner"></div>
-
-    <div class="gate-sep">没有账号就先用配对码</div>
-    <button class="ghost" id="gPairToggle">用配对码连接</button>
-    <div class="pair-mini" id="gPairBox">
-      <label for="gCode">手机 App →「更多 → 网页控制台」里的 6 位码</label>
-      <input type="text" id="gCode" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="off">
-      <button id="gPairGo">连接</button>
+<!-- ================= 登录 ================= -->
+<div id="login">
+  <div class="brandside">
+    <div class="blogo"><span class="bmark">D</span><span>DemuConnect</span></div>
+    <h1>在浏览器里<br>管理你的设备</h1>
+    <p>同一个账号登录，手机上的设备自动出现在这里。点开即看画面、听声音、直接操作。</p>
+    <div class="feat">
+      <div><i>1</i><span>账号统一 · 和手机 App 共用一套账号与设备列表</span></div>
+      <div><i>2</i><span>端到端直连 · 画面与声音走设备间链路，不经服务器落盘</span></div>
+      <div><i>3</i><span>即时控制 · 触摸、拖动、按键、音量，全部实时下发</span></div>
     </div>
-
-    <div class="gate-foot">同一账号的设备互通 · 数据直连，不经过中转存储</div>
+    <div class="brandfoot">DemuConnect Web Console</div>
   </div>
-</section>
-
-<header>
-  <div class="bar">
-    <div class="logo"><span class="mark">D</span><span>DemuConnect 网页控制台</span></div>
-    <div class="status"><span class="dot" id="dot"></span><span id="statusText">未连接</span></div>
-  </div>
-</header>
-
-<main>
-  <div class="stage" id="stage">
-    <div class="hint" id="hint">
-      <div><b>还没有画面</b>登录后从右侧「在线设备」里点一台设备就能连上；没登录也可以用配对码连。</div>
+  <div class="formside">
+    <div class="formbox">
+      <h2>登录账号</h2>
+      <p class="sub">使用手机 App 中的帐号登录，登录后即可看到该账号下的设备。</p>
+      <div class="fld">
+        <label for="lgUser">账号</label>
+        <input id="lgUser" type="text" placeholder="邮箱或用户名" autocomplete="username" spellcheck="false">
+      </div>
+      <div class="fld">
+        <label for="lgPass">密码</label>
+        <input id="lgPass" type="password" placeholder="密码" autocomplete="current-password">
+      </div>
+      <button class="btn primary wide" id="lgGo">登录</button>
+      <div class="formnote" id="lgNote"></div>
+      <div class="orline">或</div>
+      <button class="btn wide" id="lgPairToggle">用配对码临时连接</button>
+      <div class="pairbox" id="lgPairBox">
+        <input id="lgCode" inputmode="numeric" maxlength="6" placeholder="6 位配对码" autocomplete="off">
+        <button class="btn wide" id="lgPairGo" style="margin-top:8px">连接</button>
+      </div>
+      <div class="footnote">登录状态保存在本机浏览器，退出登录即清除。</div>
     </div>
-    <div class="fps" id="fps"></div>
-    <canvas id="cv" width="720" height="1280"></canvas>
   </div>
+</div>
 
-  <aside>
-    <div class="card" id="cardAccount" style="display:none">
-      <div class="userchip">
-        <div class="avatar" id="whoAvatar">D</div>
-        <div class="meta"><b id="whoName">—</b><span id="whoSub"></span></div>
-        <button id="btnLogout" class="ghost">退出</button>
+<!-- ================= 应用 ================= -->
+<div class="app" id="app">
+  <nav class="rail">
+    <div class="blogo"><span class="bmark">D</span><span>DemuConnect</span></div>
+    <div class="nav">
+      <a href="#" data-view="dash" class="active"><svg class="ic" viewBox="0 0 16 16" fill="currentColor"><rect x="1" y="1" width="6" height="6" rx="1.4"/><rect x="9" y="1" width="6" height="6" rx="1.4"/><rect x="1" y="9" width="6" height="6" rx="1.4"/><rect x="9" y="9" width="6" height="6" rx="1.4"/></svg>概览</a>
+      <a href="#" data-view="devices"><svg class="ic" viewBox="0 0 16 16" fill="currentColor"><path d="M5 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm0 1.5a.5.5 0 0 0-.5.5v8a.5.5 0 0 0 .5.5h6a.5.5 0 0 0 .5-.5V4a.5.5 0 0 0-.5-.5H5Z"/></svg>设备</a>
+      <a href="#" data-view="settings"><svg class="ic" viewBox="0 0 16 16" fill="currentColor"><path d="M8 5.5A2.5 2.5 0 1 0 8 10.5 2.5 2.5 0 0 0 8 5.5Zm0 1.5a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z"/><path d="M7.2 1h1.6l.25 1.5.9.37 1.28-.83 1.13 1.13-.83 1.28.37.9L13.4 5.6v1.6l-1.5.25-.37.9.83 1.28-1.13 1.13-1.28-.83-.9.37L8.8 15H7.2l-.25-1.5-.9-.37-1.28.83-1.13-1.13.83-1.28-.37-.9L2.6 7.2V5.6l1.5-.25.37-.9-.83-1.28 1.13-1.13 1.28.83.9-.37L7.2 1Z" opacity=".55"/></svg>设置</a>
+    </div>
+    <div class="railfoot">
+      <div class="who">
+        <div class="avatar" id="meAv">D</div>
+        <div class="nm"><span id="meName">未登录</span><span id="meMail"></span></div>
+      </div>
+      <button class="btn" id="btnLogout">退出登录</button>
+    </div>
+  </nav>
+
+  <div class="main">
+    <div class="topbar">
+      <div class="crumb" id="crumb"><b>概览</b></div>
+      <div class="right">
+        <span class="pill" id="connPill"><i></i><span>未连接</span></span>
+        <button class="btn sm" id="btnRefresh">刷新</button>
       </div>
     </div>
 
-    <div class="card">
-      <h3>在线设备</h3>
-      <p id="devHint">登录后这里会显示已上线的设备。</p>
-      <div id="devList" class="dev-list"></div>
-      <button id="btnRefresh" class="ghost" disabled>刷新列表</button>
-    </div>
+    <div class="content">
+      <!-- 概览 -->
+      <section class="view on" id="view-dash">
+        <div class="stats">
+          <div class="stat"><div class="k">在线设备</div><div class="v" id="stOnline">0</div><div class="s" id="stOnlineSub">—</div></div>
+          <div class="stat"><div class="k">账号设备总数</div><div class="v" id="stTotal">0</div><div class="s">已登记到当前账号</div></div>
+          <div class="stat"><div class="k">当前会话</div><div class="v mono" id="stUptime">—</div><div class="s" id="stSessionSub">未连接设备</div></div>
+          <div class="stat"><div class="k">已接收流量</div><div class="v" id="stBytes">0<small>MB</small></div><div class="s">本次会话视频+音频</div></div>
+        </div>
 
-    <div class="card">
-      <h3>连接与声音</h3>
-      <button id="btnHangup" class="ghost" disabled>断开</button>
-      <button id="btnAudio" class="ghost" disabled>静音</button>
-      <div class="banner" id="banner"></div>
-    </div>
+        <div class="panel">
+          <div class="hd"><h2>事件</h2><div class="sp"><button class="btn sm ghost" id="btnClearLog">清空</button></div></div>
+          <div class="eventbox" id="eventDash"></div>
+        </div>
+      </section>
 
-    <div class="card">
-      <h3>远程按键</h3>
-      <p>点击画面即可操作，按住拖动相当于滑动。</p>
-      <div class="keys">
-        <button data-key="3">主页</button>
-        <button data-key="4">返回</button>
-        <button data-key="187">多任务</button>
-        <button data-key="24">音量 +</button>
-        <button data-key="25">音量 −</button>
-        <button data-key="26">锁屏</button>
-      </div>
-      <div class="kbd">
-        键盘：<code>Esc</code> 返回 · <code>方向键</code> 移动焦点 · <code>滚轮</code> 滑动列表
-      </div>
-    </div>
+      <!-- 设备 -->
+      <section class="view" id="view-devices">
+        <div class="panel" style="margin-top:0">
+          <div class="hd">
+            <h2>全部设备</h2>
+            <div class="sp">
+              <span class="pill" id="devCountPill"><i></i><span>0 台</span></span>
+              <button class="btn sm" id="btnRefresh2">刷新</button>
+            </div>
+          </div>
+          <table class="list" id="devTable">
+            <thead><tr><th style="width:38%">设备</th><th style="width:14%">状态</th><th style="width:26%">说明</th><th style="width:22%"></th></tr></thead>
+            <tbody id="devBody"></tbody>
+          </table>
+        </div>
+      </section>
 
-    <details class="card pair">
-      <summary>用配对码连接（未登录时）</summary>
-      <p>在手机 App 的「更多 → 网页控制台」里生成 6 位码，3 分钟内有效。</p>
-      <input type="text" id="code" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="off">
-      <button id="btnConnect">用配对码连接</button>
-    </details>
-  </aside>
-</main>
+      <!-- 设备详情 -->
+      <section class="view" id="view-device">
+        <div class="devhead">
+          <div>
+            <h1 id="dvName">设备</h1>
+            <div class="sub" id="dvSub">—</div>
+          </div>
+          <div class="sp">
+            <button class="btn sm" id="btnAudio">静音</button>
+            <button class="btn sm" id="btnFull">全屏</button>
+            <button class="btn sm" id="btnReconnect" style="display:none">重新连接</button>
+            <button class="btn sm" id="btnHangup" disabled>断开</button>
+          </div>
+        </div>
+
+        <div class="devgrid">
+          <div>
+            <div class="screenpanel">
+              <div class="screenwrap" id="screenwrap">
+                <div class="splash" id="splash"><div><b>等待画面</b>正在和设备建立通道…</div></div>
+                <canvas id="cv" width="720" height="1280"></canvas>
+              </div>
+              <div class="statbar">
+                <span>FPS <b id="sbFps">—</b></span>
+                <span>分辨率 <b id="sbRes">—</b></span>
+                <span>码率 <b id="sbRate">—</b></span>
+                <span>音频 <b id="sbAudio">—</b></span>
+                <span style="margin-left:auto">通道 <b id="sbLink">—</b></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel" style="margin-top:0">
+            <div class="sidetabs">
+              <button class="on" data-tab="ctl">控制</button>
+              <button data-tab="log">事件</button>
+              <button data-tab="info">信息</button>
+            </div>
+            <div class="sidepane on" id="pane-ctl">
+              <div class="keygrid">
+                <button class="btn" data-key="3">主页</button>
+                <button class="btn" data-key="4">返回</button>
+                <button class="btn" data-key="187">多任务</button>
+                <button class="btn" data-key="26">锁屏</button>
+                <button class="btn" data-key="24">音量 +</button>
+                <button class="btn" data-key="25">音量 −</button>
+              </div>
+              <p class="hint">画面内点击即点按，按住拖动即滑动，滚轮滚动列表。键盘 <span class="mono">Esc</span> 返回、方向键移动焦点。</p>
+            </div>
+            <div class="sidepane" id="pane-log">
+              <div class="eventbox" id="eventDevice" style="max-height:420px"></div>
+            </div>
+            <div class="sidepane" id="pane-info">
+              <div class="kv">
+                <div class="k">设备名称</div><div class="v" id="inName">—</div>
+                <div class="k">设备标识</div><div class="v mono" id="inId">—</div>
+                <div class="k">连接方式</div><div class="v" id="inLink">—</div>
+                <div class="k">会话开始</div><div class="v" id="inStart">—</div>
+                <div class="k">已接收</div><div class="v" id="inBytes">—</div>
+                <div class="k">视频编码</div><div class="v" id="inCodec">—</div>
+                <div class="k">音频编码</div><div class="v" id="inAcodec">—</div>
+              </div>
+              <p class="hint">编码格式由手机端 scrcpy 决定，网页端固定只解 H.264 与 Opus。</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 设置 -->
+      <section class="view" id="view-settings">
+        <div class="panel" style="margin-top:0">
+          <div class="hd"><h2>账户</h2></div>
+          <div style="padding:15px">
+            <div class="kv">
+              <div class="k">名称</div><div class="v" id="setName">—</div>
+              <div class="k">邮箱</div><div class="v" id="setMail">—</div>
+              <div class="k">账户 ID</div><div class="v mono" id="setId">—</div>
+              <div class="k">登录状态</div><div class="v" id="setState">—</div>
+            </div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="hd"><h2>会话偏好</h2></div>
+          <div style="padding:15px">
+            <div class="kv">
+              <div class="k">进入设备页</div><div class="v">自动连接</div>
+              <div class="k">断线处理</div><div class="v">自动重连 3 次（1s / 3s / 6s）</div>
+              <div class="k">卡顿检测</div><div class="v">6 秒无新画面自动重连</div>
+              <div class="k">音频</div><div class="v">默认开启，可随时静音</div>
+            </div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="hd"><h2>关于</h2></div>
+          <div style="padding:15px">
+            <div class="kv">
+              <div class="k">控制台版本</div><div class="v mono">2.0.0</div>
+              <div class="k">传输</div><div class="v">WebSocket · 视频 / 音频 / 控制 三通道复用</div>
+              <div class="k">视频</div><div class="v">scrcpy 帧头解包 + WebCodecs（H.264）</div>
+              <div class="k">音频</div><div class="v">Opus 48kHz 立体声，WebCodecs + Web Audio</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<div id="toasts"></div>
 
 <script>
 (function(){
   "use strict";
 
-  /* ============================================================
-     协议概览（对应 scrcpy 服务端 Streamer）
-       每条流（视频 / 音频）开头 4 字节 codec id："h264" / "opus"
-       之后每个包 12 字节帧头：
-         byte0  bit7 媒体包标志  bit6 配置包  bit5 关键帧  剩余 61 bit 是 PTS(µs)
-         byte8..11 包长度（大端）
-       视频还有一种「会话包」：首字节最高位为 1，后 8 字节是宽高。
-     我们这层只负责：拆包 → 视频喂 VideoDecoder，音频喂 AudioDecoder。
-     ============================================================ */
+  var $ = function(id){ return document.getElementById(id); };
+  var TOKEN_KEY = "demu_console_token";
 
+  /* ================= 状态 ================= */
+  var token = localStorage.getItem(TOKEN_KEY) || "";
+  var me = null;
+  var devices = [];
+  var events = [];
+  var current = null;
+  var session = null;
+
+  function now(){ var d = new Date(); return d.toTimeString().slice(0, 8); }
+  function fmtBytes(n){
+    if (!n) return "0 MB";
+    var mb = n / 1048576;
+    return mb >= 1024 ? (mb / 1024).toFixed(2) + " GB" : mb.toFixed(1) + " MB";
+  }
+  function fmtDur(ms){
+    if (!ms || ms < 0) return "—";
+    var s = Math.floor(ms / 1000), m = Math.floor(s / 60), h = Math.floor(m / 60);
+    if (h) return h + ":" + String(m % 60).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+    return m + ":" + String(s % 60).padStart(2, "0");
+  }
+  function esc(s){
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function logEvent(kind, text){
+    events.push({ t: now(), kind: kind || "", text: text });
+    if (events.length > 300) events.shift();
+    renderEvents();
+  }
+
+  function renderEvents(){
+    var html = events.length ? events.slice().reverse().map(function(e){
+      return '<div class="ev ' + e.kind + '"><span class="t mono">' + e.t + '</span><span class="m">' + esc(e.text) + '</span></div>';
+    }).join("") : '<div class="empty">暂无事件</div>';
+    var a = $("eventDash"), b = $("eventDevice");
+    if (a) a.innerHTML = html;
+    if (b) b.innerHTML = html;
+  }
+
+  function toast(text, kind){
+    var el = document.createElement("div");
+    el.className = "toast" + (kind ? " " + kind : "");
+    el.textContent = text;
+    $("toasts").appendChild(el);
+    setTimeout(function(){ el.remove(); }, 4200);
+  }
+
+  /* ================= 接口 ================= */
+  function api(path, opt){
+    opt = opt || {};
+    var headers = {};
+    if (token) headers["Authorization"] = "Bearer " + token;
+    if (opt.body) headers["Content-Type"] = "application/json";
+    return fetch(path, {
+      method: opt.method || "GET",
+      headers: headers,
+      body: opt.body ? JSON.stringify(opt.body) : undefined
+    }).then(function(res){
+      return res.text().then(function(text){
+        var json = {};
+        try { json = JSON.parse(text || "{}"); } catch(e){}
+        if (!res.ok) throw new Error(json.detail || json.message || ("HTTP " + res.status));
+        return json;
+      });
+    });
+  }
+
+  function pickToken(json){
+    if (json.token) return json.token;
+    if (json.access_token) return json.access_token;
+    var d = json.data || json.user;
+    if (d && d.token) return d.token;
+    if (d && d.access_token) return d.access_token;
+    return "";
+  }
+
+  /* ================= 登录 ================= */
+  function note(text){
+    var el = $("lgNote");
+    if (!text){ el.classList.remove("show"); el.textContent = ""; return; }
+    el.textContent = text;
+    el.classList.add("show");
+  }
+
+  function doLogin(){
+    var user = ($("lgUser").value || "").trim();
+    var pass = $("lgPass").value || "";
+    if (!user || !pass){ note("请输入账号和密码"); return; }
+    var btn = $("lgGo");
+    btn.disabled = true; btn.textContent = "登录中…";
+    note("");
+    api("/acct/api/auth/login", { method: "POST", body: { identifier: user, password: pass } })
+      .then(function(json){
+        var t = pickToken(json);
+        if (!t) throw new Error("登录成功但没有返回令牌");
+        token = t;
+        localStorage.setItem(TOKEN_KEY, t);
+        $("lgPass").value = "";
+        return boot();
+      })
+      .catch(function(err){ note(err.message || "登录失败"); })
+      .finally(function(){ btn.disabled = false; btn.textContent = "登录"; });
+  }
+
+  function boot(){
+    return api("/acct/api/auth/me").then(function(json){
+      me = json.data || json.user || json;
+      fillAccount();
+      return refreshDevices();
+    }).then(function(){
+      $("login").style.display = "none";
+      $("app").classList.add("on");
+      logEvent("ok", "已登录：" + (me.nickname || me.username || ""));
+      logEvent("", "已加载 " + devices.length + " 台设备，在线 " + devices.filter(function(d){ return d.online; }).length + " 台");
+    }).catch(function(err){
+      token = "";
+      localStorage.removeItem(TOKEN_KEY);
+      throw err;
+    });
+  }
+
+  function fillAccount(){
+    var name = (me && (me.nickname || me.username)) || "未登录";
+    var mail = (me && me.email) || "";
+    var id = (me && (me.id || me.uid || me.demuUserId)) || "";
+    $("meName").textContent = name;
+    $("meMail").textContent = mail;
+    $("meAv").textContent = (name[0] || "D").toUpperCase();
+    $("setName").textContent = name;
+    $("setMail").textContent = mail || "—";
+    $("setId").textContent = id || "—";
+    $("setState").textContent = me ? "已登录" : "未登录";
+  }
+
+  function logout(){
+    token = ""; me = null; devices = [];
+    localStorage.removeItem(TOKEN_KEY);
+    stopSession(true);
+    $("app").classList.remove("on");
+    $("login").style.display = "flex";
+    $("lgPass").value = "";
+    $("devBody").innerHTML = "";
+    events = [];
+    renderEvents();
+    setConn("未连接", "");
+  }
+
+  /* ================= 设备列表 ================= */
+  function refreshDevices(){
+    return Promise.all([
+      api("/api/online").catch(function(){ return { devices: [] }; }),
+      api("/acct/api/devices").catch(function(){ return { devices: [] }; })
+    ]).then(function(res){
+      var online = res[0].devices || [];
+      var all = res[1].devices || res[1].data || [];
+      var live = {};
+      online.forEach(function(d){ live[d.device_id] = d; });
+      var out = [], seen = {};
+      all.forEach(function(d){
+        var id = d.device_id || d.id;
+        if (!id || seen[id]) return;
+        seen[id] = 1;
+        var l = live[id];
+        out.push({ device_id: id, name: d.name || id, online: !!l, busy: !!(l && l.busy) });
+      });
+      online.forEach(function(d){
+        if (!seen[d.device_id]){
+          seen[d.device_id] = 1;
+          out.push({ device_id: d.device_id, name: d.name || d.device_id, online: true, busy: !!d.busy });
+        }
+      });
+      devices = out;
+      renderDevices();
+      renderStats();
+      return devices;
+    });
+  }
+
+  function statusOf(d){
+    if (!d.online) return { cls: "", text: "离线" };
+    if (d.busy) return { cls: "wait", text: "占用中" };
+    return { cls: "on", text: "在线" };
+  }
+
+  function renderDevices(){
+    var body = $("devBody");
+    if (!body) return;
+    if (!devices.length){
+      body.innerHTML = '<tr><td colspan="4"><div class="empty">账号下还没有设备。在手机 App 里登录同一账号，并打开「网页控制台 → 上线」。</div></td></tr>';
+      return;
+    }
+    var sorted = devices.slice().sort(function(a, b){
+      if (a.online !== b.online) return a.online ? -1 : 1;
+      return (a.name || "").localeCompare(b.name || "");
+    });
+    body.innerHTML = sorted.map(function(d){
+      var s = statusOf(d);
+      var isCur = current && current.device_id === d.device_id;
+      return '<tr class="row">' +
+        '<td><div class="devname">' + esc(d.name) + '</div><div class="devsub mono">' + esc(d.device_id).slice(0, 18) + '</div></td>' +
+        '<td><span class="pill ' + s.cls + '"><i></i><span>' + s.text + '</span></span></td>' +
+        '<td><div class="devsub">' + (d.online ? (d.busy ? "已有会话在使用" : "可直接连接") : "设备未上线") + '</div></td>' +
+        '<td style="text-align:right">' +
+          (d.online
+            ? '<button class="btn sm ' + (isCur ? "" : "primary") + '" data-connect="' + esc(d.device_id) + '">' + (isCur ? "打开" : "连接") + '</button>'
+            : '<button class="btn sm" disabled>未上线</button>') +
+        '</td></tr>';
+    }).join("");
+    Array.prototype.forEach.call(body.querySelectorAll("[data-connect]"), function(btn){
+      btn.addEventListener("click", function(){ openDevice(btn.getAttribute("data-connect")); });
+    });
+    $("devCountPill").innerHTML = '<i></i><span>' + devices.length + ' 台</span>';
+    $("devCountPill").className = "pill" + (devices.some(function(d){ return d.online; }) ? " on" : "");
+  }
+
+  function renderStats(){
+    var online = devices.filter(function(d){ return d.online; }).length;
+    $("stOnline").textContent = online;
+    $("stOnlineSub").textContent = online ? "可立即连接" : "没有设备上线";
+    $("stTotal").textContent = devices.length;
+    if (session){
+      $("stUptime").textContent = fmtDur(Date.now() - session.startedAt);
+      $("stSessionSub").textContent = current ? current.name : "已连接";
+      $("stBytes").innerHTML = fmtBytes(session.bytes);
+    } else {
+      $("stUptime").textContent = "—";
+      $("stSessionSub").textContent = "未连接设备";
+      $("stBytes").innerHTML = "0<small>MB</small>";
+    }
+  }
+
+  /* ================= 媒体通道（scrcpy 协议） ================= */
   var CH_JSON = 0, CH_VIDEO = 1, CH_AUDIO = 2, CH_CONTROL = 3;
   var ACTION_DOWN = 0, ACTION_UP = 1, ACTION_MOVE = 2;
   var POINTER_GENERIC = -2;
 
-  var $ = function(id){ return document.getElementById(id); };
   var cv = $("cv"), ctx = cv.getContext("2d", { alpha: false });
-  var stage = $("stage"), dot = $("dot"), statusText = $("statusText"), banner = $("banner");
-  var fpsEl = $("fps");
-
-  var ws = null;
   var videoW = 0, videoH = 0;
-  var fpsFrames = 0, lastFpsAt = 0;
+  var lastVideoAt = 0, lastFpsAt = 0, fpsFrames = 0, rateBytes = 0, rateAt = 0;
 
-  function setStatus(text, kind){
-    statusText.textContent = text;
-    dot.className = "dot" + (kind ? " " + kind : "");
-  }
-  function showBanner(text){ banner.textContent = text; banner.classList.add("show"); }
-  function clearBanner(){ banner.classList.remove("show"); }
-
-  /* ---------------- 发送 ---------------- */
   function send(channel, payload){
-    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    if (!session || !session.ws || session.ws.readyState !== WebSocket.OPEN) return false;
     var buf = new Uint8Array(5 + payload.length);
     buf[0] = channel;
     var n = payload.length;
     buf[1] = (n >>> 24) & 255; buf[2] = (n >>> 16) & 255;
     buf[3] = (n >>> 8) & 255;  buf[4] = n & 255;
     buf.set(payload, 5);
-    ws.send(buf);
+    session.ws.send(buf);
     return true;
   }
 
-  function toBytes(chunk){
-    return chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
-  }
+  function toBytes(chunk){ return chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk); }
 
-  /* ---------------- 拆包器 ---------------- */
   function Demuxer(onCodec, onConfig, onFrame){
     this.buf = new Uint8Array(0);
     this.codec = null;
@@ -290,19 +662,16 @@
     this.onConfig = onConfig;
     this.onFrame = onFrame;
   }
-
   Demuxer.prototype.push = function(chunk){
     var c = toBytes(chunk);
-    if (!this.buf.length){
-      this.buf = c;
-    } else {
+    if (!this.buf.length){ this.buf = c; }
+    else {
       var merged = new Uint8Array(this.buf.length + c.length);
       merged.set(this.buf, 0); merged.set(c, this.buf.length);
       this.buf = merged;
     }
     this.parse();
   };
-
   Demuxer.prototype.parse = function(){
     while (true){
       if (!this.codec){
@@ -313,23 +682,19 @@
         continue;
       }
       if (this.buf.length < 12) return;
-      var b = this.buf;
-      var first = b[0];
-      // 最高位为 1 的是「会话包」（视频换分辨率时发），媒体包最高位是 0
+      var b = this.buf, first = b[0];
       if ((first & 0x80) !== 0){
         var w = (b[4] << 24 | b[5] << 16 | b[6] << 8 | b[7]) >>> 0;
         var h = (b[8] << 24 | b[9] << 16 | b[10] << 8 | b[11]) >>> 0;
         this.buf = b.subarray(12);
-        this.onSession && this.onSession(w, h);
+        if (this.onSession) this.onSession(w, h);
         continue;
       }
       var config = (first & 0x40) !== 0;
       var key = (first & 0x20) !== 0;
-      // PTS 占 61 位：首字节低 5 位是高位，后面 7 字节接上，单位微秒
       var ptsBig = (BigInt(first & 0x1f) << 56n)
         | (BigInt(b[1]) << 48n) | (BigInt(b[2]) << 40n) | (BigInt(b[3]) << 32n)
-        | (BigInt(b[4]) << 24n) | (BigInt(b[5]) << 16n) | (BigInt(b[6]) << 8n)
-        | BigInt(b[7]);
+        | (BigInt(b[4]) << 24n) | (BigInt(b[5]) << 16n) | (BigInt(b[6]) << 8n) | BigInt(b[7]);
       var pts = Number(ptsBig);
       var size = (b[8] << 24 | b[9] << 16 | b[10] << 8 | b[11]) >>> 0;
       if (this.buf.length < 12 + size) return;
@@ -340,36 +705,27 @@
     }
   };
 
-  /* ---------------- 视频 ---------------- */
-  var decoder = null;
-  var codecString = "";
-  var videoConfig = null;   // SPS/PPS
-  var lastPts = 0;
+  /* ---- 视频 ---- */
+  var decoder = null, codecString = "", videoConfig = null, lastPts = 0;
 
-  function ensureVideoDecoder(){
+  function ensureDecoder(){
     if (decoder && decoder.state !== "closed") return;
     if (!("VideoDecoder" in window)){
-      showBanner("这个浏览器不支持 WebCodecs，请用 Chrome / Edge 或 Safari 16.4 以上。");
+      logEvent("err", "浏览器不支持 WebCodecs，无法解码画面（需要 Chrome/Edge 或 Safari 16.4+）");
       return;
     }
     decoder = new VideoDecoder({
-      output: function(frame){
-        drawFrame(frame);
-        frame.close();
-      },
+      output: function(frame){ draw(frame); frame.close(); },
       error: function(e){
-        showBanner("视频解码出错：" + (e && e.message ? e.message : e));
-        setStatus("解码失败", "err");
+        logEvent("err", "视频解码错误：" + (e && e.message ? e.message : e));
+        try { decoder.close(); } catch(_){}
+        decoder = null;
       }
     });
     try {
-      decoder.configure({
-        codec: codecString || "avc1.42E01E",
-        avc: { format: "annexb" },
-        optimizeForLatency: true
-      });
+      decoder.configure({ codec: codecString || "avc1.42E01E", avc: { format: "annexb" }, optimizeForLatency: true });
     } catch (e){
-      showBanner("配置视频解码器失败：" + e.message);
+      logEvent("err", "解码器配置失败：" + e.message);
     }
   }
 
@@ -377,117 +733,97 @@
 
   function onVideoConfig(payload){
     videoConfig = payload.slice();
-    // 从 SPS 里拿 profile / constraint / level，拼准确的 codec 字符串
     for (var i = 0; i + 3 < payload.length; i++){
       if (payload[i] === 0 && payload[i+1] === 0 && (payload[i+2] === 1 || (payload[i+2] === 0 && payload[i+3] === 1))){
         var st = payload[i+2] === 1 ? 3 : 4;
-        var type = payload[i + st] & 0x1f;
-        if (type === 7 && payload.length > i + st + 3){
+        if ((payload[i + st] & 0x1f) === 7 && payload.length > i + st + 3){
           var cs = "avc1." + hex2(payload[i+st+1]) + hex2(payload[i+st+2]) + hex2(payload[i+st+3]);
-          if (cs !== codecString){ codecString = cs; if (decoder) { try{decoder.close();}catch(e){} decoder = null; } }
+          if (cs !== codecString){ codecString = cs; if (decoder){ try { decoder.close(); } catch(_){} decoder = null; } }
         }
         break;
       }
     }
-    ensureVideoDecoder();
+    if (codecString) $("inCodec").textContent = codecString.toUpperCase().replace("AVC1.", "H.264 · ");
+    ensureDecoder();
   }
 
   function onVideoFrame(payload, key, pts){
-    ensureVideoDecoder();
+    ensureDecoder();
     if (!decoder || decoder.state !== "configured") return;
-    var data;
+    var data = payload;
     if (key && videoConfig){
-      // 关键帧前把 SPS/PPS 一起送进去，解码器换了分辨率也能自己缓过来
       data = new Uint8Array(videoConfig.length + payload.length);
       data.set(videoConfig, 0);
       data.set(payload, videoConfig.length);
-    } else {
-      data = payload;
     }
     var ts = pts > lastPts ? pts : lastPts + 1000;
     lastPts = ts;
     try {
-      decoder.decode(new EncodedVideoChunk({
-        type: key ? "key" : "delta",
-        timestamp: ts,
-        data: data
-      }));
-    } catch (e){ /* 单帧失败不影响后续 */ }
+      decoder.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: ts, data: data }));
+    } catch (e){}
   }
 
-  function drawFrame(frame){
+  function draw(frame){
     var w = frame.displayWidth, h = frame.displayHeight;
     if (w !== videoW || h !== videoH){
       videoW = w; videoH = h;
       cv.width = w; cv.height = h;
+      $("sbRes").textContent = w + "×" + h;
     }
     ctx.drawImage(frame, 0, 0, w, h);
-    stage.classList.add("connected");
+    $("screenwrap").classList.add("ready");
+    lastVideoAt = Date.now();
     fpsFrames++;
     var t = performance.now();
     if (!lastFpsAt) lastFpsAt = t;
     if (t - lastFpsAt >= 1000){
-      fpsEl.textContent = Math.round(fpsFrames * 1000 / (t - lastFpsAt)) + " fps · " + w + "×" + h;
+      $("sbFps").textContent = Math.round(fpsFrames * 1000 / (t - lastFpsAt));
       fpsFrames = 0; lastFpsAt = t;
     }
   }
 
   var videoDemux = new Demuxer(
     function(codec){
-      if (codec !== "h264"){
-        showBanner("设备用的是 " + codec + " 编码，网页端目前只解 H.264。");
-      }
+      if (codec !== "h264") logEvent("err", "设备视频编码为 " + codec + "，网页端只支持 H.264");
+      else logEvent("", "视频编码 H.264");
     },
-    onVideoConfig,
-    onVideoFrame
+    onVideoConfig, onVideoFrame
   );
   videoDemux.onSession = function(w, h){
-    if (w > 0 && h > 0){ videoW = w; videoH = h; }
+    if (w > 0 && h > 0){ videoW = w; videoH = h; $("sbRes").textContent = w + "×" + h; }
   };
 
-  /* ---------------- 音频（Opus） ---------------- */
-  var audioCtx = null, audioDecoder = null, audioGain = null;
-  var opusHead = null;
-  var nextPlayTime = 0;
-  var audioOn = true;
+  /* ---- 音频 ---- */
+  var audioCtx = null, audioDecoder = null, audioGain = null, opusHead = null;
+  var nextPlayTime = 0, audioOn = true;
 
   function ensureAudio(){
-    if (audioCtx) return;
+    if (audioCtx){ if (audioCtx.state === "suspended") audioCtx.resume(); return; }
     var AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC){
-      showBanner("浏览器不支持 Web Audio，声音无法播放。");
-      return;
-    }
+    if (!AC){ $("sbAudio").textContent = "不支持"; return; }
     audioCtx = new AC({ sampleRate: 48000, latencyHint: "interactive" });
     audioGain = audioCtx.createGain();
-    audioGain.gain.value = 1;
+    audioGain.gain.value = audioOn ? 1 : 0;
     audioGain.connect(audioCtx.destination);
     if (audioCtx.state === "suspended") audioCtx.resume();
   }
 
   function configureAudio(){
-    if (!("AudioDecoder" in window)) return;
-    if (!opusHead){
-      // 还没收到 OpusHead 就先按标准 48k 双声道试一次
-      opusHead = null;
-    }
-    if (audioDecoder && audioDecoder.state !== "closed"){
-      try { audioDecoder.close(); } catch(e){}
-    }
+    if (!("AudioDecoder" in window)){ $("sbAudio").textContent = "不支持"; return; }
+    if (audioDecoder && audioDecoder.state !== "closed"){ try { audioDecoder.close(); } catch(e){} }
     audioDecoder = new AudioDecoder({
       output: playAudio,
-      error: function(e){ /* 偶发解码失败不弹窗，避免刷屏 */ }
+      error: function(){ $("sbAudio").textContent = "解码异常"; }
     });
     var cfg = { codec: "opus", sampleRate: 48000, numberOfChannels: 2 };
     if (opusHead) cfg.description = opusHead;
-    try { audioDecoder.configure(cfg); } catch (e){
-      showBanner("音频配置失败：" + e.message);
-    }
+    try { audioDecoder.configure(cfg); } catch (e){ $("sbAudio").textContent = "配置失败"; }
   }
 
   function onAudioConfig(payload){
     opusHead = payload.slice();
     configureAudio();
+    $("inAcodec").textContent = "Opus · 48kHz";
   }
 
   function onAudioFrame(payload, key, pts){
@@ -495,11 +831,7 @@
     ensureAudio();
     if (!audioDecoder || audioDecoder.state !== "configured") return;
     try {
-      audioDecoder.decode(new EncodedAudioChunk({
-        type: "key",
-        timestamp: pts || 0,
-        data: payload
-      }));
+      audioDecoder.decode(new EncodedAudioChunk({ type: "key", timestamp: pts || 0, data: payload }));
     } catch (e){}
   }
 
@@ -516,12 +848,12 @@
       var src = audioCtx.createBufferSource();
       src.buffer = buf;
       src.connect(audioGain);
-      var now = audioCtx.currentTime;
-      if (nextPlayTime < now + 0.03) nextPlayTime = now + 0.06;
-      // 掉队超过 0.6 秒就丢掉重来，避免越积越多、声音越来越延迟
-      if (nextPlayTime > now + 0.6){ nextPlayTime = now + 0.06; }
+      var t = audioCtx.currentTime;
+      if (nextPlayTime < t + 0.03) nextPlayTime = t + 0.06;
+      if (nextPlayTime > t + 0.6) nextPlayTime = t + 0.06;   // 掉队过多就重新对齐
       src.start(nextPlayTime);
       nextPlayTime += buf.duration;
+      $("sbAudio").textContent = "播放中";
     } catch (e){
     } finally {
       data.close();
@@ -530,16 +862,12 @@
 
   var audioDemux = new Demuxer(
     function(codec){
-      if (codec !== "opus"){
-        showBanner("设备音频编码是 " + codec + "，网页端目前只解 Opus。");
-        audioOn = false;
-      }
+      if (codec !== "opus"){ $("sbAudio").textContent = codec; audioOn = false; }
     },
-    onAudioConfig,
-    onAudioFrame
+    onAudioConfig, onAudioFrame
   );
 
-  /* ---------------- 控制 ---------------- */
+  /* ---- 控制注入 ---- */
   function controlTouch(action, x, y){
     if (!videoW || !videoH) return;
     var b = new DataView(new ArrayBuffer(32));
@@ -568,7 +896,7 @@
     });
   }
 
-  function controlScroll(x, y, hAmount, vAmount){
+  function controlScroll(x, y, h, v){
     if (!videoW || !videoH) return;
     var b = new DataView(new ArrayBuffer(21));
     b.setUint8(0, 3);
@@ -576,18 +904,19 @@
     b.setInt32(5, Math.round(y));
     b.setUint16(9, Math.min(65535, videoW));
     b.setUint16(11, Math.min(65535, videoH));
-    b.setInt16(13, Math.max(-32768, Math.min(32767, hAmount * 160)));
-    b.setInt16(15, Math.max(-32768, Math.min(32767, vAmount * 160)));
+    b.setInt16(13, Math.max(-32768, Math.min(32767, h * 160)));
+    b.setInt16(15, Math.max(-32768, Math.min(32767, v * 160)));
     b.setInt32(17, 0);
     send(CH_CONTROL, new Uint8Array(b.buffer));
   }
 
   var holding = false, lastPos = null;
+
   function toVideo(ev){
-    var rect = cv.getBoundingClientRect();
+    var r = cv.getBoundingClientRect();
     return {
-      x: (ev.clientX - rect.left) * videoW / rect.width,
-      y: (ev.clientY - rect.top) * videoH / rect.height
+      x: (ev.clientX - r.left) * videoW / r.width,
+      y: (ev.clientY - r.top) * videoH / r.height
     };
   }
 
@@ -626,22 +955,22 @@
   }, { passive: false });
 
   window.addEventListener("keydown", function(ev){
-    if (ev.target && ev.target.tagName === "INPUT") return;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    var map = { Escape: 4, Backspace: 67, Home: 3, ArrowDown: 20, ArrowUp: 19,
-                ArrowLeft: 21, ArrowRight: 22, Enter: 66 };
+    if (!session || (ev.target && /INPUT|TEXTAREA/.test(ev.target.tagName))) return;
+    var map = { Escape: 4, Home: 3, Backspace: 67, ArrowDown: 20, ArrowUp: 19, ArrowLeft: 21, ArrowRight: 22, Enter: 66 };
     if (map[ev.key] !== undefined){ controlKey(map[ev.key]); ev.preventDefault(); }
   });
 
-  document.querySelectorAll(".keys button").forEach(function(btn){
-    btn.addEventListener("click", function(){ controlKey(parseInt(btn.dataset.key, 10)); });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-key]"), function(btn){
+    btn.addEventListener("click", function(){ controlKey(parseInt(btn.getAttribute("data-key"), 10)); });
   });
 
-  /* ---------------- 收帧（外层 5 字节信封） ---------------- */
+  /* ---- 收帧（外层 5 字节信封） ---- */
   var rxBuf = new Uint8Array(0);
 
   function onBinary(arrayBuffer){
     var chunk = toBytes(arrayBuffer);
+    if (session) session.bytes += chunk.length;
+    rateBytes += chunk.length;
     if (!rxBuf.length) rxBuf = chunk;
     else {
       var merged = new Uint8Array(rxBuf.length + chunk.length);
@@ -662,328 +991,265 @@
   function onJson(text){
     var msg;
     try { msg = JSON.parse(text); } catch(e){ return; }
-    if (msg.t === "waiting"){ setStatus("等待手机端…", "wait"); }
+    if (msg.t === "waiting"){ setConn("等待设备…", "wait"); }
     else if (msg.t === "ready"){
-      setStatus("已连接 · " + (msg.name || "设备"), "on");
-      clearBanner();
+      setConn("已连接", "on");
+      logEvent("ok", "通道就绪：" + (msg.name || "设备"));
       ensureAudio();
+      $("sbLink").textContent = msg.link || "设备直连";
+      $("inLink").textContent = msg.link || "设备直连";
+      reconnectAttempt = 0;
     }
     else if (msg.t === "peer-gone"){
-      setStatus("设备已断开", "err");
-      stage.classList.remove("connected");
-      showBanner("手机端断开了，重新生成配对码后再连。");
+      setConn("设备已断开", "err");
+      logEvent("err", "手机端关闭了网页控制台");
+      scheduleReconnect();
     }
     else if (msg.t === "timeout"){
-      setStatus("配对超时", "err");
-      showBanner("配对码过期或手机没连上，请重新生成。");
+      setConn("配对超时", "err");
+      logEvent("err", "配对码过期或设备未连上");
     }
   }
 
-  /* ---------------- 连接 ---------------- */
+  /* ================= 会话管理 ================= */
+  var reconnectTimer = null, reconnectAttempt = 0, manualStop = false;
+
+  function setConn(text, kind){
+    var el = $("connPill");
+    el.className = "pill" + (kind ? " " + kind : "");
+    el.innerHTML = "<i></i><span>" + esc(text) + "</span>";
+  }
+
   function resetPipeline(){
     videoDemux = new Demuxer(function(codec){
-      if (codec !== "h264") showBanner("设备用的是 " + codec + " 编码，网页端目前只解 H.264。");
+      if (codec !== "h264") logEvent("err", "视频编码 " + codec + "，只支持 H.264");
     }, onVideoConfig, onVideoFrame);
-    videoDemux.onSession = function(w, h){ if (w > 0 && h > 0){ videoW = w; videoH = h; } };
-
+    videoDemux.onSession = function(w, h){
+      if (w > 0 && h > 0){ videoW = w; videoH = h; $("sbRes").textContent = w + "×" + h; }
+    };
     audioDemux = new Demuxer(function(codec){
-      if (codec !== "opus"){ showBanner("设备音频编码是 " + codec + "，网页端目前只解 Opus。"); audioOn = false; }
+      if (codec !== "opus"){ $("sbAudio").textContent = codec; audioOn = false; }
     }, onAudioConfig, onAudioFrame);
-
     rxBuf = new Uint8Array(0);
     videoW = videoH = 0;
     nextPlayTime = 0;
-    audioOn = true;
+    lastPts = 0;
+    videoConfig = null;
+    lastVideoAt = 0;
     if (decoder && decoder.state !== "closed"){ try { decoder.close(); } catch(e){} }
     decoder = null;
     if (audioDecoder && audioDecoder.state !== "closed"){ try { audioDecoder.close(); } catch(e){} }
     audioDecoder = null;
-    opusHead = null;
+    $("screenwrap").classList.remove("ready");
+    $("sbFps").textContent = "—";
+    $("sbRate").textContent = "—";
+    $("sbAudio").textContent = "—";
   }
 
-  /* ---------------- 账户 ---------------- */
-  var TOKEN_KEY = "demu_web_token";
-  var token = localStorage.getItem(TOKEN_KEY) || "";
-  var onlineDevices = [];
-
-  function gateBanner(text, isError){
-    var el = $("gBanner");
-    if (!text){ el.classList.remove("show"); el.textContent = ""; return; }
-    el.textContent = text;
-    el.style.background = isError ? "rgba(225,29,72,.10)" : "rgba(47,107,255,.09)";
-    el.style.color = isError ? "#9f1239" : "#1d4ed8";
-    el.classList.add("show");
+  function wsUrl(){
+    var proto = location.protocol === "https:" ? "wss:" : "ws:";
+    if (current && current.code) return proto + "//" + location.host + "/ws?role=client&code=" + encodeURIComponent(current.code);
+    return proto + "//" + location.host + "/ws?role=client&device=" + encodeURIComponent(current.device_id) +
+      "&token=" + encodeURIComponent(token);
   }
 
-  function apiCall(path, options){
-    options = options || {};
-    var headers = options.headers || {};
-    if (token) headers["Authorization"] = "Bearer " + token;
-    if (options.body) headers["Content-Type"] = "application/json";
-    return fetch(path, {
-      method: options.method || "GET",
-      headers: headers,
-      body: options.body ? JSON.stringify(options.body) : undefined
-    }).then(function(res){
-      return res.text().then(function(text){
-        var json = {};
-        try { json = JSON.parse(text || "{}"); } catch(e){}
-        if (!res.ok) throw new Error(json.detail || json.message || ("HTTP " + res.status));
-        return json;
-      });
-    });
-  }
-
-  function pickToken(json){
-    if (json.token) return json.token;
-    if (json.access_token) return json.access_token;
-    var d = json.data || json.user;
-    if (d && d.token) return d.token;
-    if (d && d.access_token) return d.access_token;
-    return "";
-  }
-
-  /* 登录门 → 控制台 */
-  function enterConsole(){
-    document.body.classList.add("entered");
-    $("cardAccount").style.display = "block";
-    $("btnRefresh").disabled = false;
-    $("devHint").textContent = "点设备就能连上，同一时间连一台。";
-    renderDevices();
-  }
-
-  function leaveConsole(){
-    document.body.classList.remove("entered");
-    $("cardAccount").style.display = "none";
-    $("devList").innerHTML = "";
-    $("btnRefresh").disabled = true;
-    disconnect(true);
-  }
-
-  function fillProfile(me){
-    var name = (me && (me.nickname || me.username)) || "已登录";
-    $("whoName").textContent = name;
-    $("whoSub").textContent = (me && me.email) || "";
-    $("whoAvatar").textContent = name.trim().charAt(0).toUpperCase() || "D";
-  }
-
-  function login(){
-    var user = ($("gUser").value || "").trim();
-    var pass = $("gPass").value || "";
-    if (!user || !pass){ gateBanner("请输入账号和密码", true); return; }
-    $("gLogin").disabled = true;
-    $("gLogin").textContent = "登录中…";
-    gateBanner("正在登录…");
-    apiCall("/acct/api/auth/login", { method: "POST", body: { identifier: user, password: pass } })
-      .then(function(json){
-        var t = pickToken(json);
-        if (!t) throw new Error("登录成功但没返回 token");
-        token = t;
-        localStorage.setItem(TOKEN_KEY, t);
-        $("gPass").value = "";
-        gateBanner("");
-        return bootstrap();
-      })
-      .catch(function(err){ gateBanner(err.message || "登录失败", true); })
-      .finally(function(){
-        $("gLogin").disabled = false;
-        $("gLogin").textContent = "登录";
-      });
-  }
-
-  function logout(){
-    token = "";
-    localStorage.removeItem(TOKEN_KEY);
-    onlineDevices = [];
-    leaveConsole();
-    $("gUser").value = "";
-    $("gPass").value = "";
-    gateBanner("");
-  }
-
-  /* 已登录时拉一次账户 + 设备，成功才放行到控制台 */
-  function bootstrap(){
-    return apiCall("/acct/api/auth/me").then(function(json){
-      fillProfile(json.data || json.user || json);
-      enterConsole();
-    }).then(function(){
-      return loadDevices();
-    }).catch(function(err){
-      onlineDevices = [];
-      if (/401|Unauthorized|登录|凭证|token/i.test(err.message || "")){
-        token = "";
-        localStorage.removeItem(TOKEN_KEY);
-        throw new Error("登录状态已失效，请重新登录");
-      }
-      throw err;
-    });
-  }
-
-  /* 账户里登记的所有设备都列出来，在线的标绿，离线的置灰。
-     以前只显示在线设备，用户会以为设备丢了。 */
-  function loadDevices(){
-    if (!token) return Promise.resolve();
-    return Promise.all([
-      apiCall("/api/online").catch(function(){ return { devices: [] }; }),
-      apiCall("/acct/api/devices").catch(function(){ return { devices: [] }; })
-    ]).then(function(res){
-      var online = res[0].devices || [];
-      var all = res[1].devices || res[1].data || [];
-      var byId = {};
-      online.forEach(function(d){ byId[d.device_id] = d; });
-      var merged = [];
-      var seen = {};
-      all.forEach(function(d){
-        var id = d.device_id || d.id;
-        if (!id || seen[id]) return;
-        seen[id] = 1;
-        var live = byId[id];
-        merged.push({
-          device_id: id,
-          name: d.name || id,
-          online: !!live,
-          busy: !!(live && live.busy)
-        });
-      });
-      // 在线但不在账户列表里的（比如刚上线还没同步），也补进来
-      online.forEach(function(d){
-        if (!seen[d.device_id]){
-          seen[d.device_id] = 1;
-          merged.push({ device_id: d.device_id, name: d.name || d.device_id, online: true, busy: !!d.busy });
-        }
-      });
-      onlineDevices = merged;
-      renderDevices();
-    }).catch(function(){});
-  }
-
-  function renderDevices(){
-    var box = $("devList");
-    if (!box) return;
-    box.innerHTML = "";
-    if (!token){ box.innerHTML = '<div class="dev-item empty">登录后显示</div>'; return; }
-    if (!onlineDevices.length){
-      box.innerHTML = '<div class="dev-item empty">这个账号下还没有设备</div>';
-      return;
-    }
-    onlineDevices.sort(function(a, b){
-      if (a.online !== b.online) return a.online ? -1 : 1;
-      return (a.name || "").localeCompare(b.name || "");
-    });
-    onlineDevices.forEach(function(dev){
-      var row = document.createElement("div");
-      row.className = "dev-item" + (dev.online ? "" : " off");
-      var nm = document.createElement("span");
-      nm.className = "nm";
-      nm.textContent = dev.name || dev.device_id;
-      var st = document.createElement("span");
-      st.className = "st" + (dev.online ? (dev.busy ? " busy" : "") : " off");
-      st.textContent = !dev.online ? "离线" : (dev.busy ? "占用中" : "在线");
-      var btn = document.createElement("button");
-      if (dev.online){
-        btn.textContent = "连接";
-        btn.addEventListener("click", function(){ connectDevice(dev.device_id); });
-      } else {
-        btn.textContent = "未上线";
-        btn.disabled = true;
-      }
-      row.appendChild(nm); row.appendChild(st); row.appendChild(btn);
-      box.appendChild(row);
-    });
-  }
-
-  /* ---------------- 建立连接 ---------------- */
-  function startStream(url, failHint){
-    if (ws){ try { ws.close(); } catch(e){} ws = null; }
+  function connect(){
+    if (!current) return;
+    manualStop = false;
+    stopSession(true);
     resetPipeline();
-    ensureAudio();
-    setStatus("连接中…", "wait");
-    ws = new WebSocket(url);
+    setConn("连接中…", "wait");
+    $("splash").innerHTML = "<div><b>等待画面</b>正在和设备建立通道…</div>";
+    $("btnHangup").disabled = false;
+    $("btnReconnect").style.display = "none";
+    logEvent("", "开始连接 " + current.name);
+
+    var ws = new WebSocket(wsUrl());
     ws.binaryType = "arraybuffer";
+    session = { ws: ws, deviceId: current.device_id, startedAt: Date.now(), bytes: 0 };
+    rateAt = Date.now(); rateBytes = 0;
 
     ws.onopen = function(){
-      setStatus("等待手机端…", "wait");
-      $("btnHangup").disabled = false;
-      $("btnAudio").disabled = false;
+      setConn("握手中…", "wait");
+      ensureAudio();
+      logEvent("", "WebSocket 已建立，等待设备响应");
     };
     ws.onmessage = function(ev){
       if (typeof ev.data === "string") onJson(ev.data);
       else onBinary(ev.data);
     };
     ws.onclose = function(){
-      if (statusText.textContent.indexOf("设备已断开") < 0) setStatus("已断开", "");
+      if (!session || session.ws !== ws) return;
+      session = null;
       $("btnHangup").disabled = true;
-      stage.classList.remove("connected");
+      $("screenwrap").classList.remove("ready");
+      setConn("已断开", manualStop ? "" : "err");
+      if (!manualStop){
+        logEvent("warn", "连接已关闭，准备重连");
+        scheduleReconnect();
+      }
     };
-    ws.onerror = function(){
-      showBanner(failHint || "连不上服务器，检查网络。");
-      setStatus("连接失败", "err");
-    };
+    ws.onerror = function(){ setConn("连接异常", "err"); };
   }
 
-  function connectDevice(deviceId){
-    if (!token){ gateBanner("请先登录", true); leaveConsole(); return; }
-    clearBanner();
-    var proto = location.protocol === "https:" ? "wss:" : "ws:";
-    var url = proto + "//" + location.host + "/ws?role=client&device=" +
-      encodeURIComponent(deviceId) + "&token=" + encodeURIComponent(token);
-    startStream(url, "连不上这台设备，可能它刚断开。");
-    setTimeout(loadDevices, 1500);
+  function scheduleReconnect(){
+    if (manualStop || !current) return;
+    if (reconnectAttempt >= 3){
+      setConn("重连失败", "err");
+      $("btnReconnect").style.display = "";
+      logEvent("err", "重连失败，请手动点「重新连接」");
+      return;
+    }
+    var delay = [1000, 3000, 6000][reconnectAttempt] || 6000;
+    reconnectAttempt++;
+    setConn("重连中 " + reconnectAttempt + "/3", "wait");
+    logEvent("warn", "第 " + reconnectAttempt + " 次重连，等待 " + Math.round(delay / 1000) + " 秒");
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(function(){ connect(); }, delay);
   }
 
-  function connectWithCode(rawCode){
-    var code = (rawCode || "").trim();
-    if (!/^[0-9]{6}$/.test(code)){ showBanner("配对码是 6 位数字。"); return; }
-    clearBanner();
-    var proto = location.protocol === "https:" ? "wss:" : "ws:";
-    startStream(proto + "//" + location.host + "/ws?role=client&code=" + encodeURIComponent(code),
-                "连不上服务器，检查网络或配对码。");
+  function stopSession(silent){
+    manualStop = true;
+    clearTimeout(reconnectTimer);
+    if (session){
+      var s = session;
+      session = null;
+      try { s.ws.close(); } catch(e){}
+    }
+    if (!silent){
+      $("btnHangup").disabled = true;
+      $("screenwrap").classList.remove("ready");
+      setConn("未连接", "");
+      logEvent("", "已断开连接");
+    }
   }
 
-  function disconnect(silent){
-    if (ws){ try { ws.close(); } catch(e){} ws = null; }
-    if (decoder && decoder.state !== "closed"){ try { decoder.close(); } catch(e){} decoder = null; }
-    if (audioDecoder && audioDecoder.state !== "closed"){ try { audioDecoder.close(); } catch(e){} audioDecoder = null; }
-    $("btnHangup").disabled = true;
-    stage.classList.remove("connected");
-    if (!silent) setStatus("未连接", "");
+  /* 每 3 秒刷一次：码率、时长、流量、卡顿检测 */
+  setInterval(function(){
+    if (session){
+      var dt = Date.now() - rateAt;
+      if (dt >= 1000){
+        var kbps = Math.round(rateBytes * 8 / dt / 1000);
+        $("sbRate").textContent = kbps >= 1000 ? (kbps / 1000).toFixed(1) + " Mbps" : (kbps > 0 ? kbps + " kbps" : "—");
+        rateBytes = 0; rateAt = Date.now();
+      }
+      $("stUptime").textContent = fmtDur(Date.now() - session.startedAt);
+      $("stBytes").innerHTML = fmtBytes(session.bytes);
+      $("inBytes").textContent = fmtBytes(session.bytes);
+      if (lastVideoAt && Date.now() - lastVideoAt > 6000 && reconnectAttempt < 3 && !manualStop){
+        logEvent("warn", "超过 6 秒没有新画面，主动重连");
+        lastVideoAt = Date.now();
+        connect();
+      }
+    }
+    if (token) refreshDevices();
+  }, 3000);
+
+  /* ================= 视图切换 ================= */
+  function showView(name){
+    Array.prototype.forEach.call(document.querySelectorAll(".view"), function(v){ v.classList.remove("on"); });
+    var c = document.querySelector(".content");
+    if (c) c.scrollTop = 0;
+    $("view-" + name).classList.add("on");
+    Array.prototype.forEach.call(document.querySelectorAll(".nav a"), function(a){
+      a.classList.toggle("active", a.getAttribute("data-view") === name);
+    });
+    $("crumb").innerHTML = name === "device"
+      ? "<b>" + esc(current ? current.name : "设备") + "</b>"
+      : name === "settings" ? "<b>设置</b>"
+      : name === "devices" ? "<b>设备</b>" : "<b>概览</b>";
+    if (name === "device") {
+      Array.prototype.forEach.call(document.querySelectorAll(".nav a"), function(a){
+        a.classList.toggle("active", a.getAttribute("data-view") === "devices");
+      });
+    }
   }
 
-  $("btnConnect").addEventListener("click", function(){ connectWithCode($("code").value); });
-  $("btnHangup").addEventListener("click", function(){ disconnect(false); });
-  $("code").addEventListener("keydown", function(ev){ if (ev.key === "Enter") connectWithCode($("code").value); });
-  $("gLogin").addEventListener("click", login);
-  $("gPass").addEventListener("keydown", function(ev){ if (ev.key === "Enter") login(); });
-  $("gUser").addEventListener("keydown", function(ev){ if (ev.key === "Enter") $("gPass").focus(); });
+  function openDevice(id){
+    var d = devices.filter(function(x){ return x.device_id === id; })[0];
+    if (!d) return;
+    current = d;
+    reconnectAttempt = 0;
+    $("dvName").textContent = d.name;
+    $("dvSub").textContent = d.device_id;
+    $("inName").textContent = d.name;
+    $("inId").textContent = d.device_id;
+    $("inStart").textContent = now();
+    showView("device");
+    connect();
+  }
+
+  /* ================= 事件绑定 ================= */
+  $("lgGo").addEventListener("click", doLogin);
+  $("lgPass").addEventListener("keydown", function(e){ if (e.key === "Enter") doLogin(); });
+  $("lgUser").addEventListener("keydown", function(e){ if (e.key === "Enter") $("lgPass").focus(); });
+  $("lgPairToggle").addEventListener("click", function(){ $("lgPairBox").classList.toggle("on"); });
+  $("lgPairGo").addEventListener("click", function(){
+    var code = ($("lgCode").value || "").trim();
+    if (!/^[0-9]{6}$/.test(code)){ note("配对码是 6 位数字"); return; }
+    note("");
+    $("login").style.display = "none";
+    $("app").classList.add("on");
+    current = { device_id: "pair-" + code, name: "配对设备 " + code, online: true, code: code };
+    $("dvName").textContent = current.name;
+    $("dvSub").textContent = "配对码连接";
+    showView("device");
+    connect();
+  });
   $("btnLogout").addEventListener("click", logout);
-  $("btnRefresh").addEventListener("click", function(){ loadDevices(); });
-  $("gPairToggle").addEventListener("click", function(){ $("gPairBox").classList.toggle("show"); });
-  $("gPairGo").addEventListener("click", function(){
-    var code = ($("gCode").value || "").trim();
-    if (!/^[0-9]{6}$/.test(code)){ gateBanner("配对码是 6 位数字", true); return; }
-    gateBanner("");
-    document.body.classList.add("entered");
-    connectWithCode(code);
+  $("btnRefresh2").addEventListener("click", function(){
+    refreshDevices().then(function(){ toast("设备列表已刷新", "ok"); });
+  });
+  $("btnRefresh").addEventListener("click", function(){
+    refreshDevices().then(function(){ toast("设备列表已刷新", "ok"); });
+  });
+  $("btnClearLog").addEventListener("click", function(){ events = []; renderEvents(); });
+
+  Array.prototype.forEach.call(document.querySelectorAll(".nav a"), function(a){
+    a.addEventListener("click", function(ev){
+      ev.preventDefault();
+      showView(a.getAttribute("data-view"));
+    });
   });
 
-  setInterval(function(){ if (token) loadDevices(); }, 8000);
+  Array.prototype.forEach.call(document.querySelectorAll(".sidetabs button"), function(b){
+    b.addEventListener("click", function(){
+      Array.prototype.forEach.call(document.querySelectorAll(".sidetabs button"), function(x){ x.classList.remove("on"); });
+      Array.prototype.forEach.call(document.querySelectorAll(".sidepane"), function(x){ x.classList.remove("on"); });
+      b.classList.add("on");
+      $("pane-" + b.getAttribute("data-tab")).classList.add("on");
+    });
+  });
 
-  // 有存下来的 token 就直接试着进；失败退回登录门
+  $("btnHangup").addEventListener("click", function(){
+    stopSession(false);
+    reconnectAttempt = 3;
+    $("btnReconnect").style.display = "";
+  });
+  $("btnReconnect").addEventListener("click", function(){
+    reconnectAttempt = 0;
+    connect();
+  });
+  $("btnAudio").addEventListener("click", function(){
+    audioOn = !audioOn;
+    ensureAudio();
+    if (audioGain) audioGain.gain.value = audioOn ? 1 : 0;
+    this.textContent = audioOn ? "静音" : "取消静音";
+  });
+  $("btnFull").addEventListener("click", function(){
+    var el = $("screenwrap");
+    if (!document.fullscreenElement){
+      (el.requestFullscreen || el.webkitRequestFullscreen || function(){}).call(el);
+    } else {
+      document.exitFullscreen();
+    }
+  });
+
+  /* ================= 启动 ================= */
+  setConn("未连接", "");
+  renderEvents();
   if (token){
-    gateBanner("正在进入…");
-    bootstrap().then(function(){ gateBanner(""); })
-      .catch(function(err){ gateBanner(err.message || "请重新登录", true); leaveConsole(); });
-  }
-
-  var m = /[?&]code=(\d{6})/.exec(location.search || "");
-  if (m){
-    $("code").value = m[1];
-    document.body.classList.add("entered");
-    connectWithCode(m[1]);
-  }
-
-  if (!("VideoDecoder" in window)){
-    showBanner("当前浏览器不支持 WebCodecs，画面将无法解码。请用 Chrome / Edge 或 Safari 16.4 以上。");
+    boot().catch(function(err){ note(err.message || "登录状态已失效，请重新登录"); });
   }
 })();
 </script>
