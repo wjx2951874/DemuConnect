@@ -1,0 +1,350 @@
+package com.handemu.connect.web
+
+import android.content.Context
+import android.os.Build
+import com.handemu.connect.DLog
+import com.handemu.connect.privilege.PrivilegeManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.LocalSocket
+import java.net.LocalSocketAddress
+import java.util.concurrent.TimeUnit
+
+/**
+ * 网页控制台：手机端负责采集，浏览器负责显示与操作。
+ *
+ * 拓扑：
+ *   手机 ──wss──> web.handemu.com（只配对、只转发） <──wss── 浏览器
+ *
+ * 一帧 = [1 字节通道][4 字节大端长度][payload]
+ *   0 JSON / 1 视频 / 2 音频（预留）/ 3 控制（scrcpy 原始控制包）
+ *
+ * scrcpy 服务端以 tunnel_forward=true 起，自己监听抽象命名空间
+ * `scrcpy_<scid>`，必须按 video → control 的顺序去连，否则它会卡在 accept。
+ */
+class WebConsole(
+    private val context: Context,
+    private val privilege: PrivilegeManager,
+) {
+    data class UiState(
+        val running: Boolean = false,
+        val code: String = "",
+        val message: String = "未开启",
+        val viewers: Int = 0,
+        val videoBytes: Long = 0,
+    )
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val _state = MutableStateFlow(UiState())
+    val state: StateFlow<UiState> = _state.asStateFlow()
+
+    private val http = OkHttpClient.Builder()
+        .pingInterval(20, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .build()
+
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var process: Process? = null
+    @Volatile private var videoLocal: LocalSocket? = null
+    @Volatile private var controlLocal: LocalSocket? = null
+    @Volatile private var sessionActive = false
+    private val scid = (System.nanoTime() and 0x7fffffff).toInt()
+
+    fun start() {
+        if (_state.value.running) return
+        _state.update { it.copy(running = true, code = "", message = "正在申请配对码…", viewers = 0) }
+        scope.launch { requestCode() }
+    }
+
+    fun stop() {
+        sessionActive = false
+        runCatching { socket?.close(1000, "bye") }
+        socket = null
+        teardown()
+        _state.update { UiState(message = "已停止") }
+    }
+
+    // ---------------------------------------------------------------- 申请配对码
+
+    private suspend fun requestCode() {
+        try {
+            val body = JSONObject()
+                .put("name", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                .toString()
+                .toRequestBody("application/json".toMediaType())
+            val request = Request.Builder().url("$BASE/api/session").post(body).build()
+            val text = http.newCall(request).execute().use { response: Response ->
+                if (!response.isSuccessful) error("HTTP ${response.code}")
+                response.body?.string().orEmpty()
+            }
+            val json = JSONObject(text)
+            val code = json.optString("code")
+            val token = json.optString("token")
+            if (code.isBlank() || token.isBlank()) error("服务器没有返回配对码")
+            _state.update { it.copy(code = code, message = "等待浏览器连接…") }
+            openSocket(code, token)
+        } catch (t: Throwable) {
+            DLog.i(context, "web console code failed: ${t.message}")
+            _state.update { it.copy(running = false, message = "申请配对码失败：${t.message?.take(80)}") }
+        }
+    }
+
+    private fun openSocket(code: String, token: String) {
+        val url = "$BASE_WS/ws?role=device&code=$code&token=$token".replace("https://", "wss://")
+            .replace("http://", "ws://")
+        val request = Request.Builder().url(url).build()
+        socket = http.newWebSocket(request, object : WebSocketListener() {
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val type = runCatching { JSONObject(text).optString("t") }.getOrDefault("")
+                when (type) {
+                    "ready" -> startSession()
+                    "peer-gone" -> {
+                        teardown()
+                        _state.update { it.copy(viewers = 0, message = "浏览器已断开，等待重新连接…") }
+                    }
+                }
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+                onBinary(bytes.toByteArray())
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                DLog.i(context, "web console ws failed: ${t.message}")
+                _state.update { it.copy(running = false, message = "连接服务器失败：${t.message?.take(60)}") }
+                teardown()
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                teardown()
+                _state.update { UiState(message = "已停止") }
+            }
+        })
+    }
+
+    // ---------------------------------------------------------------- 起 scrcpy
+
+    private fun startSession() {
+        if (sessionActive) return
+        sessionActive = true
+        _state.update { it.copy(viewers = 1, message = "浏览器已接入，正在启动屏幕服务…") }
+        scope.launch {
+            try {
+                val ready = privilege.awaitReady()
+                if (!ready.ok) error("没有提权通道：${ready.output.take(80)}")
+                deployServer()
+                launchServer()
+                connectStreams()
+                _state.update { it.copy(message = "正在传输画面") }
+            } catch (t: Throwable) {
+                DLog.i(context, "web console session failed: ${t.message}")
+                _state.update { it.copy(message = "启动失败：${t.message?.take(90)}", viewers = 0) }
+                teardown()
+                sessionActive = false
+            }
+        }
+    }
+
+    private suspend fun deployServer() {
+        val directory = "/data/local/tmp/demu"
+        val path = "$directory/scrcpy-server-v$SERVER_VERSION.jar"
+        val check = privilege.exec("mkdir -p '$directory' && sha256sum '$path'", 10_000)
+        if (check.ok && check.output.startsWith(SERVER_SHA)) return
+        _state.update { it.copy(message = "首次使用：正在部署屏幕服务…") }
+        val asset = context.assets.open(ASSET_PATH).use { it.readBytes() }
+        val deploy = privilege.openProcess("mkdir -p '$directory' && cat > '$path' && chmod 644 '$path'")
+        val proc = deploy.process
+        val stderr = ByteArrayOutputStream()
+        Thread { runCatching { proc.errorStream.copyTo(stderr) } }.apply { isDaemon = true; start() }
+        proc.outputStream.use { it.write(asset); it.flush() }
+        if (!proc.waitFor(30, TimeUnit.SECONDS) || proc.exitValue() != 0) {
+            proc.destroy()
+            error("部署屏幕服务失败：${stderr.toString().take(120)}")
+        }
+        val verify = privilege.exec("sha256sum '$path'", 10_000)
+        if (!verify.ok || !verify.output.startsWith(SERVER_SHA)) error("屏幕服务校验失败")
+    }
+
+    private suspend fun launchServer() {
+        val tag = String.format("%08x", scid)
+        val path = "/data/local/tmp/demu/scrcpy-server-v$SERVER_VERSION.jar"
+        // 与手机端互联保持一致：KernelSU 的 uid=0 在受限域里注入会被拒，需要切 shell 域。
+        val identity = privilege.exec("id", 5_000)
+        var runner = ""
+        if (identity.ok && identity.output.contains("uid=0") && identity.output.contains(":ksu:")) {
+            val probe = privilege.exec("runcon u:r:shell:s0 id", 5_000)
+            if (probe.ok && probe.output.contains("u:r:shell:s0")) runner = "runcon u:r:shell:s0 env "
+        }
+        val command = runner + "CLASSPATH='$path' app_process -Djava.io.tmpdir=/data/local/tmp / " +
+            "com.genymobile.scrcpy.Server $SERVER_VERSION scid=$tag log_level=warn " +
+            "max_size=0 video_bit_rate=8000000 max_fps=60 audio=false " +
+            "control=true tunnel_forward=true cleanup=false power_on=true stay_awake=false " +
+            "clipboard_autosync=false 2>&1"
+        DLog.i(context, "web console scrcpy start scid=$tag")
+        process = privilege.openProcess(command).process
+
+        // 服务端输出必须读掉，否则缓冲区满了会把它卡死。
+        val proc = process
+        Thread {
+            runCatching {
+                proc?.inputStream?.bufferedReader()?.useLines { lines ->
+                    lines.forEach { line -> DLog.i(context, "web scrcpy: $line") }
+                }
+            }
+        }.apply { isDaemon = true; name = "demu-web-scrcpy-log"; start() }
+    }
+
+    private fun connectStreams() {
+        val video = connectLocal(scid)
+        videoLocal = video
+        val control = connectLocal(scid)
+        controlLocal = control
+        pumpVideo(video)
+        pumpControl(control)
+    }
+
+    private fun connectLocal(sid: Int): LocalSocket {
+        var last: Throwable? = null
+        repeat(40) {
+            val local = LocalSocket()
+            try {
+                local.connect(
+                    LocalSocketAddress("scrcpy_${String.format("%08x", sid)}", LocalSocketAddress.Namespace.ABSTRACT)
+                )
+                return local
+            } catch (t: Throwable) {
+                last = t
+                runCatching { local.close() }
+                Thread.sleep(150)
+            }
+        }
+        throw IllegalStateException("连不上屏幕服务：${last?.message ?: "超时"}")
+    }
+
+    private val sentBytes = java.util.concurrent.atomic.AtomicLong(0)
+
+    private fun pumpVideo(local: LocalSocket) {
+        Thread {
+            val buffer = ByteArray(64 * 1024)
+            try {
+                local.inputStream.use { input ->
+                    while (sessionActive) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        if (count == 0) continue
+                        if (!sendFrame(CH_VIDEO, buffer, count)) break
+                        sentBytes.addAndGet(count.toLong())
+                    }
+                }
+            } catch (t: Throwable) {
+                DLog.i(context, "web video pump end: ${t.message}")
+            } finally {
+                if (sessionActive) {
+                    _state.update { it.copy(message = "画面传输中断，正在重连…") }
+                    teardown()
+                    sessionActive = false
+                }
+            }
+        }.apply { isDaemon = true; name = "demu-web-video"; start() }
+    }
+
+    private fun pumpControl(local: LocalSocket) {
+        Thread {
+            try {
+                local.outputStream.use { output ->
+                    // 控制字节由 WebSocket 回调线程直接写，这里只保证流不被回收。
+                    while (sessionActive) Thread.sleep(400)
+                }
+            } catch (_: Throwable) {
+            }
+        }.apply { isDaemon = true; name = "demu-web-control-hold"; start() }
+    }
+
+    /** 浏览器发来的控制包：原样写进 scrcpy 的控制 socket。 */
+    private fun inject(bytes: ByteArray) {
+        val out = controlLocal?.outputStream ?: return
+        try {
+            synchronized(this) {
+                out.write(bytes)
+                out.flush()
+            }
+        } catch (t: Throwable) {
+            DLog.i(context, "web inject failed: ${t.message}")
+        }
+    }
+
+    // ---------------------------------------------------------------- 发送
+
+    private fun sendFrame(channel: Int, data: ByteArray, length: Int): Boolean {
+        val webSocket = socket ?: return false
+        val payload = ByteArray(5 + length)
+        payload[0] = channel.toByte()
+        payload[1] = ((length ushr 24) and 0xFF).toByte()
+        payload[2] = ((length ushr 16) and 0xFF).toByte()
+        payload[3] = ((length ushr 8) and 0xFF).toByte()
+        payload[4] = (length and 0xFF).toByte()
+        System.arraycopy(data, 0, payload, 5, length)
+        return webSocket.send(okio.ByteString.of(payload))
+    }
+
+    private fun sendJson(json: JSONObject) {
+        socket?.send(json.toString())
+    }
+
+    // ---------------------------------------------------------------- 收包
+
+    private fun onBinary(bytes: ByteArray) {
+        var offset = 0
+        while (offset + 5 <= bytes.size) {
+            val channel = bytes[offset].toInt() and 0xFF
+            val length = ((bytes[offset + 1].toInt() and 0xFF) shl 24) or
+                ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
+                ((bytes[offset + 3].toInt() and 0xFF) shl 8) or
+                (bytes[offset + 4].toInt() and 0xFF)
+            if (length < 0 || offset + 5 + length > bytes.size) return
+            if (channel == CH_CONTROL) {
+                inject(bytes.copyOfRange(offset + 5, offset + 5 + length))
+            }
+            offset += 5 + length
+        }
+    }
+
+    private fun teardown() {
+        runCatching { videoLocal?.close() }
+        runCatching { controlLocal?.close() }
+        videoLocal = null
+        controlLocal = null
+        runCatching { process?.destroy() }
+        process = null
+        sentBytes.set(0)
+    }
+
+    companion object {
+        /** 桥接服务地址：与 Caddy 上的站点保持一致。 */
+        const val BASE = "https://console.handemu.com"
+        const val BASE_WS = "https://console.handemu.com"
+        const val SERVER_VERSION = "5.0.1"
+        const val ASSET_PATH = "screen/scrcpy-server-v5.0.1.jar"
+        const val SERVER_SHA = "6a5cd88880875eabc1d10f931893b53fcad34d6ca0f18e27c2ce4bf3bdd4c8bb"
+        const val CH_JSON = 0
+        const val CH_VIDEO = 1
+        const val CH_AUDIO = 2
+        const val CH_CONTROL = 3
+    }
+}
