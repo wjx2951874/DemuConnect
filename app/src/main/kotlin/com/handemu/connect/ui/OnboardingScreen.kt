@@ -726,7 +726,7 @@ private fun WelcomePage(onContinue: () -> Unit) {
         verticalArrangement = Arrangement.Center,
     ) {
         Image(
-            painter = painterResource(R.mipmap.ic_launcher),
+            painter = painterResource(R.drawable.app_icon),
             contentDescription = null,
             modifier = Modifier
                 .size(108.dp)
