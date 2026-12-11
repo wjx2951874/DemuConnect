@@ -35,6 +35,9 @@ class AppUiState(
     val localId: String,
 ) {
     var page by mutableStateOf(0)
+    /** 流转页的页签：0 文件，1 消息。 */
+    var flowTab by mutableStateOf(0)
+
     var revision by mutableStateOf(0)
         private set
 

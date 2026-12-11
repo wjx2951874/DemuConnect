@@ -56,7 +56,7 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-private val PageTitles = listOf("设备", "传输", "账户", "设置", "控制", "消息")
+private val PageTitles = listOf("设备", "流转", "账户", "设置", "控制", "消息")
 
 @Composable
 fun App(state: AppUiState) {
@@ -91,7 +91,7 @@ fun App(state: AppUiState) {
                 selected = state.page == 1,
                 onClick = { state.page = 1 },
                 icon = MiuixIcons.Symbol.Send.toImageVector(),
-                label = "传输",
+                label = "流转",
             )
             // 控制页只在有会话时出现：没连设备时不占导航位。
             if (state.screen != null) {
@@ -108,12 +108,6 @@ fun App(state: AppUiState) {
                 icon = MiuixIcons.Symbol.AppSettings.toImageVector(),
                 label = "设置",
             )
-            NavigationRailItem(
-                selected = state.page == 5,
-                onClick = { state.page = 5 },
-                icon = MiuixIcons.Symbol.Send.toImageVector(),
-                label = "消息",
-            )
             // 给底部账户卡留出位置，避免被压在最后一项上
             Spacer(Modifier.height(66.dp))
         }
@@ -128,7 +122,7 @@ fun App(state: AppUiState) {
                     largeTitle = PageTitles[state.page],
                     subtitle = when (state.page) {
                         0 -> "已连接 ${state.onlineCount} 台设备"
-                        1 -> "局域网直连，走你的 Wi-Fi"
+                        1 -> "文件与消息，一个地方看"
                         2 -> "设备跟账号走，换电脑不用重配"
                         4 -> state.screenPeerName.ifBlank { "远程控制" }
                         5 -> "短信与通知，端到端加密"
@@ -172,25 +166,14 @@ fun App(state: AppUiState) {
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         when (state.page) {
-                            1 -> transfersPage(state)
+                            1 -> flowPage(state)
                             2 -> accountPage(state)
-                            5 -> messagesPage(state)
                             else -> settingsPage(state)
                         }
                     }
                     }
                 }
             }
-        }
-
-        // 右区：控制页独占的第三栏，和左导航、中间画面并列。
-        state.screen?.takeIf { state.page == 4 }?.let { session ->
-            ControlSidebarRail(
-                state = state,
-                peerId = session.peerId,
-                peerName = session.peerName,
-                modifier = Modifier.width(340.dp).fillMaxHeight(),
-            )
         }
 
         // 第三栏：控制页专属。离开控制页这块就消失，不占别的页面的位置。
@@ -441,6 +424,43 @@ internal fun EmptyCard(title: String, summary: String) {
 }
 
 // ---------------- 传输页 ----------------
+
+/**
+ * 流转页：文件和消息本来就都是「内容从一端流到另一端」，
+ * 分两个导航项等于让用户在两套一模一样的空状态之间来回切。这里合成一个页，顶部切页签。
+ */
+private fun androidx.compose.foundation.lazy.LazyListScope.flowPage(state: AppUiState) {
+    item { FlowTabs(state) }
+    if (state.flowTab == 0) transfersPage(state) else messagesPage(state)
+}
+
+@Composable
+private fun FlowTabs(state: AppUiState) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 2.dp)) {
+        FlowTab("文件", state.flowTab == 0) { state.flowTab = 0 }
+        FlowTab("消息", state.flowTab == 1) { state.flowTab = 1 }
+    }
+}
+
+@Composable
+private fun FlowTab(text: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(
+                if (selected) MiuixTheme.colorScheme.primary
+                else MiuixTheme.colorScheme.secondaryContainer,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+    ) {
+        Text(
+            text,
+            style = MiuixTheme.textStyles.footnote1,
+            color = if (selected) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSurface,
+        )
+    }
+}
 
 private fun androidx.compose.foundation.lazy.LazyListScope.transfersPage(state: AppUiState) {
     item { DropZoneCard() }
