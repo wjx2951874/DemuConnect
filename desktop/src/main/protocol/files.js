@@ -57,7 +57,10 @@ class FileHub extends EventEmitter {
 
   async _sendOne (peerId, filePath) {
     const stat = await fsp.stat(filePath)
-    if (!stat.isFile()) throw new Error('不是文件')
+    if (!stat.isFile()) {
+      this.emit('rejected', { name: path.basename(filePath), reason: '暂时只支持发送单个文件，不支持文件夹' })
+      throw new Error('不支持发送文件夹')
+    }
     const id = crypto.randomUUID()
     const name = path.basename(filePath)
     const size = stat.size

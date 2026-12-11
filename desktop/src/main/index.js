@@ -34,6 +34,8 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 async function bootstrap () {
+  // Windows 通知需要 AppUserModelID，否则会显示成 electron.app。
+  if (process.platform === 'win32') app.setAppUserModelId('com.demu.connect')
   createWindow()
   createTray()
   startEngine()
@@ -52,6 +54,7 @@ function createWindow () {
     frame: false,
     backgroundColor: '#f2f3f5',
     titleBarStyle: 'hidden',
+    icon: path.join(__dirname, '..', 'assets', 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload.js'),
       contextIsolation: true,
