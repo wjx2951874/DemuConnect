@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -29,6 +30,8 @@ fun DemuBottomSheet(
     onDismiss: () -> Unit,
     /** 大于 0 时面板固定占屏幕这个比例的高度，让内部滚动区能拿到真实可用高度。 */
     heightFraction: Float = 0f,
+    /** 顶部拖拽的实时位移，用来做「往下一甩就关」的跟手效果。 */
+    dragOffset: Float = 0f,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(
@@ -57,6 +60,7 @@ fun DemuBottomSheet(
                     .then(
                         if (heightFraction > 0f) Modifier.fillMaxHeight(heightFraction) else Modifier,
                     )
+                    .graphicsLayer { translationY = dragOffset }
                     .clip(RoundedCornerShape(28.dp))
                     .background(DialogDefaults.backgroundColor())
                     .clickable(
