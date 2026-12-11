@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.getValue
@@ -153,6 +155,7 @@ private fun MessageRow(message: FlowMessage) {
         FlowKind.APP_NOTIFICATION -> "通知" to Color(0xFF0A84FF)
         FlowKind.CLIPBOARD -> "剪贴板" to Color(0xFF8E8E93)
         FlowKind.USER_TEXT -> "文本" to Color(0xFFFF9F0A)
+        FlowKind.IMAGE -> "图片" to Color(0xFFAF52DE)
     }
     Card(insideMargin = PaddingValues(16.dp)) {
         Column {
@@ -166,6 +169,30 @@ private fun MessageRow(message: FlowMessage) {
                     label,
                     style = MiuixTheme.textStyles.footnote2,
                     color = tint,
+                )
+            }
+            // 图片：先用随消息带来的缩略图顶上，原图走点对点补，不等它。
+            val picture = if (message.kind == FlowKind.IMAGE && message.thumb.isNotBlank()) {
+                remember<androidx.compose.ui.graphics.ImageBitmap?>(message.id) {
+                    runCatching {
+                        org.jetbrains.skia.Image
+                            .makeFromEncoded(java.util.Base64.getDecoder().decode(message.thumb))
+                            .toComposeImageBitmap()
+                    }.getOrNull()
+                }
+            } else {
+                null
+            }
+            if (picture != null) {
+                Spacer(Modifier.height(8.dp))
+                androidx.compose.foundation.Image(
+                    bitmap = picture,
+                    contentDescription = message.title,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 240.dp)
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)),
                 )
             }
             if (message.body.isNotBlank()) {

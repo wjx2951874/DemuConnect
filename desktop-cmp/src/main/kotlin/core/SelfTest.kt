@@ -192,6 +192,24 @@ fun main() {
         opened.exceptionOrNull()?.message.orEmpty(),
     )
 
+    // 手机端会发 IMAGE（文件名在 text、缩略图在 thumb），桌面枚举漏了它会导致整条被静默丢弃。
+    val imageSealed = mcA.testSeal(
+        org.json.JSONObject()
+            .put("type", "IMAGE")
+            .put("text", "IMG_20261212_0831.jpg")
+            .put("size", 2048L)
+            .put("thumb", "QUJD"),
+    )
+    val imageOpened = runCatching { mcB.testOpen(imageSealed, selfA) }
+    check(
+        "图片消息能过加密通道",
+        imageOpened.getOrNull()?.let {
+            runCatching { FlowKind.valueOf(it.optString("type")) }.getOrNull() == FlowKind.IMAGE &&
+                it.optString("thumb") == "QUJD" && it.optLong("size") == 2048L
+        } == true,
+        imageOpened.exceptionOrNull()?.message.orEmpty(),
+    )
+
     val tampered = sealed.copy(ciphertext = sealed.ciphertext.dropLast(4) + "AAAA")
     check("篡改密文被签名拦住", runCatching { mcB.testOpen(tampered, selfA) }.isFailure)
 

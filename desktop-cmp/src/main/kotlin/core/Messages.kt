@@ -62,7 +62,8 @@ data class CipherEvent(
     }
 }
 
-enum class FlowKind { USER_TEXT, SMS, APP_NOTIFICATION, CLIPBOARD }
+/** 必须与手机端 `messages/MessageCenter.kt` 的枚举同名，valueOf 直接按名字解析。 */
+enum class FlowKind { USER_TEXT, IMAGE, SMS, APP_NOTIFICATION, CLIPBOARD }
 
 data class FlowMessage(
     val id: String,
@@ -75,6 +76,9 @@ data class FlowMessage(
     val address: String = "",
     val appPackage: String = "",
     val notificationKey: String = "",
+    /** 图片消息的缩略图（base64，手机端已压到长边 1280、≤60KB）。 */
+    val thumb: String = "",
+    val size: Long = 0,
     val own: Boolean = false,
 )
 
@@ -156,6 +160,8 @@ class MessageCenter(
                             address = item.optString("address"),
                             appPackage = item.optString("appPackage"),
                             notificationKey = item.optString("notificationKey"),
+                            thumb = item.optString("thumb"),
+                            size = item.optLong("size"),
                             own = item.optBoolean("own"),
                         ),
                     )
@@ -182,6 +188,8 @@ class MessageCenter(
                     .put("address", item.address)
                     .put("appPackage", item.appPackage)
                     .put("notificationKey", item.notificationKey)
+                    .also { if (item.thumb.isNotBlank()) it.put("thumb", item.thumb) }
+                    .put("size", item.size)
                     .put("own", item.own),
             )
         }
@@ -406,6 +414,7 @@ class MessageCenter(
         val from = source ?: return
         val payload = runCatching { open(event, from) }.getOrNull() ?: return
         val kind = runCatching { FlowKind.valueOf(payload.optString("type")) }.getOrNull() ?: return
+        // 图片把文件名放在 text 里，正文为空；文本/剪贴板也用 text。
         val body = payload.optString(if (kind == FlowKind.USER_TEXT || kind == FlowKind.CLIPBOARD) "text" else "body")
         val item = FlowMessage(
             id = event.eventId,
@@ -413,11 +422,15 @@ class MessageCenter(
             sourceDeviceId = event.deviceId,
             sourceName = from.name,
             occurredAt = event.createdAt,
-            title = payload.optString("title").ifBlank { payload.optString("appName") },
+            title = payload.optString("title").ifBlank {
+                if (kind == FlowKind.IMAGE) payload.optString("text") else payload.optString("appName")
+            },
             body = body,
             address = payload.optString("address"),
             appPackage = payload.optString("packageName"),
             notificationKey = payload.optString("notificationKey"),
+            thumb = payload.optString("thumb"),
+            size = payload.optLong("size"),
             own = event.deviceId == deviceId,
         )
         messages = (messages.filterNot { it.id == item.id } + item).sortedByDescending { it.occurredAt }
