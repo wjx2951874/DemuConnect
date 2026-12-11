@@ -18,17 +18,27 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher={#AppPublisher}
+AppPublisherURL=https://demu.handemu.com
+AppSupportURL=https://github.com/wjx2951874/DemuConnect
+AppUpdatesURL=https://github.com/wjx2951874/DemuConnect/releases
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName=Demu
 DisableProgramGroupPage=yes
 OutputDir=..\build\installer
 OutputBaseFilename=DemuConnect-Setup-{#AppVersion}
 SetupIconFile=app-icon.ico
+; 左侧大图 + 右上角小图：Inno 默认那套蓝色纸箱模板只有这两个位置能换，
+; 换成品牌渐变 + 应用图标，至少不会一看就是「野生安装包」
+WizardImageFile=wizard-image.bmp
+WizardSmallImageFile=wizard-small.bmp
+; modern 跟随系统深浅色，120% 尺寸让字和留白舒展些
+WizardStyle=modern dynamic
+WizardSizePercent=120
 Compression=lzma2/max
 SolidCompression=yes
-WizardStyle=modern
 ; 装到当前用户目录，不需要管理员权限，避免 UAC 弹窗（也便于开机自启写 HKCU）
 PrivilegesRequired=lowest
+AllowNoIcons=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#AppExeName}
