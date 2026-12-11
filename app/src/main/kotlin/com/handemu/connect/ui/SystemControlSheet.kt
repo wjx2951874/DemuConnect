@@ -105,8 +105,6 @@ fun SystemControlSheet(
     onResetDisplay: () -> Unit = {},
     onPing: () -> Unit = {},
     onA11y: (Boolean) -> Unit = {},
-    onLockPin: (String, String) -> Unit = { _, _ -> },
-    onLockDisabled: (Boolean) -> Unit = {},
     onLaterLock: (Int) -> Unit = {},
     onLaterMute: (Int) -> Unit = {},
     a11y: Boolean? = null,
@@ -299,10 +297,7 @@ fun SystemControlSheet(
                     onLaterLock = onLaterLock,
                     onLaterMute = onLaterMute,
                     onA11y = onA11y,
-                    onLockPin = onLockPin,
-                    onLockDisabled = onLockDisabled,
                     a11y = current.a11y,
-                    lockDisabled = current.lockDisabled,
                 )
             }
             Spacer(Modifier.height(10.dp))
@@ -803,12 +798,9 @@ private fun ActionTab(
     onResetDisplay: () -> Unit = {},
     onPing: () -> Unit = {},
     onA11y: (Boolean) -> Unit = {},
-    onLockPin: (String, String) -> Unit = { _, _ -> },
-    onLockDisabled: (Boolean) -> Unit = {},
     onLaterLock: (Int) -> Unit = {},
     onLaterMute: (Int) -> Unit = {},
     a11y: Boolean? = null,
-    lockDisabled: Boolean? = null,
     onLoadApps: () -> Unit = {},
     onAppStart: (String) -> Unit = {},
     onAppStop: (String) -> Unit = {},
@@ -936,9 +928,6 @@ private fun ActionTab(
         onRecovery = onRebootRecovery,
         a11y = a11y,
         onA11y = onA11y,
-        onLockPin = onLockPin,
-        onLockDisabled = onLockDisabled,
-        lockDisabled = lockDisabled,
     )
 }
 
@@ -950,13 +939,8 @@ private fun DangerCard(
     onRecovery: () -> Unit = {},
     a11y: Boolean? = null,
     onA11y: (Boolean) -> Unit = {},
-    onLockPin: (String, String) -> Unit = { _, _ -> },
-    onLockDisabled: (Boolean) -> Unit = {},
-    lockDisabled: Boolean? = null,
 ) {
     var confirm by remember { mutableStateOf<String?>(null) }
-    var oldPin by remember { mutableStateOf("") }
-    var pin by remember { mutableStateOf("") }
     GroupCard(title = "危险操作") {
         if (confirm == null) {
             SwitchRow(
@@ -966,24 +950,12 @@ private fun DangerCard(
                 onA11y,
             )
             Divider()
-            SwitchRow(
-                "锁屏免密",
-                lockDisabled?.let {
-                    if (it) "已禁用锁屏，按电源键直接进桌面" else "锁屏正常"
-                } ?: "读不到",
-                lockDisabled == true,
-                onLockDisabled,
-                enabled = rootReady,
-                tag = if (rootReady) null else "需 Root",
-            )
-            Divider()
             Row(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DangerButton("重启对方", enabled = rootReady) { confirm = "reboot" }
                 DangerButton("关机对方", enabled = rootReady) { confirm = "shutdown" }
             }
             Row(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DangerButton("进 Recovery", enabled = rootReady) { confirm = "recovery" }
-                DangerButton("改锁屏凭证", enabled = rootReady) { confirm = "pin" }
                 if (!rootReady) {
                     Text(
                         "需 Root",
@@ -991,60 +963,6 @@ private fun DangerCard(
                         color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.4f),
                         modifier = Modifier.align(Alignment.CenterVertically),
                     )
-                }
-            }
-        } else if (confirm == "pin") {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                Text(
-                    "必须填对方当前的锁屏密码。root 也无法绕过旧凭证校验，这是加密机制而不是权限问题。",
-                    fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
-                )
-                Spacer(Modifier.height(8.dp))
-                val field = Modifier
-                    .fillMaxWidth()
-                    .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f), RoundedCornerShape(9.dp))
-                    .padding(horizontal = 10.dp, vertical = 10.dp)
-                BasicTextField(
-                    value = oldPin,
-                    onValueChange = { oldPin = it.filter { c -> c.isDigit() }.take(8) },
-                    singleLine = true,
-                    decorationBox = { inner ->
-                        Box {
-                            if (oldPin.isEmpty()) {
-                                Text("当前密码（对方没锁屏就留空）", fontSize = 14.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.35f))
-                            }
-                            inner()
-                        }
-                    },
-                    textStyle = TextStyle(fontSize = 15.sp, color = MiuixTheme.colorScheme.onSurface),
-                    modifier = field,
-                )
-                Spacer(Modifier.height(8.dp))
-                BasicTextField(
-                    value = pin,
-                    onValueChange = { pin = it.filter { c -> c.isDigit() }.take(8) },
-                    singleLine = true,
-                    decorationBox = { inner ->
-                        Box {
-                            if (pin.isEmpty()) {
-                                Text("新密码 4–8 位数字", fontSize = 14.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.35f))
-                            }
-                            inner()
-                        }
-                    },
-                    textStyle = TextStyle(fontSize = 15.sp, color = MiuixTheme.colorScheme.onSurface),
-                    modifier = field,
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PanelButton("取消") { confirm = null; pin = ""; oldPin = "" }
-                    DangerButton("确认修改", enabled = pin.length in 4..8 && (oldPin.isEmpty() || oldPin.length in 4..8)) {
-                        onLockPin(oldPin, pin)
-                        pin = ""
-                        oldPin = ""
-                        confirm = null
-                    }
                 }
             }
         } else {

@@ -778,8 +778,6 @@ private fun DemuConnectApp(themeMode: String, onThemeModeChange: (String) -> Uni
             onResetDisplay = { app.system.resetDisplay() },
             onPing = { app.system.ping() },
             onA11y = { app.system.setA11y(it) },
-            onLockPin = { old, new -> app.system.changeLockPin(old, new) },
-            onLockDisabled = { app.system.setLockDisabled(it) },
             onLaterLock = { app.system.laterLock(it) },
             onLaterMute = { app.system.laterMute(it) },
             onLoadApps = { app.system.loadApps() },
