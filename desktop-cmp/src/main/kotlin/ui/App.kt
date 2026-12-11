@@ -55,6 +55,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Send
 import top.yukonga.miuix.kmp.window.WindowDialog
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import core.LocalTransfer
 
 private val PageTitles = listOf("设备", "流转", "账户", "设置", "控制", "消息")
 
@@ -463,14 +464,43 @@ private fun FlowTab(text: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 private fun androidx.compose.foundation.lazy.LazyListScope.transfersPage(state: AppUiState) {
-    item { DropZoneCard() }
-    item { SectionLabel("传输记录") }
-    items(state.transfers) { item -> TransferRow(item) }
+    item { DropZoneCard(state) }
+    if (state.flowNotice.isNotBlank()) {
+        item {
+            Text(
+                state.flowNotice,
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 6.dp),
+            )
+        }
+    }
+    val list = state.engine.files.transfers
+    if (list.isEmpty()) {
+        item { EmptyCard("还没有传输记录", "把文件拖进窗口，或点上面那块选文件") }
+    } else {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SectionLabel("传输记录")
+                Spacer(Modifier.weight(1f))
+                TextButton(
+                    text = "清掉已完成的",
+                    onClick = { state.engine.files.clearFinished() },
+                )
+                Spacer(Modifier.width(10.dp))
+            }
+        }
+        items(list) { item -> TransferRow(item, state) }
+    }
 }
 
 @Composable
-private fun DropZoneCard() {
-    Card(insideMargin = PaddingValues(28.dp)) {
+private fun DropZoneCard(state: AppUiState) {
+    val target = state.engine.peers.firstOrNull { it.online && it.id == state.selectedPeerId }
+        ?: state.engine.peers.firstOrNull { it.online }
+    Card(insideMargin = PaddingValues(28.dp), modifier = Modifier.clickable {
+        state.sendFiles(state.pickFiles())
+    }) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -482,10 +512,11 @@ private fun DropZoneCard() {
                 tint = MiuixTheme.colorScheme.primary,
             )
             Spacer(Modifier.height(10.dp))
-            Text("把文件拖到这里", style = MiuixTheme.textStyles.title4)
+            Text("把文件拖到这里，或点一下选文件", style = MiuixTheme.textStyles.title4)
             Spacer(Modifier.height(4.dp))
             Text(
-                "也可以从手机端推送，走局域网直连不经过服务器",
+                if (target != null) "发给 ${target.name} · 局域网/打洞直连，不经过服务器"
+                else "现在没有在线设备，连上手机就能发",
                 style = MiuixTheme.textStyles.footnote2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
@@ -494,7 +525,8 @@ private fun DropZoneCard() {
 }
 
 @Composable
-private fun TransferRow(item: TransferItem) {
+private fun TransferRow(item: LocalTransfer, state: AppUiState) {
+    val running = item.status == LocalTransfer.Status.TRANSFERRING
     Card(insideMargin = PaddingValues(16.dp)) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -503,36 +535,71 @@ private fun TransferRow(item: TransferItem) {
                     Spacer(Modifier.height(2.dp))
                     Text(
                         buildString {
-                            append(if (item.incoming) "接收" else "发送")
+                            append(if (item.direction == LocalTransfer.Direction.RECEIVE) "接收" else "发送")
                             append(" · ")
-                            append(formatSize(item.size))
-                            when (item.state) {
-                                TransferState.Running -> {
+                            append(formatSize(item.totalBytes))
+                            when {
+                                running && item.speedBps > 0 -> {
                                     append(" · ")
-                                    append(formatSize(item.speed))
+                                    append(formatSize(item.speedBps))
                                     append("/s")
                                 }
-                                TransferState.Done -> append(" · 已完成")
-                                TransferState.Failed -> append(" · 失败")
+                                item.status == LocalTransfer.Status.DONE -> append(" · 已完成")
+                                item.message.isNotBlank() -> {
+                                    append(" · ")
+                                    append(item.message)
+                                }
                             }
                         },
                         style = MiuixTheme.textStyles.footnote2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 2,
                     )
                 }
-                if (item.state == TransferState.Done) {
-                    Text("已保存", style = MiuixTheme.textStyles.footnote1, color = Color(0xFF34C759))
-                } else if (item.state == TransferState.Running) {
-                    Text(
-                        "${(item.progress * 100).toInt()}%",
+                when {
+                    item.status == LocalTransfer.Status.DONE -> Text(
+                        "已保存",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = Color(0xFF34C759),
+                    )
+                    running -> Text(
+                        "${item.percent()}%",
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.primary,
                     )
+                    item.status == LocalTransfer.Status.FAILED -> Text(
+                        "失败",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.primary,
+                    )
+                    item.status == LocalTransfer.Status.CANCELED -> Text(
+                        "已取消",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
                 }
             }
-            if (item.state == TransferState.Running) {
+            if (running || item.status == LocalTransfer.Status.WAITING) {
                 Spacer(Modifier.height(10.dp))
                 ProgressBar(item.progress)
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "来自 ${item.peerName.ifBlank { "未知设备" }} · ${clock(item.startedAt)}",
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.weight(1f),
+                )
+                if (running || item.status == LocalTransfer.Status.WAITING) {
+                    TextButton(text = "取消", onClick = { state.engine.files.cancel(item.id) })
+                }
+                if (item.status == LocalTransfer.Status.FAILED && item.source != null) {
+                    TextButton(text = "重试", onClick = { state.engine.files.retry(item.id) })
+                }
+                if (item.status == LocalTransfer.Status.DONE) {
+                    TextButton(text = "打开文件夹", onClick = { state.engine.files.openFolder(item.savedPath) })
+                }
             }
         }
     }

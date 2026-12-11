@@ -135,6 +135,53 @@ private fun runApp(startInTray: Boolean = false) = application {
         }
     }
 
+    // 窗口级拖拽：AWT 的 DropTarget 比 Compose 更早拿到文件路径，跨平台都认。
+    DisposableEffect(Unit) {
+        val listener = object : java.awt.dnd.DropTargetAdapter() {
+            override fun dragEnter(event: java.awt.dnd.DropTargetDragEvent) {
+                event.acceptDrag(java.awt.dnd.DnDConstants.ACTION_COPY)
+            }
+
+            override fun dragOver(event: java.awt.dnd.DropTargetDragEvent) {
+                event.acceptDrag(java.awt.dnd.DnDConstants.ACTION_COPY)
+            }
+
+            override fun drop(event: java.awt.dnd.DropTargetDropEvent) {
+                runCatching {
+                    event.acceptDrop(java.awt.dnd.DnDConstants.ACTION_COPY)
+                    @Suppress("UNCHECKED_CAST")
+                    val files = event.transferable
+                        .getTransferData(java.awt.datatransfer.DataFlavor.javaFileListFlavor) as? List<java.io.File>
+                    event.dropComplete(true)
+                    if (!files.isNullOrEmpty()) holder[0]?.sendFiles(files)
+                }.onFailure { event.dropComplete(false) }
+            }
+        }
+        val worker = kotlin.concurrent.thread(isDaemon = true, name = "demu-drop") {
+            repeat(60) {
+                val window = windowRef[0]
+                if (window != null) {
+                    javax.swing.SwingUtilities.invokeLater {
+                        runCatching {
+                            window.dropTarget = java.awt.dnd.DropTarget(
+                                window,
+                                java.awt.dnd.DnDConstants.ACTION_COPY,
+                                listener,
+                                true,
+                            )
+                        }
+                    }
+                    return@thread
+                }
+                Thread.sleep(100)
+            }
+        }
+        onDispose {
+            runCatching { windowRef[0]?.dropTarget = null }
+            worker.interrupt()
+        }
+    }
+
     MiuixWindow(
         state = state,
         onCloseRequest = {

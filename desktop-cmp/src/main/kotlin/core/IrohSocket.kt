@@ -76,7 +76,10 @@ class IrohSocket(
     override fun getReceiveBufferSize(): Int = 1 shl 16
 
     override fun close() {
+        if (closed) return
         closed = true
+        // 数据流是独立开的，关掉要顺手还给内核，不然每传一份文件就少 4 条流。
+        runCatching { NativeLink.nativeReleaseChannel(chan) }
     }
 }
 

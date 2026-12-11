@@ -562,6 +562,19 @@ pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeChan<'local>(
     })
 }
 
+/// 取走某个通道号上已注册的流（取一次就摘掉，避免轮询重复处理）。
+#[no_mangle]
+pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeTakeChannel<'local>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    index: jint,
+) -> jlong {
+    guard(0, "nativeTakeChannel", || {
+        lk(chan_index()).remove(&(handle, index)).unwrap_or(0)
+    })
+}
+
 /// 读一段；返回 null 表示对端关闭或出错。
 #[no_mangle]
 pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeRead<'local>(
@@ -618,6 +631,32 @@ pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeWrite<'local>(
         })
     });
     if ok { len as jint } else { -1 }
+}
+
+/// 关掉一条通道：finish 发送侧、stop 接收侧，再从表里摘掉。
+/// 文件传输每份文件要开好几条流，传完必须单独回收，不能等到关整条连接。
+#[no_mangle]
+pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeReleaseChannel<'local>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    chan: jlong,
+) -> jboolean {
+    let released = guard(false, "nativeReleaseChannel", || {
+        let Some(entry) = lk(chans()).remove(&chan) else {
+            return false;
+        };
+        let Some(rt) = runtime() else { return false };
+        rt.block_on(async {
+            let mut send = entry.send.lock().await;
+            let _ = send.finish();
+            drop(send);
+            let mut recv = entry.recv.lock().await;
+            let _ = recv.stop(0u32.into());
+        });
+        lk(chan_index()).retain(|_, value| *value != chan);
+        true
+    });
+    if released { 1 } else { 0 }
 }
 
 #[no_mangle]

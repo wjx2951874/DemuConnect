@@ -168,6 +168,102 @@ fun main() {
         streamOk?.toString() ?: streamResult.exceptionOrNull()?.message.orEmpty(),
     )
 
+    // ---- 文件传输：A 发 → B 收，走本机真实配对链路，含断点续传 ----
+    fun hashOf(file: File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(1 shl 20)
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    fun waitTransfer(center: FileTransferCenter, id: String?, timeoutMs: Long): LocalTransfer? {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            center.transfers.forEach { item ->
+                if (id != null && item.id != id) return@forEach
+                if (item.status == LocalTransfer.Status.DONE) return item
+                if (item.status == LocalTransfer.Status.FAILED) return item
+                if (item.status == LocalTransfer.Status.REJECTED) return item
+            }
+            Thread.sleep(80)
+        }
+        return null
+    }
+
+    val download = File(System.getProperty("java.io.tmpdir"), "demu-selftest-dl").apply {
+        deleteRecursively()
+        mkdirs()
+    }
+    System.setProperty("demu.download.dir", download.absolutePath)
+
+    val payload = File(dirA, "payload-12mb.bin")
+    run {
+        val random = java.util.Random(20261212L)
+        val buffer = ByteArray(1 shl 20)
+        val total = 12L * 1024 * 1024
+        var written = 0L
+        payload.outputStream().use { out ->
+            while (written < total) {
+                random.nextBytes(buffer)
+                val want = minOf(buffer.size.toLong(), total - written).toInt()
+                out.write(buffer, 0, want)
+                written += want
+            }
+        }
+    }
+    val expectedHash = hashOf(payload)
+
+    engineA.files.offer(storeB.id, payload)
+    val landed = waitTransfer(engineB.files, null, 90_000)
+    check(
+        "12 MB 文件传到对端并落盘",
+        landed?.status == LocalTransfer.Status.DONE && landed.savedPath != null,
+        landed?.message.orEmpty(),
+    )
+    check("收到字节数与源一致", landed?.sentBytes == payload.length(), "${landed?.sentBytes}/${payload.length()}")
+    check(
+        "落盘后 SHA-256 一致",
+        landed?.savedPath?.let { hashOf(File(it)) } == expectedHash,
+    )
+
+    // 断点续传：对端 .part 里已经有前 6 MB，发送方必须从这儿接着传，而不是从头再来。
+    val resumeId = "resume-${System.currentTimeMillis()}"
+    val partDir = File(storeB.home, "transfers").apply { mkdirs() }
+    val partFile = File(partDir, "$resumeId.part")
+    run {
+        payload.inputStream().use { input ->
+            partFile.outputStream().use { out ->
+                val buffer = ByteArray(1 shl 20)
+                var remaining = 6L * 1024 * 1024
+                while (remaining > 0) {
+                    val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                    if (read <= 0) break
+                    out.write(buffer, 0, read)
+                    remaining -= read
+                }
+            }
+        }
+    }
+    engineA.files.offer(storeB.id, payload, resumeId)
+    val resumed = waitTransfer(engineB.files, resumeId, 90_000)
+    check(
+        "断点续传从对端 .part 长度起算",
+        engineA.files.lastResumeOffset == 6L * 1024 * 1024,
+        "offset=${engineA.files.lastResumeOffset}",
+    )
+    check(
+        "续传后文件完整且校验通过",
+        resumed?.status == LocalTransfer.Status.DONE &&
+            resumed.savedPath?.let { hashOf(File(it)) } == expectedHash,
+        resumed?.message.orEmpty(),
+    )
+
     engineD.stop()
     engineA.stop()
     engineB.stop()

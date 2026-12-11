@@ -94,6 +94,12 @@ object IrohLink {
 
     fun pathOf(handle: Long): String = runCatching { NativeLink.nativePath(handle) }.getOrDefault("closed")
 
+    /** 链路还在不在。内核那边关了会回 closed。 */
+    fun isAlive(handle: Long): Boolean = pathOf(handle) != "closed"
+
+    /** 通道号上界，与内核 MAX_CHANNEL 一致。 */
+    const val MAX_CHANNEL = 15
+
     fun dial(peerNode: String): Long {
         if (peerNode.isBlank() || !isReady()) return 0
         return runCatching { NativeLink.nativeDial(peerNode) }.getOrDefault(0L)
@@ -124,6 +130,10 @@ object IrohLink {
     fun openChannel(handle: Long, index: Int): Long =
         runCatching { NativeLink.nativeOpenChannel(handle, index) }.getOrDefault(0L)
 
+    /** 对端主动开过来的流：只查不建，取走一次。 */
+    fun takeChannel(handle: Long, index: Int): Long =
+        runCatching { NativeLink.nativeTakeChannel(handle, index) }.getOrDefault(0L)
+
     fun close(handle: Long) {
         runCatching { NativeLink.nativeClose(handle) }
     }
@@ -132,7 +142,7 @@ object IrohLink {
      * 收连接循环。每收一条连接，准备好四路流，然后把通道 0 的字节流交给 [onConnection]，
      * 由上层决定这是配对请求还是链路握手。
      */
-    fun startAcceptLoop(onConnection: (handle: Long, input: InputStream, output: OutputStream) -> Unit) {
+    fun startAcceptLoop(onConnection: (handle: Long, chan: Long, input: InputStream, output: OutputStream) -> Unit) {
         if (!acceptStarted) {
             synchronized(this) {
                 if (acceptStarted) return
@@ -158,7 +168,7 @@ object IrohLink {
                     close(handle)
                     continue
                 }
-                runCatching { onConnection(handle, IrohChanInputStream(chan), IrohChanOutputStream(chan)) }
+                runCatching { onConnection(handle, chan, IrohChanInputStream(chan), IrohChanOutputStream(chan)) }
             }
         }
     }

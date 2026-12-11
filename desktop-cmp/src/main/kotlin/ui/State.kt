@@ -9,19 +9,8 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import core.Account
 import core.Engine
 import core.PeerView
+import java.io.File
 
-/** 一条传输记录。文件通道本周接，先用占位数据撑住版式。 */
-data class TransferItem(
-    val id: String,
-    val name: String,
-    val size: Long,
-    val incoming: Boolean,
-    val progress: Float,
-    val state: TransferState,
-    val speed: Long = 0,
-)
-
-enum class TransferState { Running, Done, Failed }
 
 /**
  * 界面状态。真正的链路数据都在 Engine 里，这里只保留页面状态和一份「变更计数」，
@@ -37,6 +26,9 @@ class AppUiState(
     var page by mutableStateOf(0)
     /** 流转页的页签：0 文件，1 消息。 */
     var flowTab by mutableStateOf(0)
+
+    /** 流转页顶部的一句提示（没有在线设备、拖了文件夹之类）。 */
+    var flowNotice by mutableStateOf("")
 
     var revision by mutableStateOf(0)
         private set
@@ -128,8 +120,39 @@ class AppUiState(
 
     fun bump() { revision++ }
 
-    val transfers = mutableStateListOf(
-        TransferItem("demo1", "MIUI 相机原片_20261210.zip", 486_539_264, true, 0.62f, TransferState.Running, 24_800_000),
-        TransferItem("demo2", "宿舍记录本_12月.pdf", 2_310_144, false, 1f, TransferState.Done),
-    )
+    /** 拖文件时如果没有显式选设备，就发给第一个在线的。 */
+    fun targetPeerId(): String? =
+        engine.peers.firstOrNull { it.id == selectedPeerId && it.online }?.id
+            ?: engine.peers.firstOrNull { it.online }?.id
+
+    /** 文件真正落地：直连优先（局域网 → iroh 打洞），中继只是打不通时的兜底。 */
+    fun sendFiles(files: List<File>) {
+        val usable = files.filter { it.isFile && !it.isDirectory }
+        if (usable.isEmpty()) {
+            flowNotice = "只支持文件，暂不支持整个文件夹"
+            return
+        }
+        val peerId = targetPeerId()
+        if (peerId == null) {
+            flowNotice = "没有在线的设备，先把手机连上"
+            return
+        }
+        flowNotice = ""
+        usable.forEach { engine.files.offer(peerId, it) }
+        page = 1
+        flowTab = 0
+    }
+
+    /** 挑文件对话框：拖拽之外的第二条路。 */
+    fun pickFiles(): List<File> {
+        val chooser = javax.swing.JFileChooser().apply {
+            isMultiSelectionEnabled = true
+            dialogTitle = "选择要发送的文件"
+        }
+        return if (chooser.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) {
+            chooser.selectedFiles?.toList().orEmpty()
+        } else {
+            emptyList()
+        }
+    }
 }

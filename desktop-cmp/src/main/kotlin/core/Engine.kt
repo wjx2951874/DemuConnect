@@ -116,6 +116,16 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
     @Volatile
     var dataStreamHandler: ((Socket, JSONObject) -> Boolean)? = null
 
+    /** 文件传输：控制面走这条链路，数据面另开裸流，能直连就直连，不经服务器。 */
+    val files: FileTransferCenter by lazy {
+        FileTransferCenter(
+            store = store,
+            sendControl = { peerId, json -> sendToPeer(peerId, json) },
+            openStream = { peerId, handshake -> openDataStream(peerId, handshake) },
+            onChange = onChange,
+        )
+    }
+
     /** 链路消息拦截器：屏幕会话用它收 SCREEN_READY / SCREEN_STOP 这类专属消息。 */
     @Volatile
     var messageTap: ((String, JSONObject) -> Boolean)? = null
@@ -203,7 +213,7 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
                 irohReady = true
                 // 内核刚起来时账号设备可能已经在离线列表里躺着了，这里补一轮拨号
                 autoReconnect()
-                IrohLink.startAcceptLoop { handle, input, output -> handleIrohIncoming(handle, input, output) }
+                IrohLink.startAcceptLoop { handle, chan, input, output -> handleIrohIncoming(handle, chan, input, output) }
                 onChange()
             }
         }
@@ -245,10 +255,10 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
                         val message = JSONObject(first)
                         val peerIp = socket.inetAddress?.hostAddress ?: ""
                         val type = message.optString("type")
-                        if (type == "SCREEN_DATA_CONNECT" || type == "FILE_OFFER" || type == "FILE_STREAM_REQ") {
+                        if (type == "SCREEN_DATA_CONNECT" || type == "FILE_DATA_CONNECT") {
                             // 数据流不走 JSON 行协议：交给认领方，之后这条 socket 就是裸字节管。
-                            val handler = dataStreamHandler
-                            val claimed = handler != null && handler.invoke(socket, message)
+                            val claimed = files.claimDataStream(socket, message) ||
+                                (dataStreamHandler?.invoke(socket, message) == true)
                             if (!claimed) {
                                 runCatching {
                                     socket.getOutputStream().write("DEMU_STREAM_DENY\n".toByteArray())
@@ -406,27 +416,84 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
 
     // ---------------- iroh 入站 ----------------
 
-    private fun handleIrohIncoming(handle: Long, input: InputStream, output: OutputStream) {
+    private fun handleIrohIncoming(handle: Long, chan: Long, input: InputStream, output: OutputStream) {
         runCatching {
-            val reader = BufferedReader(InputStreamReader(input, Charsets.UTF_8))
-            val writer = BufferedWriter(OutputStreamWriter(output, Charsets.UTF_8))
-            val first = reader.readLine()
-            if (first == null) {
+            // 逐字节读到换行：BufferedReader 会预读 8KB，把文件流紧跟的二进制一起吞掉。
+            val first = readHandshakeLine(input) ?: run {
                 IrohLink.close(handle)
                 return
             }
             val message = JSONObject(first)
             val peerIdHint = message.optString("id", "")
             if (peerIdHint.isNotBlank()) irohHandles[peerIdHint] = handle
+            val incomingType = message.optString("type")
+            if (incomingType == "FILE_DATA_CONNECT" || incomingType == "SCREEN_DATA_CONNECT") {
+                val socket = IrohSocket(chan, handle)
+                val claimed = files.claimDataStream(socket, message) ||
+                    (dataStreamHandler?.invoke(socket, message) == true)
+                if (!claimed) {
+                    runCatching {
+                        output.write("DEMU_STREAM_DENY\n".toByteArray())
+                        output.flush()
+                    }
+                    IrohLink.close(handle)
+                }
+                return
+            }
+            val reader = BufferedReader(InputStreamReader(input, Charsets.UTF_8))
+            val writer = BufferedWriter(OutputStreamWriter(output, Charsets.UTF_8))
             val closer = { IrohLink.close(handle) }
             val path = IrohLink.waitForPath(handle, 6_000)
             val kind = if (path.startsWith("direct")) "iroh 直连" else "iroh 中继"
             when (message.optString("type")) {
-                "LINK_HELLO" -> acceptLink(reader, writer, message, "", closer, kind)
+                "LINK_HELLO" -> {
+                    watchIrohStreams(handle)
+                    acceptLink(reader, writer, message, "", closer, kind)
+                }
                 "PAIR_REQ" -> acceptPairing(reader, writer, message, "", closer)
                 else -> closer()
             }
         }.onFailure { IrohLink.close(handle) }
+    }
+
+    /** 每个 handle 只起一条收流线程。 */
+    private val watchingStreams = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+
+    /**
+     * 跨网时，文件/画面这类流是对端用到才开的。内核已按流首字节的通道号注册好，
+     * 这里轮询非 0 通道把它取出来交给对应业务；不轮询的话流就永远没人读。
+     */
+    private fun watchIrohStreams(handle: Long) {
+        if (!watchingStreams.add(handle)) return
+        thread(isDaemon = true, name = "demu-iroh-streams-$handle") {
+            while (true) {
+                if (!IrohLink.isAlive(handle)) break
+                for (index in 1..IrohLink.MAX_CHANNEL) {
+                    val chan = IrohLink.takeChannel(handle, index)
+                    if (chan == 0L) continue
+                    thread(isDaemon = true, name = "demu-iroh-stream-$index") {
+                        handleIrohDataStream(handle, chan)
+                    }
+                }
+                Thread.sleep(200)
+            }
+            watchingStreams.remove(handle)
+        }
+    }
+
+    private fun handleIrohDataStream(handle: Long, chan: Long) {
+        val socket = IrohSocket(chan, handle)
+        val line = runCatching { readHandshakeLine(socket.getInputStream()) }.getOrNull()
+        val message = line?.let { runCatching { JSONObject(it) }.getOrNull() }
+        if (message == null) {
+            socket.close()
+            return
+        }
+        when (message.optString("type")) {
+            "FILE_DATA_CONNECT" -> if (!files.claimDataStream(socket, message)) socket.close()
+            "SCREEN_DATA_CONNECT" -> if (dataStreamHandler?.invoke(socket, message) != true) socket.close()
+            else -> socket.close()
+        }
     }
 
     /** 当前是否有可用的跨网链路，给界面提示用。 */
@@ -747,6 +814,7 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
     private fun onLinkMessage(session: LinkSession, message: JSONObject) {
         // 业务侧（屏幕会话等）先认领；返回 true 表示这条消息不该再走通用处理。
         if (messageTap?.invoke(session.peerId, message) == true) return
+        if (files.onMessage(session.peerId, message)) return
         when (message.optString("type")) {
             "PING" -> session.send(JSONObject().put("type", "PONG"))
             "INFO_REQ" -> session.send(infoPayload())

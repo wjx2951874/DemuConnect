@@ -219,7 +219,7 @@ private fun MessageRow(message: FlowMessage) {
     }
 }
 
-private fun clock(at: Long): String {
+internal fun clock(at: Long): String {
     if (at <= 0) return "—"
     val calendar = java.util.Calendar.getInstance().apply { timeInMillis = at }
     val now = java.util.Calendar.getInstance()

@@ -59,6 +59,12 @@ object NativeLink {
     external fun nativeOpenChannel(handle: Long, index: Int): Long
     external fun nativeRead(chan: Long, max: Int): ByteArray?
     external fun nativeWrite(chan: Long, data: ByteArray): Int
+    /** 取走已经注册好的通道（对端开过来的流），取一次就摘掉。 */
+    external fun nativeTakeChannel(handle: Long, index: Int): Long
+
+    /** 只回收一条通道（文件/画面流），不动整条连接。 */
+    external fun nativeReleaseChannel(chan: Long): Boolean
+
     external fun nativeClose(handle: Long)
     external fun nativePath(handle: Long): String
     external fun nativeSelfTest(): String
