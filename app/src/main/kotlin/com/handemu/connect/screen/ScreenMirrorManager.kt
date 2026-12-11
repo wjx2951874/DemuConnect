@@ -568,11 +568,6 @@ class ScreenMirrorManager(
             if (!verify.ok || !verify.output.startsWith(expected)) error("屏幕服务校验失败，请重试")
         }
         val scid = String.format("%08x", session.scid)
-        val audio = Build.VERSION.SDK_INT >= 30 && audioRequested()
-        val audioParams = if (audio) {
-            // Opus 只要 64 kbps；原来的 raw PCM 是 1.5 Mbps，会把视频码率挤没。
-            "audio=true audio_codec=opus audio_bit_rate=64000 audio_source=output audio_dup=true"
-        } else "audio=false"
         // Demu 主动连接 scrcpy 的 LocalServerSocket，因此这里必须是 tunnel_forward=true。
         // 使用固定版本与固定码率，避免双端升级后二进制协议不一致。
         // KernelSU 的 uid=0 处在受限的 ksu SELinux 域，InputManager 会拒绝注入。
@@ -588,6 +583,22 @@ class ScreenMirrorManager(
                 DLog.i(context, "ADB shell SELinux probe failed: ${probe.output}")
             }
         }
+        // 抓播放声音只有 shell 身份（uid 2000 / shell 域）被 SELinux 允许。
+        // KernelSU 的 uid 0 域下 AudioRecord 会被直接拒，表现出来就是「声音流转失败」。
+        val shellIdentity = contextRunner.isNotEmpty() || identity.output.contains("uid=2000")
+        val audioWanted = Build.VERSION.SDK_INT >= 30 && audioRequested()
+        val audio = audioWanted && shellIdentity
+        if (audioWanted && !shellIdentity) {
+            DLog.i(context, "audio skipped: no shell identity, id=" + identity.output.take(60))
+            _state.update {
+                it.copy(message = "当前提权方式不允许抓声音，已改为仅画面（点声音可再试）")
+            }
+        }
+        val audioParams = if (audio) {
+            // Opus 只要 64 kbps；原来的 raw PCM 是 1.5 Mbps，会把视频码率挤没。
+            "audio=true audio_codec=opus audio_bit_rate=64000 audio_source=output audio_dup=true"
+        } else "audio=false"
+
         // 中继链路要绕一圈公网，12 Mbps 根本喂不动，还会在 TCP 里堆出几秒延迟。
         // 这种情况下压到 3 Mbps / 30fps，画面清楚度够用，反应快得多。
         val mode = pairing.linkModeOf(session.peerId)
