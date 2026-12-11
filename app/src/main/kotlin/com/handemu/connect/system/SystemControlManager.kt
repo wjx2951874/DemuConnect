@@ -87,12 +87,25 @@ class SystemControlManager(
                 "SYS_SET" -> scope.launch { applyRemote(peerId, message) }
                 "SYS_STATE" -> {
                     if (peerId == _ui.value.peerId) {
-                        _ui.update {
-                            it.copy(
-                                state = parseState(message),
-                                busy = false,
-                                message = message.optString("note"),
-                            )
+                        val echoKey = message.optString("echo")
+                        if (echoKey.isNotBlank()) {
+                            // 对方已把命令执行完，先按请求值落定，界面立刻响应；
+                            // 真实状态随后由完整回报覆盖，避免为了「读准」卡住手感。
+                            _ui.update {
+                                it.copy(
+                                    state = optimistic(it.state, echoKey, message.optBoolean("echoOn")),
+                                    busy = false,
+                                    message = message.optString("note"),
+                                )
+                            }
+                        } else {
+                            _ui.update {
+                                it.copy(
+                                    state = parseState(message),
+                                    busy = false,
+                                    message = message.optString("note"),
+                                )
+                            }
                         }
                     }
                 }
@@ -578,6 +591,17 @@ class SystemControlManager(
         val result = privilege.exec(command, 12_000, preferRoot = true)
         DLog.i(context, "sys set $key=$value ok=${result.ok} out=${result.output.take(80)}")
         if (!result.ok && key == "screenshot") note = "截图失败：${result.output.take(60)}"
+
+        // 命令已经落地，先秒回一个「按请求值生效」，控制端开关立刻对齐。
+        if (!result.ok || key != "screenshot") {
+            pairing.sendToPeer(
+                peerId,
+                JSONObject().put("type", "SYS_STATE")
+                    .put("echo", key)
+                    .put("echoOn", on)
+                    .put("note", note.ifBlank { "已生效" }),
+            )
+        }
 
         // 网络类开关系统落地有延迟，先等一小会儿再读，但绝不为了「读准」拖住整条回包。
         if (netKey) delay(if (key == "wifi_connect") 1_200 else 500)

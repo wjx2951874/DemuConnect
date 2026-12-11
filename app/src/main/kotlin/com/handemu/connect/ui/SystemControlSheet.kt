@@ -21,11 +21,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -89,13 +91,30 @@ fun SystemControlSheet(
     val surface = MiuixTheme.colorScheme.onSurface
 
     // 固定占屏 92%：内部滚动区用 weight(1f) 拿到真实剩余高度，不再靠屏幕高度做减法。
-    // 只有内容成形时才撑满；未授权/没读到状态时保持包内容高度，不让空面板占满一屏。
-    val expanded = allowed && state.state != null
-    DemuBottomSheet(onDismiss = onClose, heightFraction = if (expanded) 0.92f else 0f) {
+    // 只要有权限就撑满，读状态期间也能滑动，不至于卡在半屏被裁掉。
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+    DemuBottomSheet(
+        onDismiss = onClose,
+        heightFraction = if (allowed) 0.92f else 0f,
+        dragOffset = dragOffset,
+    ) {
+        // 顶部拖拽条：往下一甩就关，符合系统底部弹窗的手感。
         Box(
             Modifier
                 .fillMaxWidth()
-                .padding(bottom = 10.dp),
+                .padding(vertical = 10.dp)
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures(
+                        onDragStart = { dragOffset = 0f },
+                        onDragEnd = {
+                            if (dragOffset > 120f) onClose() else dragOffset = 0f
+                        },
+                        onDragCancel = { dragOffset = 0f },
+                        onVerticalDrag = { _, dy ->
+                            dragOffset = (dragOffset + dy).coerceAtLeast(0f)
+                        },
+                    )
+                },
             contentAlignment = Alignment.Center,
         ) {
             Box(
