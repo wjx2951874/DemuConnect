@@ -16,6 +16,7 @@ import java.security.SecureRandom
 object IrohLink {
     private const val PREFS = "demu_iroh"
     private const val KEY_SEED = "seed"
+    private const val KEY_RELAYS = "relays"
 
     @Volatile private var nodeId: String? = null
     @Volatile private var started = false
@@ -58,6 +59,31 @@ object IrohLink {
         return nodeId
     }
 
+    /**
+     * 自建中转地址（逗号分隔）。
+     *
+     * 默认是空 = 用 n0 官方 relay；国内网络连不上官方 relay 时，跨网会一直停在「打洞中」，
+     * 这种时候必须配自己的 iroh-relay 地址。
+     */
+    fun relayConfig(context: Context): String {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.getString(KEY_RELAYS, null)?.takeIf { it.isNotBlank() }?.let { return it.trim() }
+        val file = java.io.File(context.applicationContext.filesDir, "relay.txt")
+        if (!file.isFile) return ""
+        return runCatching {
+            file.readLines()
+                .map { it.substringBefore('#').trim() }
+                .filter { it.isNotEmpty() }
+                .joinToString(",")
+        }.getOrDefault("")
+    }
+
+    /** 保存自建中转；下次启动内核时生效。 */
+    fun saveRelays(context: Context, urls: String) {
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_RELAYS, urls.trim()).apply()
+    }
+
     /** 内核自检报告，失败时一并弹给用户看。 */
     fun diagnose(): String = runCatching { NativeLink.nativeDiagnose() }.getOrNull().orEmpty()
 
@@ -77,6 +103,9 @@ object IrohLink {
             seed = bytes.joinToString("") { "%02x".format(it) }
             prefs.edit().putString(KEY_SEED, seed).apply()
         }
+        // 自建中转：设置页保存的值优先，其次看 filesDir/relay.txt（一行一个 URL）。
+        // 必须在 nativeStart 之前：端点 bind 时就把 relay 定下来了。
+        runCatching { NativeLink.nativeSetRelays(relayConfig(context)) }
         val id = runCatching { NativeLink.nativeStart(seed) }.getOrNull() ?: return
         nodeId = id
         started = true

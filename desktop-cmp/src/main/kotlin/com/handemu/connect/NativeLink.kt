@@ -48,6 +48,9 @@ object NativeLink {
     }
 
     external fun nativeStart(seedHex: String): String?
+
+    /** 自建中转（逗号分隔）；必须在 nativeStart 之前调用，传空串恢复官方 relay。 */
+    external fun nativeSetRelays(urls: String)
     external fun nativeDial(nodeId: String): Long
     external fun nativeTakeIncoming(): Long
     external fun nativePrepareIncoming(handle: Long): Boolean

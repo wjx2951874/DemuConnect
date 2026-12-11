@@ -72,10 +72,21 @@ object IrohLink {
     fun selfTest(): String = runCatching { NativeLink.nativeSelfTest() }.getOrDefault("irho 内核不可用")
 
     /** [seedHex] 为 64 位 hex（32 字节），由调用方持久化，不能每次启动都变。 */
+    /**
+     * 自建中转地址列表（逗号分隔的 https URL）。
+     *
+     * 默认为空 = 用 n0 官方 relay，国内网络下这条基本连不上，
+     * 表现为「打洞没成、中继也没成」。配置来源见 [core.relayConfigText]。
+     */
+    @Volatile
+    var relays: String = ""
+
     @Synchronized
     fun start(seedHex: String) {
         if (started) return
         if (!NativeLink.available) return
+        // 必须在 nativeStart 之前：端点在 bind 时就把 relay 定下来了
+        runCatching { NativeLink.nativeSetRelays(relays) }
         val id = runCatching { NativeLink.nativeStart(seedHex) }.getOrNull() ?: return
         nodeId = id
         started = true

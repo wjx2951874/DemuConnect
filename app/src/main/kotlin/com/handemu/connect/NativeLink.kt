@@ -21,6 +21,9 @@ object NativeLink {
     /** 启动端点。种子是 32 字节的 hex；返回本机 node id，失败返回 null。 */
     external fun nativeStart(seedHex: String): String?
 
+    /** 自建中转（逗号分隔）；必须在 nativeStart 之前调用，传空串恢复官方 relay。 */
+    external fun nativeSetRelays(urls: String)
+
     /** 按公钥拨号，返回连接句柄；0 表示失败。 */
     external fun nativeDial(nodeId: String): Long
 

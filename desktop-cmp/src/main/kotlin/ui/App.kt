@@ -22,6 +22,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import top.yukonga.miuix.kmp.basic.TextField
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -478,7 +482,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsPage(state: A
             )
             SettingRow("节点 ID", state.engine.irohNodeId?.take(16)?.plus("…") ?: "—")
             SettingRow("本机端口", if (state.engine.port > 0) "${state.engine.port}" else "—")
-            SwitchRow("开机自启", "开机后在托盘常驻", state.startOnBoot, last = true) {
+            SwitchRow("开机自启", "开机后在托盘常驻", state.startOnBoot) {
                 val next = it
                 // 这里必须落到系统里（Windows 注册表 Run / Linux autostart），
                 // 只改内存里的开关等于骗人，重启就没了。
@@ -486,6 +490,61 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsPage(state: A
                     val ok = Startup.set(next)
                     state.startOnBoot = if (ok) next else Startup.isEnabled()
                     state.bump()
+                }
+            }
+        }
+    }
+    item { SectionLabel("自建中转") }
+    item { RelayCard() }
+}
+
+/**
+ * 自建 iroh-relay 配置。
+ *
+ * 官方 relay 在国内经常连不上，跨网就永远停在「打洞中」，这时候必须有自己的中转。
+ * 地址必须在端点 bind 之前生效，所以保存后要重启应用。
+ */
+@Composable
+private fun RelayCard() {
+    var text by remember { mutableStateOf(core.relayConfigText()) }
+    var saved by remember { mutableStateOf(false) }
+    Card(insideMargin = PaddingValues(16.dp)) {
+        Column {
+            Text("中转服务器", style = MiuixTheme.textStyles.title4)
+            Spacer(Modifier.height(3.dp))
+            Text(
+                "一行一个 https:// 地址。留空则用官方 relay（国内通常连不上）。保存后重启生效。",
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            Spacer(Modifier.height(10.dp))
+            TextField(
+                value = text,
+                onValueChange = {
+                    text = it
+                    saved = false
+                },
+                label = "https://relay.example.com",
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                if (saved) {
+                    Text(
+                        "已保存 · 重启后生效",
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier.align(Alignment.CenterVertically).padding(end = 12.dp),
+                    )
+                }
+                Button(
+                    onClick = {
+                        core.saveRelayConfig(text)
+                        saved = true
+                    },
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                ) {
+                    Text("保存")
                 }
             }
         }

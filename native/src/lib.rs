@@ -29,6 +29,31 @@ use tokio::runtime::Runtime;
 const ALPN: &[u8] = b"demu/connect/1";
 const CHANNELS: i32 = 4;
 
+/// 自建中转服务器列表（逗号分隔的 https URL）。
+/// 空 = 沿用 n0 官方 relay；国内官方 relay 经常连不上，跨网会一直卡在「打洞失败」。
+fn relay_slot() -> &'static Mutex<Vec<String>> {
+    static SLOT: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// 把自建 relay 挂到 builder 上；地址解析失败就保持默认，不让端点起不来。
+fn apply_relays(builder: iroh::endpoint::Builder) -> iroh::endpoint::Builder {
+    let urls = lk(relay_slot()).clone();
+    if urls.is_empty() {
+        return builder;
+    }
+    let parsed: Vec<iroh::RelayUrl> = urls
+        .iter()
+        .filter_map(|u| u.trim().parse::<iroh::RelayUrl>().ok())
+        .collect();
+    if parsed.is_empty() {
+        note("自建中转地址解析失败，继续用默认 relay".to_string());
+        return builder;
+    }
+    note(format!("使用自建中转 {} 台", parsed.len()));
+    builder.relay_mode(iroh::RelayMode::custom(parsed))
+}
+
 /// 取锁时容忍 poison：上一次 panic 不该让后续每次调用都跟着炸。
 fn lk<T>(m: &'static Mutex<T>) -> MutexGuard<'static, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -178,7 +203,7 @@ fn start_endpoint(seed_hex: &str) -> Option<String> {
     let begin = std::time::Instant::now();
     // 先带 mDNS 试；它失败不能让整个端点起不来，退回只有公网发现的版本。
     let with_mdns = rt.block_on(async {
-        Endpoint::builder(presets::N0)
+        apply_relays(Endpoint::builder(presets::N0))
             .secret_key(key_from(&raw))
             .alpns(vec![ALPN.to_vec()])
             // mDNS 局域网发现必须挂在 builder 上：它的 build 内部要拿 tokio 句柄，
@@ -197,7 +222,7 @@ fn start_endpoint(seed_hex: &str) -> Option<String> {
         Err(e) => {
             note(format!("mDNS 装上失败，退回公网发现：{e}"));
             let plain = rt.block_on(async {
-                Endpoint::builder(presets::N0)
+                apply_relays(Endpoint::builder(presets::N0))
                     .secret_key(key_from(&raw))
                     .alpns(vec![ALPN.to_vec()])
                     .bind()
@@ -300,6 +325,24 @@ fn path_of(handle: i64) -> String {
 // ---------------------------------------------------------------------------
 
 #[no_mangle]
+/// 设置自建中转。必须在 nativeStart 之前调用（端点在 bind 时就把 relay 定下来了）。
+/// 传空串等于恢复官方默认 relay。
+#[no_mangle]
+pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeSetRelays<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    urls: JString<'local>,
+) -> jboolean {
+    let text: String = env.get_string(&urls).map(|s| s.into()).unwrap_or_default();
+    let list: Vec<String> = text
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    *lk(relay_slot()) = list;
+    1
+}
+
 pub extern "system" fn Java_com_handemu_connect_NativeLink_nativeStart<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,

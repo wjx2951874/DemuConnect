@@ -163,6 +163,8 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
         runCatching { startDiscovery() }
         // iroh 起得慢（建 tokio 运行时 + bind 端点），放后台，不拖住界面
         thread(isDaemon = true, name = "iroh-boot") {
+            // 自建中转必须在端点 bind 之前塞进原生层，否则整轮都用官方 relay
+            IrohLink.relays = relayConfigText()
             IrohLink.start(store.irohSeed)
             if (IrohLink.isReady()) {
                 irohReady = true

@@ -37,6 +37,33 @@ fun dataDir(): File {
 }
 
 /**
+ * 自建中转配置。
+ *
+ * 读取顺序：环境变量 DEMU_IROH_RELAYS → 数据目录下的 relay.txt。
+ * 文件里一行一个 https URL，可以写多行，也支持逗号分隔，# 开头是注释。
+ * 空值表示继续用 n0 官方 relay（国内网络下通常连不上，跨网会表现为「一直打洞」）。
+ */
+fun relayConfigText(): String {
+    System.getenv("DEMU_IROH_RELAYS")?.takeIf { it.isNotBlank() }?.let { return it.trim() }
+    val file = File(dataDir(), "relay.txt")
+    if (!file.isFile) return ""
+    return runCatching {
+        file.readLines()
+            .map { it.substringBefore('#').trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString(",")
+    }.getOrDefault("")
+}
+
+/** 保存自建中转；空串表示恢复官方 relay。下次启动内核时生效。 */
+fun saveRelayConfig(text: String) {
+    runCatching {
+        val file = File(dataDir(), "relay.txt")
+        if (text.isBlank()) file.delete() else file.writeText(text.trim() + "\n")
+    }
+}
+
+/**
  * 身份与已配对设备。存成单个 JSON 文件，字段名与 Android 端 SharedPreferences 里的键保持一致，
  * 方便以后做「从手机导出一份配置」这种迁移。
  */
