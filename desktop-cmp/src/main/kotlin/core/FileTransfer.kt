@@ -53,6 +53,34 @@ class FileTransferCenter(
     private val sockets = ConcurrentHashMap<String, MutableList<Socket>>()
     private val cancelled = ConcurrentHashMap.newKeySet<String>()
 
+    /** 每个传输最后一次有字节的时间；跨网读没有 socket 超时，只能靠这个兜住卡死。 */
+    private val lastActivity = ConcurrentHashMap<String, Long>()
+
+    init {
+        // 60 秒一个字节都没动，就不是慢，是断了。iroh 的读没有超时，不主动收就会永远挂起。
+        thread(isDaemon = true, name = "demu-transfer-watchdog") {
+            while (true) {
+                val now = System.currentTimeMillis()
+                transfers.forEach { item ->
+                    if (item.status != LocalTransfer.Status.TRANSFERRING) return@forEach
+                    val last = lastActivity[item.id] ?: return@forEach
+                    if (now - last > 60_000) {
+                        cancelled.add(item.id)
+                        sockets[item.id]?.forEach { runCatching { it.close() } }
+                        update(item.id) {
+                            it.copy(
+                                status = LocalTransfer.Status.FAILED,
+                                message = "60 秒没有数据，连接可能已经断了",
+                                speedBps = 0,
+                            )
+                        }
+                    }
+                }
+                Thread.sleep(5_000)
+            }
+        }
+    }
+
     /** 接收侧的一条会话：token、已收字节、还在跑的流。 */
     private class Incoming(
         val id: String,
@@ -185,6 +213,7 @@ class FileTransferCenter(
         }
 
         lastResumeOffset = offset
+        lastActivity[id] = System.currentTimeMillis()
         val ranges = buildRanges(size - offset, streams).map { (from, to) -> (from + offset) to (to + offset) }
         update(id) {
             it.copy(
@@ -641,6 +670,7 @@ class FileTransferCenter(
         if (!lastUi.compareAndSet(previous, now)) return
         val elapsed = (now - startMs).coerceAtLeast(1)
         val speed = total * 1000 / elapsed
+        lastActivity[id] = now
         update(id) { it.copy(sentBytes = total, speedBps = speed) }
     }
 

@@ -121,6 +121,98 @@ fun main(args: Array<String>) {
             Thread.sleep(240_000)
         }
 
+        // 跨网文件流入站：对端开一条流、首行写 FILE_DATA_CONNECT、后面跟裸字节。
+        // 这条路径和 Engine.watchIrohStreams 用的是同一套 take + readHandshakeLine。
+        "filerecv" -> {
+            log("DIAG=" + IrohLink.diagnose())
+            thread(isDaemon = true, name = "probe-file-accept") {
+                while (true) {
+                    val handle = com.handemu.connect.NativeLink.nativeTakeIncoming()
+                    if (handle == 0L) {
+                        Thread.sleep(500)
+                        continue
+                    }
+                    val prepared = com.handemu.connect.NativeLink.nativePrepareIncoming(handle)
+                    log("PREPARE=$prepared")
+                    thread(isDaemon = true, name = "probe-file-watch-$handle") {
+                        val c0 = IrohLink.channel(handle, 0)
+                        val ctrl = BufferedReader(InputStreamReader(IrohChanInputStream(c0), Charsets.UTF_8)).readLine()
+                        log("CTRL=$ctrl")
+                        while (IrohLink.isAlive(handle)) {
+                            for (index in 1..IrohLink.MAX_CHANNEL) {
+                                val chan = IrohLink.takeChannel(handle, index)
+                                if (chan == 0L) continue
+                                log("TAKE_STREAM index=$index chan=$chan")
+                                thread(isDaemon = true, name = "probe-file-$index") {
+                                    val socket = IrohSocket(chan, handle)
+                                    val first = readHandshakeLine(socket.getInputStream())
+                                    log("STREAM_HEAD index=$index head=$first")
+                                    // 按 end-start 边界读，别等 EOF：iroh 断链感知很慢，等它容易误判成卡死。
+                                    val expect = runCatching {
+                                        val head = org.json.JSONObject(first.orEmpty())
+                                        head.optLong("end") - head.optLong("start")
+                                    }.getOrDefault(-1L)
+                                    var total = 0L
+                                    val buffer = ByteArray(1 shl 16)
+                                    while (expect < 0 || total < expect) {
+                                        val read = socket.getInputStream().read(buffer, 0, buffer.size)
+                                        if (read <= 0) break
+                                        total += read
+                                    }
+                                    log("STREAM_BYTES index=$index total=$total expect=$expect")
+                                    socket.close()
+                                }
+                            }
+                            Thread.sleep(200)
+                        }
+                    }
+                }
+            }
+            Thread.sleep(300_000)
+        }
+
+        "filesend" -> {
+            val target = args.getOrNull(2)
+            if (target.isNullOrBlank()) {
+                log("DIAL_NO_TARGET")
+                kotlin.system.exitProcess(4)
+            }
+            var handle = 0L
+            var tries = 0
+            while (handle == 0L && tries < 30) {
+                tries++
+                handle = IrohLink.dial(target)
+                if (handle == 0L) Thread.sleep(1_000)
+            }
+            log("DIALED handle=$handle path=" + IrohLink.pathOf(handle))
+            if (handle == 0L) kotlin.system.exitProcess(5)
+            val c0 = IrohLink.channel(handle, 0)
+            BufferedWriter(OutputStreamWriter(IrohChanOutputStream(c0), Charsets.UTF_8)).apply {
+                write("STREAM_TEST\n")
+                flush()
+            }
+            Thread.sleep(800)
+            val chan = IrohLink.openChannel(handle, 2)
+            log("OPEN2=$chan err=" + IrohLink.lastError())
+            if (chan == 0L) kotlin.system.exitProcess(8)
+            val output = IrohChanOutputStream(chan)
+            output.write(
+                ("{\"type\":\"FILE_DATA_CONNECT\",\"id\":\"probe\",\"token\":\"t\",\"start\":0,\"end\":1048576}\n")
+                    .toByteArray(),
+            )
+            output.flush()
+            val chunk = ByteArray(1 shl 16)
+            var sent = 0L
+            while (sent < 1024L * 1024) {
+                output.write(chunk)
+                sent += chunk.size
+            }
+            output.flush()
+            log("SENT=$sent")
+            Thread.sleep(3_000)
+            kotlin.system.exitProcess(0)
+        }
+
         "streamdial" -> {
             val target = args.getOrNull(2)
             if (target.isNullOrBlank()) {
