@@ -104,6 +104,8 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
     val port: Int get() = localPort
 
     private val links = ConcurrentHashMap<String, LinkSession>()
+    /** 正在拨号的设备，避免每轮广播都叠一个几十秒的 iroh 拨号。 */
+    private val dialing = ConcurrentHashMap.newKeySet<String>()
     private val discovered = ConcurrentHashMap<String, DiscoveredPeer>()
     private val infoCache = ConcurrentHashMap<String, JSONObject>()
 
@@ -432,14 +434,19 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
         onChange()
     }
 
-    /** 连一台已配对设备：先局域网 TCP，不通再 iroh。 */
+    /** 连一台已配对设备：先局域网 TCP，不通再 iroh。同一台设备同时只允许一个拨号在飞。 */
     fun connect(peerId: String) {
         val stored = store.peer(peerId) ?: return
         if (links[peerId]?.alive == true) return
+        if (!dialing.add(peerId)) return
         thread(isDaemon = true, name = "demu-dial") {
-            val lanOk = runCatching { dialLan(stored) }.getOrDefault(false)
-            if (!lanOk && stored.node.isNotBlank()) runCatching { dialIroh(stored) }
-            refreshPeers()
+            try {
+                val lanOk = runCatching { dialLan(stored) }.getOrDefault(false)
+                if (!lanOk && stored.node.isNotBlank()) runCatching { dialIroh(stored) }
+                refreshPeers()
+            } finally {
+                dialing.remove(peerId)
+            }
         }
     }
 
