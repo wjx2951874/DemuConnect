@@ -88,9 +88,80 @@
     background:rgba(245,158,11,.12);color:#91530a;border:1px solid rgba(245,158,11,.25);
   }
   .banner.show{display:block}
+
+  /* ---------- 登录门 ---------- */
+  #gate{
+    position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;
+    padding:24px;overflow:auto;
+    background:
+      radial-gradient(900px 520px at 18% -10%,#dbe6ff 0,rgba(219,230,255,0) 62%),
+      radial-gradient(760px 460px at 92% 108%,#e6dcff 0,rgba(230,220,255,0) 60%),
+      #f4f6fb;
+  }
+  body.entered #gate{display:none}
+  body:not(.entered) header,body:not(.entered) main{display:none}
+  .gate-card{
+    width:100%;max-width:404px;background:rgba(255,255,255,.86);
+    border:1px solid rgba(255,255,255,.95);border-radius:26px;padding:30px 28px 26px;
+    box-shadow:0 34px 70px -34px rgba(23,35,75,.42);backdrop-filter:blur(20px) saturate(150%);
+  }
+  .gate-brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:15px;margin-bottom:22px}
+  .gate-brand .mark{width:32px;height:32px;border-radius:11px;font-size:15px}
+  .gate-card h1{margin:0 0 6px;font-size:24px;letter-spacing:-.02em}
+  .gate-card .lead{margin:0 0 20px;font-size:13px;color:var(--ink-2);line-height:1.7}
+  .gate-card label{display:block;font-size:12px;font-weight:600;color:var(--ink-2);margin:14px 0 6px}
+  .gate-card input[type=text],.gate-card input[type=password]{
+    width:100%;margin:0;padding:13px 14px;border-radius:14px;border:1px solid var(--line);
+    background:#fff;font-size:14.5px;letter-spacing:0;text-align:left;font-weight:500;
+    font-family:inherit;color:var(--ink);outline:none;
+  }
+  .gate-card input:focus{border-color:rgba(47,107,255,.5);box-shadow:0 0 0 4px rgba(47,107,255,.10)}
+  .gate-card .primary{margin-top:20px}
+  .gate-sep{display:flex;align-items:center;gap:10px;margin:18px 0 4px;color:var(--ink-3);font-size:11.5px}
+  .gate-sep::before,.gate-sep::after{content:"";flex:1;height:1px;background:var(--line)}
+  .pair-mini{margin-top:6px;display:none}
+  .pair-mini.show{display:block}
+  .pair-mini input{font-size:19px;letter-spacing:.3em;text-align:center;font-family:ui-monospace,Menlo,monospace;font-weight:700}
+  .gate-foot{margin-top:16px;font-size:11.5px;color:var(--ink-3);line-height:1.7;text-align:center}
+  .gate-banner{display:none;margin-top:14px;padding:10px 12px;border-radius:12px;font-size:12.5px;line-height:1.6}
+  .gate-banner.show{display:block}
+
+  /* 侧栏用户条 */
+  .userchip{display:flex;align-items:center;gap:10px}
+  .avatar{width:34px;height:34px;border-radius:12px;background:linear-gradient(150deg,#3f7bff,#1d4ed8);color:#fff;
+    display:grid;place-items:center;font-weight:800;font-size:14px}
+  .userchip .meta{flex:1;min-width:0}
+  .userchip .meta b{display:block;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .userchip .meta span{font-size:11.5px;color:var(--ink-3)}
+  .userchip button{width:auto;margin:0;padding:7px 12px;font-size:12px;border-radius:11px}
 </style>
 </head>
 <body>
+
+<section id="gate">
+  <div class="gate-card">
+    <div class="gate-brand"><span class="mark">D</span><span>DemuConnect</span></div>
+    <h1>登录后开始</h1>
+    <p class="lead">用手机 App 里的同一个账号登录。登录后，你的设备会自动出现在列表里，点一下就能在浏览器里看到并操作。</p>
+
+    <label for="gUser">账号</label>
+    <input type="text" id="gUser" placeholder="邮箱或账号" autocomplete="username" autocapitalize="off" spellcheck="false">
+    <label for="gPass">密码</label>
+    <input type="password" id="gPass" placeholder="密码" autocomplete="current-password">
+    <button class="primary" id="gLogin">登录</button>
+    <div class="gate-banner" id="gBanner"></div>
+
+    <div class="gate-sep">没有账号就先用配对码</div>
+    <button class="ghost" id="gPairToggle">用配对码连接</button>
+    <div class="pair-mini" id="gPairBox">
+      <label for="gCode">手机 App →「更多 → 网页控制台」里的 6 位码</label>
+      <input type="text" id="gCode" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="off">
+      <button id="gPairGo">连接</button>
+    </div>
+
+    <div class="gate-foot">同一账号的设备互通 · 数据直连，不经过中转存储</div>
+  </div>
+</section>
 
 <header>
   <div class="bar">
@@ -109,19 +180,12 @@
   </div>
 
   <aside>
-    <div class="card" id="cardAccount">
-      <h3>账户</h3>
-      <div id="loginForm">
-        <p>和 App 同一个账号，登录后自动列出在线设备。</p>
-        <input type="text" id="acctUser" placeholder="账号 / 邮箱" autocomplete="username" style="font-size:15px;letter-spacing:0;text-align:left;font-weight:500">
-        <input type="password" id="acctPass" placeholder="密码" autocomplete="current-password" style="font-size:15px;letter-spacing:0;text-align:left;font-weight:500">
-        <button id="btnLogin">登录</button>
+    <div class="card" id="cardAccount" style="display:none">
+      <div class="userchip">
+        <div class="avatar" id="whoAvatar">D</div>
+        <div class="meta"><b id="whoName">—</b><span id="whoSub"></span></div>
+        <button id="btnLogout" class="ghost">退出</button>
       </div>
-      <div id="profileBox" style="display:none">
-        <div class="who"><span id="whoName">—</span><span id="whoSub" class="sub"></span></div>
-        <button id="btnLogout" class="ghost">退出登录</button>
-      </div>
-      <div class="banner" id="acctBanner"></div>
     </div>
 
     <div class="card">
@@ -638,13 +702,12 @@
   var token = localStorage.getItem(TOKEN_KEY) || "";
   var onlineDevices = [];
 
-  function acctBanner(text, isError){
-    var el = $("acctBanner");
-    if (!text){ el.classList.remove("show"); return; }
+  function gateBanner(text, isError){
+    var el = $("gBanner");
+    if (!text){ el.classList.remove("show"); el.textContent = ""; return; }
     el.textContent = text;
-    el.style.background = isError ? "rgba(225,29,72,.10)" : "rgba(22,163,74,.10)";
-    el.style.color = isError ? "#9f1239" : "#166534";
-    el.style.borderColor = isError ? "rgba(225,29,72,.22)" : "rgba(22,163,74,.22)";
+    el.style.background = isError ? "rgba(225,29,72,.10)" : "rgba(47,107,255,.09)";
+    el.style.color = isError ? "#9f1239" : "#1d4ed8";
     el.classList.add("show");
   }
 
@@ -661,10 +724,7 @@
       return res.text().then(function(text){
         var json = {};
         try { json = JSON.parse(text || "{}"); } catch(e){}
-        if (!res.ok) {
-          var msg = json.detail || json.message || ("HTTP " + res.status);
-          throw new Error(msg);
-        }
+        if (!res.ok) throw new Error(json.detail || json.message || ("HTTP " + res.status));
         return json;
       });
     });
@@ -679,77 +739,98 @@
     return "";
   }
 
+  /* 登录门 → 控制台 */
+  function enterConsole(){
+    document.body.classList.add("entered");
+    $("cardAccount").style.display = "block";
+    $("btnRefresh").disabled = false;
+    $("devHint").textContent = "点设备就能连上，同一时间连一台。";
+    renderDevices();
+  }
+
+  function leaveConsole(){
+    document.body.classList.remove("entered");
+    $("cardAccount").style.display = "none";
+    $("devList").innerHTML = "";
+    $("btnRefresh").disabled = true;
+    disconnect(true);
+  }
+
+  function fillProfile(me){
+    var name = (me && (me.nickname || me.username)) || "已登录";
+    $("whoName").textContent = name;
+    $("whoSub").textContent = (me && me.email) || "";
+    $("whoAvatar").textContent = name.trim().charAt(0).toUpperCase() || "D";
+  }
+
   function login(){
-    var user = ($("acctUser").value || "").trim();
-    var pass = $("acctPass").value || "";
-    if (!user || !pass){ acctBanner("请输入账号和密码", true); return; }
-    $("btnLogin").disabled = true;
-    acctBanner("正在登录…");
+    var user = ($("gUser").value || "").trim();
+    var pass = $("gPass").value || "";
+    if (!user || !pass){ gateBanner("请输入账号和密码", true); return; }
+    $("gLogin").disabled = true;
+    $("gLogin").textContent = "登录中…";
+    gateBanner("正在登录…");
     apiCall("/acct/api/auth/login", { method: "POST", body: { identifier: user, password: pass } })
       .then(function(json){
         var t = pickToken(json);
-        if (!t) throw new Error("登录成功但没拿到 token");
+        if (!t) throw new Error("登录成功但没返回 token");
         token = t;
         localStorage.setItem(TOKEN_KEY, t);
-        $("acctPass").value = "";
-        acctBanner("");
-        return refreshAccount();
+        $("gPass").value = "";
+        gateBanner("");
+        return bootstrap();
       })
-      .catch(function(err){ acctBanner(err.message || "登录失败", true); })
-      .finally(function(){ $("btnLogin").disabled = false; });
+      .catch(function(err){ gateBanner(err.message || "登录失败", true); })
+      .finally(function(){
+        $("gLogin").disabled = false;
+        $("gLogin").textContent = "登录";
+      });
   }
 
   function logout(){
     token = "";
     localStorage.removeItem(TOKEN_KEY);
     onlineDevices = [];
-    renderProfile(null);
-    renderDevices();
-    disconnect(false);
+    leaveConsole();
+    $("gUser").value = "";
+    $("gPass").value = "";
+    gateBanner("");
   }
 
-  function renderProfile(me){
-    if (me){
-      $("loginForm").style.display = "none";
-      $("profileBox").style.display = "block";
-      $("whoName").textContent = me.nickname || me.username || "已登录";
-      $("whoSub").textContent = me.email || "";
-      $("btnRefresh").disabled = false;
-      $("devHint").textContent = "点击设备即可连接，同一时间只能连一台。";
-    } else {
-      $("loginForm").style.display = "block";
-      $("profileBox").style.display = "none";
-      $("btnRefresh").disabled = true;
-      $("devHint").textContent = "登录后这里会显示已上线的设备。";
-    }
-  }
-
-  function refreshAccount(){
-    var me = null;
+  /* 已登录时拉一次账户 + 设备，成功才放行到控制台 */
+  function bootstrap(){
     return apiCall("/acct/api/auth/me").then(function(json){
-      me = json.data || json.user || json;
-      renderProfile(me);
-      return loadDevices();
+      fillProfile(json.data || json.user || json);
+      return apiCall("/api/online");
+    }).then(function(json){
+      onlineDevices = json.devices || [];
+      enterConsole();
     }).catch(function(err){
-      if (/登录|401|Unauthorized|凭证/.test(err.message || "")){
+      onlineDevices = [];
+      if (/401|Unauthorized|登录|凭证|token/i.test(err.message || "")){
         token = "";
         localStorage.removeItem(TOKEN_KEY);
+        throw new Error("登录状态已失效，请重新登录");
       }
-      renderProfile(null);
-      renderDevices();
-      acctBanner(err.message || "读取账户失败", true);
+      throw err;
     });
+  }
+
+  function loadDevices(){
+    if (!token) return Promise.resolve();
+    return apiCall("/api/online").then(function(json){
+      onlineDevices = json.devices || [];
+      renderDevices();
+    }).catch(function(){});
   }
 
   function renderDevices(){
     var box = $("devList");
+    if (!box) return;
     box.innerHTML = "";
-    if (!token){
-      box.innerHTML = '<div class="dev-item empty">登录后显示</div>';
-      return;
-    }
+    if (!token){ box.innerHTML = '<div class="dev-item empty">登录后显示</div>'; return; }
     if (!onlineDevices.length){
-      box.innerHTML = '<div class="dev-item empty">当前没有设备上线，去手机上打开「网页控制台」</div>';
+      box.innerHTML = '<div class="dev-item empty">没有设备在线，去手机上打开「网页控制台 → 上线」</div>';
       return;
     }
     onlineDevices.forEach(function(dev){
@@ -766,17 +847,6 @@
       btn.addEventListener("click", function(){ connectDevice(dev.device_id); });
       row.appendChild(nm); row.appendChild(st); row.appendChild(btn);
       box.appendChild(row);
-    });
-  }
-
-  function loadDevices(){
-    return apiCall("/api/online").then(function(json){
-      onlineDevices = json.devices || [];
-      renderDevices();
-    }).catch(function(err){
-      onlineDevices = [];
-      renderDevices();
-      acctBanner(err.message || "读取设备失败", true);
     });
   }
 
@@ -810,7 +880,7 @@
   }
 
   function connectDevice(deviceId){
-    if (!token){ acctBanner("请先登录", true); return; }
+    if (!token){ gateBanner("请先登录", true); leaveConsole(); return; }
     clearBanner();
     var proto = location.protocol === "https:" ? "wss:" : "ws:";
     var url = proto + "//" + location.host + "/ws?role=client&device=" +
@@ -819,9 +889,9 @@
     setTimeout(loadDevices, 1500);
   }
 
-  function connect(){
-    var code = ($("code").value || "").trim();
-    if (!/^\d{6}$/.test(code)){ showBanner("配对码是 6 位数字。"); return; }
+  function connectWithCode(rawCode){
+    var code = (rawCode || "").trim();
+    if (!/^[0-9]{6}$/.test(code)){ showBanner("配对码是 6 位数字。"); return; }
     clearBanner();
     var proto = location.protocol === "https:" ? "wss:" : "ws:";
     startStream(proto + "//" + location.host + "/ws?role=client&code=" + encodeURIComponent(code),
@@ -837,20 +907,38 @@
     if (!silent) setStatus("未连接", "");
   }
 
-  $("btnConnect").addEventListener("click", connect);
+  $("btnConnect").addEventListener("click", function(){ connectWithCode($("code").value); });
   $("btnHangup").addEventListener("click", function(){ disconnect(false); });
-  $("code").addEventListener("keydown", function(ev){ if (ev.key === "Enter") connect(); });
-  $("btnLogin").addEventListener("click", login);
+  $("code").addEventListener("keydown", function(ev){ if (ev.key === "Enter") connectWithCode($("code").value); });
+  $("gLogin").addEventListener("click", login);
+  $("gPass").addEventListener("keydown", function(ev){ if (ev.key === "Enter") login(); });
+  $("gUser").addEventListener("keydown", function(ev){ if (ev.key === "Enter") $("gPass").focus(); });
   $("btnLogout").addEventListener("click", logout);
   $("btnRefresh").addEventListener("click", function(){ loadDevices(); });
-  $("acctPass").addEventListener("keydown", function(ev){ if (ev.key === "Enter") login(); });
+  $("gPairToggle").addEventListener("click", function(){ $("gPairBox").classList.toggle("show"); });
+  $("gPairGo").addEventListener("click", function(){
+    var code = ($("gCode").value || "").trim();
+    if (!/^[0-9]{6}$/.test(code)){ gateBanner("配对码是 6 位数字", true); return; }
+    gateBanner("");
+    document.body.classList.add("entered");
+    connectWithCode(code);
+  });
 
-  renderDevices();
-  if (token) refreshAccount();
   setInterval(function(){ if (token) loadDevices(); }, 8000);
 
+  // 有存下来的 token 就直接试着进；失败退回登录门
+  if (token){
+    gateBanner("正在进入…");
+    bootstrap().then(function(){ gateBanner(""); })
+      .catch(function(err){ gateBanner(err.message || "请重新登录", true); leaveConsole(); });
+  }
+
   var m = /[?&]code=(\d{6})/.exec(location.search || "");
-  if (m){ $("code").value = m[1]; connect(); }
+  if (m){
+    $("code").value = m[1];
+    document.body.classList.add("entered");
+    connectWithCode(m[1]);
+  }
 
   if (!("VideoDecoder" in window)){
     showBanner("当前浏览器不支持 WebCodecs，画面将无法解码。请用 Chrome / Edge 或 Safari 16.4 以上。");
