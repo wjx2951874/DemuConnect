@@ -4,7 +4,6 @@ import java.io.BufferedWriter
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStreamWriter
-import java.net.InetSocketAddress
 import java.net.Socket
 
 /**
@@ -12,14 +11,17 @@ import java.net.Socket
  *
  * 两台设备不在同一局域网时，双方都主动连到中继服务器，由服务器把两条 TCP 拼成一条。
  * 通道用 tag 区分：link 走链路握手，d:<id> 走屏幕/文件的裸数据流。
+ *
+ * 中继端点由 [RelayEndpoints] 提供主备候选：presence 建连时选定当前端点，
+ * 配对 / TURN / 探测都跟随该端点；当前端点不可达时按候选顺序自动切换。
  */
 object RelayClient {
-    const val HOST = "47.86.39.70"
-    const val PORT = 8443
-    const val TOKEN = "be55628694d58da7"
     const val LINK_TAG = "link"
 
+    val TOKEN: String get() = RelayEndpoints.TOKEN
+
     class Presence(
+        val endpoint: RelayEndpoint,
         val socket: Socket,
         val reader: java.io.BufferedReader,
         val writer: BufferedWriter,
@@ -41,47 +43,60 @@ object RelayClient {
 
     /** 请求一条管道并等到对方到达（READY）。服务器最长等 20 秒。 */
     fun openPair(selfId: String, peerId: String, tag: String, waitMs: Int = 19_000): Socket {
-        val socket = Socket()
-        try {
-            socket.tcpNoDelay = true
-            socket.connect(InetSocketAddress(HOST, PORT), 8_000)
-            socket.soTimeout = waitMs
-            val out = socket.getOutputStream()
-            out.write("DEMU1 pair $selfId $peerId $TOKEN $tag\n".toByteArray())
-            out.flush()
-            val line = readLine(socket.getInputStream()) ?: throw IOException("中继无响应")
-            when {
-                line == "READY" -> {
-                    socket.soTimeout = 0
-                    return socket
+        // 先用当前端点，失败再按候选顺序切到其它中继。
+        val order = linkedSetOf(RelayEndpoints.active) +
+            RelayEndpoints.candidates.filter { it != RelayEndpoints.active }
+        var failure: Throwable? = null
+        for (ep in order) {
+            val socket = Socket()
+            try {
+                socket.tcpNoDelay = true
+                socket.connect(ep.address, 8_000)
+                socket.soTimeout = waitMs
+                val out = socket.getOutputStream()
+                out.write("DEMU1 pair $selfId $peerId $TOKEN $tag\n".toByteArray())
+                out.flush()
+                val line = readLine(socket.getInputStream()) ?: throw IOException("中继无响应")
+                when {
+                    line == "READY" -> {
+                        socket.soTimeout = 0
+                        RelayEndpoints.markActive(ep)
+                        return socket
+                    }
+                    line.startsWith("ERR") -> throw IOException("中继拒绝：$line")
+                    else -> throw IOException("中继握手异常：$line")
                 }
-                line.startsWith("ERR") -> throw IOException("中继拒绝：$line")
-                else -> throw IOException("中继握手异常：$line")
+            } catch (t: Throwable) {
+                failure = t
+                runCatching { socket.close() }
             }
-        } catch (t: Throwable) {
-            runCatching { socket.close() }
-            throw t
         }
+        throw failure ?: IOException("中继不可达")
     }
 
     /** 登记在线并建立推送通道；返回后可以持续读 EVENT 行。 */
     fun openPresence(selfId: String): Presence {
-        val socket = Socket()
-        try {
-            socket.tcpNoDelay = true
-            socket.connect(InetSocketAddress(HOST, PORT), 8_000)
-            socket.soTimeout = 70_000
-            val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream()))
-            writer.write("DEMU1 presence $selfId - $TOKEN\n")
-            writer.flush()
-            val reader = socket.getInputStream().bufferedReader()
-            val first = reader.readLine() ?: throw IOException("中继在线查询无响应")
-            if (first.startsWith("ERR")) throw IOException(first)
-            return Presence(socket, reader, writer, first)
-        } catch (t: Throwable) {
-            runCatching { socket.close() }
-            throw t
+        var failure: Throwable? = null
+        for (ep in RelayEndpoints.candidates) {
+            val socket = Socket()
+            try {
+                socket.tcpNoDelay = true
+                socket.connect(ep.address, 8_000)
+                socket.soTimeout = 70_000
+                val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream()))
+                writer.write("DEMU1 presence $selfId - $TOKEN\n")
+                writer.flush()
+                val reader = socket.getInputStream().bufferedReader()
+                val first = reader.readLine() ?: throw IOException("中继在线查询无响应")
+                if (first.startsWith("ERR")) throw IOException(first)
+                RelayEndpoints.markActive(ep)
+                return Presence(ep, socket, reader, writer, first)
+            } catch (t: Throwable) {
+                failure = t
+                runCatching { socket.close() }
+            }
         }
+        throw failure ?: IOException("中继不可达")
     }
 
     /**

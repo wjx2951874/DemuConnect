@@ -2,7 +2,6 @@ package com.handemu.connect.pairing
 
 import java.net.DatagramPacket
 import java.net.DatagramSocket
-import java.net.InetAddress
 import java.net.InetSocketAddress
 
 /**
@@ -27,7 +26,8 @@ object TurnSession {
     ): Pair<DatagramSocket, InetSocketAddress>? {
         val socket = runCatching { DatagramSocket() }.getOrNull() ?: return null
         return runCatching {
-            val server = InetSocketAddress(InetAddress.getByName(RelayClient.HOST), RelayClient.PORT)
+            val ep = RelayEndpoints.active
+            val server = InetSocketAddress(ep.host, ep.port)
             socket.soTimeout = timeoutMs
             val hello = "DEMU1 turn $selfId $peerId ${RelayClient.TOKEN}\n".toByteArray()
             socket.send(DatagramPacket(hello, hello.size, server))
