@@ -38,6 +38,19 @@ class SmsNotificationListener : NotificationListenerService() {
         Notification.CATEGORY_RECOMMENDATION,
     )
 
+    /**
+     * 通知被划掉/自动消失：让对端也撤掉那条系统通知。
+     * 自己的通知（packageName == 本应用）直接跳过，否则会和自己发的流转通知来回打架。
+     */
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        val current = sbn ?: return
+        if (current.packageName == packageName) return
+        com.handemu.connect.messages.NotificationClickBridge.forget(current.key)
+        if (!com.handemu.connect.messages.FlowNotifier.forwardEnabled(applicationContext)) return
+        val app = applicationContext as? DemuApp ?: return
+        app.messageCenter.publishNotificationRemoved(current.key)
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val current = sbn ?: return
         if (current.packageName == packageName) return

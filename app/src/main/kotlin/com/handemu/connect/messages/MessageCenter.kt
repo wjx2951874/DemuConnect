@@ -27,6 +27,9 @@ import java.util.concurrent.atomic.AtomicLong
 /** 消息中心展示项；所有正文都是在本机解密后的内容，不上传明文日志。 */
 enum class FlowKind { USER_TEXT, SMS, APP_NOTIFICATION, CLIPBOARD }
 
+/** 通知撤回事件：不是一条消息，不参与 FlowKind 解析。 */
+private const val TYPE_NOTIFICATION_REMOVED = "notification_removed"
+
 /** 剪贴板去重窗口：同一段内容 10 分钟内只算一条。 */
 private const val ClipboardWindow = 10 * 60_000L
 
@@ -176,6 +179,21 @@ class MessageCenter(
                 .put("body", text.take(16_000))
                 .put("notificationKey", notificationKey.take(200))
                 .also { if (icon.isNotBlank()) it.put("icon", icon.take(24_000)) },
+        )
+        requestSync()
+    }
+
+    /**
+     * 通知被对方划掉/自动消失时调用。
+     * 只撤掉系统通知，历史消息保留 —— 用户回头还能在消息页看到它来过。
+     */
+    fun publishNotificationRemoved(notificationKey: String) {
+        if (notificationKey.isBlank()) return
+        enqueue(
+            stableEventId("notification_removed:$notificationKey"),
+            System.currentTimeMillis(),
+            JSONObject().put("type", TYPE_NOTIFICATION_REMOVED)
+                .put("notificationKey", notificationKey.take(200)),
         )
         requestSync()
     }
@@ -417,6 +435,11 @@ class MessageCenter(
         occurredAt: Long,
         own: Boolean,
     ) {
+        // 对方把通知划掉了：本机通知栏里那条也撤掉，消息列表不动。
+        if (payload.optString("type") == TYPE_NOTIFICATION_REMOVED) {
+            if (!own) FlowNotifier.cancel(context, payload.optString("notificationKey"))
+            return
+        }
         val kind = runCatching { FlowKind.valueOf(payload.getString("type")) }.getOrNull() ?: return
         val body = payload.optString(if (kind == FlowKind.USER_TEXT || kind == FlowKind.CLIPBOARD) "text" else "body")
         // 别人复制的东西只用来更新本机剪贴板，不再记一行：一次复制只该有一条记录（发起设备那条）。

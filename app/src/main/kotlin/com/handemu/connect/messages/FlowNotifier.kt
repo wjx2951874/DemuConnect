@@ -67,7 +67,17 @@ object FlowNotifier {
         if (!enabled) cancelAll(context)
     }
 
-    private fun idOf(message: FlowMessage): Int = ("demu-flow:" + message.id).hashCode()
+    /** 通知 id 统一按「来源设备的通知 key」算，撤回时才能算回同一个 id。 */
+    private fun idOfKey(notificationKey: String): Int = ("demu-flow:" + notificationKey).hashCode()
+
+    private fun idOf(message: FlowMessage): Int =
+        idOfKey(message.notificationKey.ifBlank { message.id })
+
+    /** 对方把通知划掉了，这边同步撤掉；消息列表保留，只是通知栏不再挂着。 */
+    fun cancel(context: Context, notificationKey: String) {
+        if (notificationKey.isBlank()) return
+        runCatching { NotificationManagerCompat.from(context).cancel(idOfKey(notificationKey)) }
+    }
 
     /**
      * 投一条系统通知。只在「对方流转过来」的通知上调用（own=false），
