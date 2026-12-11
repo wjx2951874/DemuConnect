@@ -618,6 +618,7 @@ private fun appLabel(item: FlowMessage): String = when (item.kind) {
     FlowKind.APP_NOTIFICATION -> item.title.ifBlank { "应用通知" }
     FlowKind.CLIPBOARD -> "剪贴板"
     FlowKind.USER_TEXT -> item.sourceName.ifBlank { "设备" }
+    FlowKind.IMAGE -> "图片"
 }
 
 /** 右上角元信息：设备名在前、时间在后，整体只有 10sp，不再挤标题。 */
