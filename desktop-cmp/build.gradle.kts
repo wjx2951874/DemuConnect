@@ -1,0 +1,44 @@
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+
+plugins {
+    kotlin("jvm") version "2.5.0"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.5.0"
+    id("org.jetbrains.compose") version "1.13.0"
+}
+
+group = "com.handemu.connect"
+version = "0.2.0"
+
+kotlin {
+    jvmToolchain(21)
+}
+
+// 与 miuix 官方 example 保持同一套版本，避免 Compose 运行时与组件库错配
+val miuixVersion = "0.9.5-rc06"
+
+dependencies {
+    implementation(compose.desktop.currentOs)
+    implementation("top.yukonga.miuix.kmp:miuix-ui:$miuixVersion")
+    implementation("top.yukonga.miuix.kmp:miuix-window:$miuixVersion")
+    implementation("top.yukonga.miuix.kmp:miuix-icons-symbol:$miuixVersion")
+}
+
+compose.desktop {
+    application {
+        mainClass = "ui.MainKt"
+        jvmArgs += listOf(
+            "--enable-native-access=ALL-UNNAMED",
+            "-Dskiko.rendering.windows.direct3DSynchronousLiveResize=true",
+        )
+        nativeDistributions {
+            targetFormats(TargetFormat.Msi, TargetFormat.Exe)
+            packageName = "DemuConnect"
+            packageVersion = "0.2.0"
+            windows {
+                menu = true
+                shortcut = true
+                menuGroup = "Demu"
+            }
+        }
+    }
+}

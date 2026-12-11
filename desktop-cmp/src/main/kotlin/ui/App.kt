@@ -1,0 +1,505 @@
+package ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.NavigationRail
+import top.yukonga.miuix.kmp.basic.NavigationRailItem
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.Switch
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.AppSettings
+import top.yukonga.miuix.kmp.icon.symbol.Computer
+import top.yukonga.miuix.kmp.icon.symbol.Send
+import top.yukonga.miuix.kmp.window.WindowDialog
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+private val PageTitles = listOf("设备", "传输", "设置")
+
+@Composable
+fun App(state: AppUiState) {
+    val behavior = MiuixScrollBehavior()
+    Row(modifier = Modifier.fillMaxSize().background(MiuixTheme.colorScheme.background)) {
+        NavigationRail(
+            expanded = true,
+            modifier = Modifier.fillMaxHeight(),
+            header = {
+                Column(modifier = Modifier.padding(start = 20.dp, top = 18.dp, bottom = 10.dp)) {
+                    Text("Demu 互联", style = MiuixTheme.textStyles.title4)
+                    Text(
+                        "本地直连 · 无账号",
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+            },
+        ) {
+            NavigationRailItem(
+                selected = state.page == 0,
+                onClick = { state.page = 0 },
+                icon = MiuixIcons.Symbol.Computer.toImageVector(),
+                label = "设备",
+            )
+            NavigationRailItem(
+                selected = state.page == 1,
+                onClick = { state.page = 1 },
+                icon = MiuixIcons.Symbol.Send.toImageVector(),
+                label = "传输",
+            )
+            NavigationRailItem(
+                selected = state.page == 2,
+                onClick = { state.page = 2 },
+                icon = MiuixIcons.Symbol.AppSettings.toImageVector(),
+                label = "设置",
+            )
+        }
+
+        Scaffold(
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+            topBar = {
+                TopAppBar(
+                    title = PageTitles[state.page],
+                    largeTitle = PageTitles[state.page],
+                    subtitle = when (state.page) {
+                        0 -> "已连接 ${state.onlineCount} 台设备"
+                        1 -> "局域网直连，走你的 Wi-Fi"
+                        else -> "接收、权限与外观"
+                    },
+                    expandable = true,
+                    scrollBehavior = behavior,
+                    defaultWindowInsetsPadding = false,
+                )
+            },
+        ) { padding ->
+            val listState = rememberLazyListState()
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .nestedScroll(behavior.nestedScrollConnection),
+                contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                when (state.page) {
+                    0 -> devicesPage(state)
+                    1 -> transfersPage(state)
+                    else -> settingsPage(state)
+                }
+            }
+        }
+    }
+
+    if (state.pairing) PairCodeDialog(state)
+}
+
+// ---------------- 设备页 ----------------
+
+private fun androidx.compose.foundation.lazy.LazyListScope.devicesPage(state: AppUiState) {
+    item { ThisComputerCard(state) }
+    item { SectionLabel("已配对设备") }
+    items(state.peers) { peer -> PeerRow(peer) }
+    item {
+        Button(
+            onClick = {
+                state.pairCode = "394 817"
+                state.pairPeerName = "新的 Android 设备"
+                state.pairing = true
+            },
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            colors = ButtonDefaults.buttonColorsPrimary(),
+        ) {
+            Text("添加设备")
+        }
+    }
+}
+
+@Composable
+private fun ThisComputerCard(state: AppUiState) {
+    Card(insideMargin = PaddingValues(18.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier.size(52.dp).clip(CircleShape).background(MiuixTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = MiuixIcons.Symbol.Computer.toImageVector(),
+                    contentDescription = null,
+                    modifier = Modifier.size(26.dp),
+                    tint = MiuixTheme.colorScheme.onPrimaryContainer,
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(state.localName, style = MiuixTheme.textStyles.title4)
+                Text(
+                    "ID ${state.localId}",
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text("这台电脑", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.primary)
+                Text("Windows", style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MiuixTheme.textStyles.footnote1,
+        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        modifier = Modifier.padding(start = 6.dp, top = 4.dp),
+    )
+}
+
+@Composable
+private fun PeerRow(peer: PeerDevice) {
+    Card(insideMargin = PaddingValues(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (peer.online) MiuixTheme.colorScheme.primaryContainer
+                        else MiuixTheme.colorScheme.secondaryContainer,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    peer.name.take(1),
+                    style = MiuixTheme.textStyles.title4,
+                    color = if (peer.online) MiuixTheme.colorScheme.onPrimaryContainer
+                    else MiuixTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(peer.name, style = MiuixTheme.textStyles.body1)
+                Text(
+                    buildString {
+                        append(if (peer.online) "在线" else "离线")
+                        if (peer.online && peer.link.isNotEmpty()) append(" · ${peer.link}")
+                        if (!peer.online && peer.link.isNotEmpty()) append(" · ${peer.link}")
+                        if (peer.ip.isNotEmpty()) append(" · ${peer.ip}")
+                    },
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+            if (peer.online && peer.battery >= 0) {
+                Text(
+                    buildString {
+                        append(peer.battery)
+                        append("%")
+                        if (peer.charging) append(" ⚡")
+                    },
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                Spacer(Modifier.width(10.dp))
+            }
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (peer.online) Color(0xFF34C759) else MiuixTheme.colorScheme.disabledOnSurface,
+                    ),
+            )
+        }
+    }
+}
+
+// ---------------- 传输页 ----------------
+
+private fun androidx.compose.foundation.lazy.LazyListScope.transfersPage(state: AppUiState) {
+    item { DropZoneCard() }
+    item { SectionLabel("传输记录") }
+    items(state.transfers) { item -> TransferRow(item) }
+}
+
+@Composable
+private fun DropZoneCard() {
+    Card(insideMargin = PaddingValues(28.dp)) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(
+                imageVector = MiuixIcons.Symbol.Send.toImageVector(),
+                contentDescription = null,
+                modifier = Modifier.size(34.dp),
+                tint = MiuixTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.height(10.dp))
+            Text("把文件拖到这里", style = MiuixTheme.textStyles.title4)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "也可以从手机端推送，走局域网直连不经过服务器",
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TransferRow(item: TransferItem) {
+    Card(insideMargin = PaddingValues(16.dp)) {
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(item.name, style = MiuixTheme.textStyles.body1, maxLines = 1)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        buildString {
+                            append(if (item.incoming) "接收" else "发送")
+                            append(" · ")
+                            append(formatSize(item.size))
+                            when (item.state) {
+                                TransferState.Running -> {
+                                    append(" · ")
+                                    append(formatSize(item.speed))
+                                    append("/s")
+                                }
+                                TransferState.Done -> append(" · 已完成")
+                                TransferState.Failed -> append(" · 失败")
+                            }
+                        },
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+                if (item.state == TransferState.Done) {
+                    Text("已保存", style = MiuixTheme.textStyles.footnote1, color = Color(0xFF34C759))
+                } else if (item.state == TransferState.Running) {
+                    Text(
+                        "${(item.progress * 100).toInt()}%",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.primary,
+                    )
+                }
+            }
+            if (item.state == TransferState.Running) {
+                Spacer(Modifier.height(10.dp))
+                ProgressBar(item.progress)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProgressBar(progress: Float) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(6.dp)
+            .clip(CircleShape)
+            .background(MiuixTheme.colorScheme.secondaryContainer),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(progress.coerceIn(0f, 1f))
+                .fillMaxHeight()
+                .clip(CircleShape)
+                .background(MiuixTheme.colorScheme.primary),
+        )
+    }
+}
+
+// ---------------- 设置页 ----------------
+
+private fun androidx.compose.foundation.lazy.LazyListScope.settingsPage(state: AppUiState) {
+    item { SectionLabel("这台电脑") }
+    item {
+        Card(insideMargin = PaddingValues(6.dp)) {
+            SettingRow("设备名称", state.localName)
+            SettingRow("设备 ID", state.localId, last = true)
+        }
+    }
+    item { SectionLabel("接收") }
+    item {
+        Card(insideMargin = PaddingValues(6.dp)) {
+            SettingRow("保存到", state.receiveDir)
+            SwitchRow("自动接收文件", "对方发起传输时不再询问", state.autoAccept) { state.autoAccept = it }
+            SwitchRow("剪贴板同步", "两台设备复制即互通", state.clipboardSync, last = true) { state.clipboardSync = it }
+        }
+    }
+    item { SectionLabel("连接") }
+    item {
+        Card(insideMargin = PaddingValues(6.dp)) {
+            SwitchRow(
+                "跨网中继",
+                "不在同一 Wi-Fi 时经中继转发，速度较慢",
+                state.relayEnabled,
+                last = false,
+            ) { state.relayEnabled = it }
+            SwitchRow("开机自启", "开机后在托盘常驻", state.startOnBoot, last = true) { state.startOnBoot = it }
+        }
+    }
+}
+
+@Composable
+private fun SettingRow(title: String, value: String, last: Boolean = false) {
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, style = MiuixTheme.textStyles.body1, modifier = Modifier.weight(1f))
+            Text(
+                value,
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                maxLines = 1,
+            )
+        }
+        if (!last) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 14.dp)
+                    .height(0.6.dp)
+                    .background(MiuixTheme.colorScheme.secondaryContainer),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(
+    title: String,
+    summary: String,
+    checked: Boolean,
+    last: Boolean = false,
+    onChange: (Boolean) -> Unit,
+) {
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MiuixTheme.textStyles.body1)
+                Text(
+                    summary,
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Switch(checked = checked, onCheckedChange = onChange)
+        }
+        if (!last) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 14.dp)
+                    .height(0.6.dp)
+                    .background(MiuixTheme.colorScheme.secondaryContainer),
+            )
+        }
+    }
+}
+
+// ---------------- 配对弹窗 ----------------
+
+@Composable
+private fun PairCodeDialog(state: AppUiState) {
+    WindowDialog(
+        show = state.pairing,
+        title = "与新设备配对",
+        summary = state.pairPeerName,
+        onDismissRequest = { state.pairing = false },
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                state.pairCode.split(" ").forEach { group ->
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 4.dp)
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                            .background(MiuixTheme.colorScheme.secondaryContainer)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            group,
+                            style = MiuixTheme.textStyles.title2,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                "在手机上输入这 6 位数字确认配对。配对码由两台设备的密钥协商产生，服务器看不到。",
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                TextButton(
+                    text = "取消",
+                    onClick = { state.pairing = false },
+                    modifier = Modifier.weight(1f),
+                )
+                Button(
+                    onClick = { state.pairing = false },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                ) {
+                    Text("完成")
+                }
+            }
+        }
+    }
+}
+
+private fun formatSize(bytes: Long): String = when {
+    bytes >= 1_000_000_000 -> String.format("%.2f GB", bytes / 1_000_000_000.0)
+    bytes >= 1_000_000 -> String.format("%.1f MB", bytes / 1_000_000.0)
+    bytes >= 1_000 -> String.format("%.1f KB", bytes / 1_000.0)
+    else -> "$bytes B"
+}
