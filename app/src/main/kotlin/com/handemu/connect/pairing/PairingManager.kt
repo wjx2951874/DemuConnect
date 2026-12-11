@@ -382,6 +382,19 @@ class PairingManager(
         startRelayPresence()
         startKeepAlive()
         addLinkMessageHandler { peerId, message -> handleP2pMessage(peerId, message) }
+        // 跨网：iroh 入站连接不再是只回 PONG 的哑管道，直接当一条普通链路处理。
+        // 这样桌面端拨过来走的就是和局域网完全相同的握手与业务分发。
+        IrohLink.controlHandler = { chan, handle ->
+            scope.launch {
+                val socket = IrohSocket(chan, handle)
+                rememberSocketMode(socket, LinkMode.P2p)
+                runCatching { handleIncoming(socket) }
+                    .onFailure {
+                        DLog.i(context, "iroh link failed: ${it.message}")
+                        runCatching { socket.close() }
+                    }
+            }
+        }
         registerNetworkCallback()
         scope.launch {
             delay(150)
@@ -1632,7 +1645,9 @@ class PairingManager(
         }
         val session = LinkSession(socket, reader, writer, peerPort)
         links.put(peerId, session)?.close()
-        val endpoint = runCatching { "${socket.inetAddress?.hostAddress}:${socket.port}" }.getOrDefault("?")
+        val endpoint = if (socket is IrohSocket) "iroh" else runCatching {
+            "${socket.inetAddress?.hostAddress}:${socket.port}"
+        }.getOrDefault("?")
         trace(peerId, "链路", "建立", "${socketKind(socket)} ← $endpoint")
         lastSeen[peerId] = android.os.SystemClock.elapsedRealtime()
         statusOf(peerId, "")
@@ -1648,8 +1663,8 @@ class PairingManager(
             // 应该立刻变灰或变亮，而不是等 15 秒一轮的 INFO_REQ 才更新。
             pushGrants(peerId)
         }
-        if (!isTunneled(socket)) scope.launch { keepStandby(peerId) }
-        scope.launch { delay(3_000); runP2pProbe(peerId) }
+        if (!isTunneled(socket) && socket !is IrohSocket) scope.launch { keepStandby(peerId) }
+        if (socket !is IrohSocket) scope.launch { delay(3_000); runP2pProbe(peerId) }
         scope.launch {
             try {
                 var ticks = 0

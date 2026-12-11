@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -54,6 +55,10 @@ private val PageTitles = listOf("设备", "传输", "账户", "设置", "控制"
 
 @Composable
 fun App(state: AppUiState) {
+    // Account / Engine 里的字段是普通 @Volatile，不是 Compose state：
+    // 这里读一次 revision，任何数据变化才会真的触发重组。
+    // 少了这一行，点登录后按钮不会变成「正在登录…」，登录成功也不会切到已登录界面。
+    state.revision
     val behavior = MiuixScrollBehavior()
     Row(modifier = Modifier.fillMaxSize().background(MiuixTheme.colorScheme.background)) {
         NavigationRail(
@@ -146,11 +151,18 @@ fun App(state: AppUiState) {
                 }
                 else -> {
                     val listState = rememberLazyListState()
+                    Box(
+                        modifier = Modifier.fillMaxSize().padding(padding),
+                        contentAlignment = Alignment.TopStart,
+                    ) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(padding)
+                            // 桌面是宽屏，手机上正好占满的卡片到这里会拉成一条长带；
+                            // 限宽后视觉上接近 Miuix 在手机上的比例。
+                            .widthIn(max = if (state.page == 2) 520.dp else 680.dp)
+                            .fillMaxWidth()
+                            .fillMaxHeight()
                             .nestedScroll(behavior.nestedScrollConnection),
                         contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 28.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -161,6 +173,7 @@ fun App(state: AppUiState) {
                             5 -> messagesPage(state)
                             else -> settingsPage(state)
                         }
+                    }
                     }
                 }
             }

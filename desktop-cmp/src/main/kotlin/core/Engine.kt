@@ -122,6 +122,12 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
         links[peerId]?.send(json) ?: false
 
     fun isLinked(peerId: String): Boolean = links[peerId]?.alive == true
+    /** 同一台设备两次自动重连之间的最小间隔：LAN 4s 超时 + iroh 拨号，15s 不会太吵。 */
+    private val AUTO_RETRY_MS = 15_000L
+
+    /** 自动重连的节流表：设备 id -> 上次尝试时间。 */
+    private val lastAutoDial = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     /** 正在拨号的设备，避免每轮广播都叠一个几十秒的 iroh 拨号。 */
     private val dialing = ConcurrentHashMap.newKeySet<String>()
     private val discovered = ConcurrentHashMap<String, DiscoveredPeer>()
@@ -160,6 +166,8 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
             IrohLink.start(store.irohSeed)
             if (IrohLink.isReady()) {
                 irohReady = true
+                // 内核刚起来时账号设备可能已经在离线列表里躺着了，这里补一轮拨号
+                autoReconnect()
                 IrohLink.startAcceptLoop { handle, input, output -> handleIrohIncoming(handle, input, output) }
                 onChange()
             }
@@ -556,6 +564,7 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
     }
 
     private fun dialIroh(stored: PairedPeer): Boolean {
+        if (stored.node.isBlank() || !irohReady) return false
         val handle = IrohLink.dial(stored.node)
         if (handle == 0L) return false
         val chan = IrohLink.channel(handle, 0)
@@ -746,7 +755,21 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
             session.send(JSONObject().put("type", "PING"))
             if (ticks % 5 == 0) session.send(JSONObject().put("type", "INFO_REQ"))
         }
+        // 每 6 秒巡一轮离线设备：账号同步下来的设备没有自动重连就永远是「离线」，
+        // 而且 iroh 内核启动比界面慢，导入时那一次拨号大概率已经失败。
+        if (ticks % 2 == 0) autoReconnect()
         refreshPeers()
+    }
+
+    private fun autoReconnect() {
+        val now = System.currentTimeMillis()
+        store.peers().forEach { peer ->
+            if (links[peer.id]?.alive == true) return@forEach
+            val last = lastAutoDial[peer.id] ?: 0L
+            if (now - last < AUTO_RETRY_MS) return@forEach
+            lastAutoDial[peer.id] = now
+            connect(peer.id)
+        }
     }
 
     private fun refreshPeers() {

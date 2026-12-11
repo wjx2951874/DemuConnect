@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -60,16 +61,16 @@ private fun LoginCard(state: AppUiState) {
     var password by remember { mutableStateOf("") }
     val account = state.account
 
-    Card(insideMargin = PaddingValues(18.dp)) {
+    Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(18.dp)) {
         Column {
             Text("登录 Demu 账号", style = MiuixTheme.textStyles.title4)
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(3.dp))
             Text(
-                "登录后设备列表会跟账号走，换电脑不用重新配对",
+                "设备列表跟账号走，换电脑不用重新配对",
                 style = MiuixTheme.textStyles.footnote2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
             TextField(
                 value = identifier,
                 onValueChange = { identifier = it },
@@ -107,7 +108,7 @@ private fun LoginCard(state: AppUiState) {
                         }
                     }
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.widthIn(min = 128.dp).align(Alignment.End),
                 colors = ButtonDefaults.buttonColorsPrimary(),
                 enabled = !account.busy,
             ) {
@@ -119,16 +120,14 @@ private fun LoginCard(state: AppUiState) {
 
 @Composable
 private fun AccountHintCard() {
-    Card(insideMargin = PaddingValues(18.dp)) {
+    Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
         Column {
-            Text("用账号同步什么", style = MiuixTheme.textStyles.title4)
-            Spacer(Modifier.height(8.dp))
             listOf(
-                "设备：配对过的手机与电脑，名字、公钥、最近地址",
-                "不同步：私钥、聊天记录、传输的文件内容",
-                "同一账号登录的另一台电脑，能直接看到这些设备",
+                "同步设备列表：名字、公钥、最近地址",
+                "不同步私钥、聊天记录、文件内容",
+                "同账号的另一台电脑可直接看到这些设备",
             ).forEach { line ->
-                Row(modifier = Modifier.padding(vertical = 3.dp)) {
+                Row(modifier = Modifier.padding(vertical = 2.dp)) {
                     Text("·", style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.primary)
                     Spacer(Modifier.width(8.dp))
                     Text(

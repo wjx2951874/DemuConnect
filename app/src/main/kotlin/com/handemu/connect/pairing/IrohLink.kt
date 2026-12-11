@@ -127,6 +127,17 @@ object IrohLink {
     // 这条链路是通的，顺便量 RTT。屏幕/文件/短信的搬迁都建立在这之上。
     // ------------------------------------------------------------------
 
+    /**
+     * 控制通道（通道 0）的交出点。
+     *
+     * 以前这里只做 PING/PONG echo，等于把「能连上」和「能用」混为一谈：
+     * 桌面端以为连上了，跨网业务却一条也跑不通。现在由 PairingManager 接管，
+     * 把 iroh 通道当成一条真正的链路处理（握手、心跳、屏幕分发）。
+     * 回调为空时仍保留 echo 兜底，方便单独做连通性自检。
+     */
+    @Volatile
+    var controlHandler: ((chan: Long, handle: Long) -> Unit)? = null
+
     private val accepted = java.util.concurrent.atomic.AtomicInteger(0)
     private val acceptLoopStarted = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -151,10 +162,17 @@ object IrohLink {
         }, "iroh-accept").start()
     }
 
-    /** 被动方：在通道 0 上应答控制帧。 */
+    /** 被动方：通道 0 交给上层当链路处理，没有上层时才退回 echo。 */
     private fun serveControl(handle: Long) {
         val chan = runCatching { NativeLink.nativeChan(handle, 0) }.getOrDefault(0L)
         if (chan == 0L) return
+        val handler = controlHandler
+        if (handler != null) {
+            runCatching { handler(chan, handle) }.onFailure {
+                runCatching { NativeLink.nativeClose(handle) }
+            }
+            return
+        }
         val channel = IrohChannel(chan)
         try {
             while (true) {
