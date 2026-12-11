@@ -188,7 +188,7 @@ fun OnboardingScreen(
                     STEP_PRIVILEGE -> StepPage(
                         icon = MiuixIcons.Extended.Unlock.imageVector,
                         title = "控制权限",
-                        subtitle = "有了提权通道，投屏、转发声音和控制都不用每次确认",
+                        subtitle = "两个都能授，也可以只授一个；同时有时优先走 Root，Root 掉线再用 Shizuku",
                     ) {
                         PrivilegePanel(
                             rootAvailable = state.rootAvailable,
@@ -214,8 +214,11 @@ fun OnboardingScreen(
                                 }.getOrElse { "Shizuku 调用失败" }
                             },
                         )
-                        Spacer(Modifier.height(12.dp))
-                        NormalModeCard(onContinue = { step = STEP_PERMISSIONS })
+                        // 两个通道都没有授权时，才给「普通用户继续」这条退路；有权限就不必出现。
+                        if (!state.rootAvailable && !state.shizukuAuthorized) {
+                            Spacer(Modifier.height(12.dp))
+                            NormalModeCard(onContinue = { step = STEP_PERMISSIONS })
+                        }
                         if (lastMsg.isNotBlank()) {
                             Spacer(Modifier.height(12.dp))
                             Text(
