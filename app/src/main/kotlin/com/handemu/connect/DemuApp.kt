@@ -115,7 +115,8 @@ class DemuApp : Application() {
                         }
                         if (localPeers.isNotEmpty()) {
                             account.syncCloudDevices(
-                                localPeers.map { peer ->
+                                // 先把自己放进去，别的设备才认识本机
+                                listOf(pairing.selfCloudDevice()) + localPeers.map { peer ->
                                     DemuCloudDevice(
                                         id = peer.id,
                                         name = peer.name,

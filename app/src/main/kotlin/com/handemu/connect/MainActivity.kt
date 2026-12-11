@@ -377,7 +377,7 @@ private fun DemuConnectApp(
         if (accountState.loggedIn && visiblePeers.isNotEmpty()) {
             runCatching {
                 account.syncCloudDevices(
-                    visiblePeers.map { peer ->
+                    listOf(app.pairing.selfCloudDevice()) + visiblePeers.map { peer ->
                         DemuCloudDevice(
                             id = peer.id,
                             name = peer.name,

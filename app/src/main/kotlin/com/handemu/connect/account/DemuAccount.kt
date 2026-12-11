@@ -30,6 +30,8 @@ data class DemuCloudDevice(
     val lastIp: String,
     val lastPort: Int,
     val pairedAt: Long,
+    /** iroh 节点 id：有它才能跨网直连；老数据里可能为空 */
+    val node: String = "",
 )
 
 data class DemuAccountState(
@@ -299,6 +301,7 @@ class DemuAccount(private val context: Context) {
                     .put("last_ip", device.lastIp)
                     .put("last_port", device.lastPort)
                     .put("paired_at", device.pairedAt)
+                    .put("node", device.node)
             )
         }
         val body = JSONObject().put("devices", array)
@@ -327,6 +330,7 @@ class DemuAccount(private val context: Context) {
                         lastIp = item.optString("last_ip"),
                         lastPort = item.optInt("last_port"),
                         pairedAt = item.optLong("paired_at"),
+                        node = item.optString("node"),
                     )
                 )
             }

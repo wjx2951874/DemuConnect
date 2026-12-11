@@ -327,6 +327,21 @@ class PairingManager(
     }
 
     /** 合并账户云端设备表；只补本地没有的，不覆盖本机已有的最新地址/公钥。 */
+    /**
+     * 自己在云端的那条记录：同账号的其它设备只有拉到这条，才认识本机，
+     * 否则会把本机当陌生设备拒掉，「登录即连」就不成立。
+     * 不带 IP 也能用——跨网靠 node，局域网靠 mDNS/旧配对记录。
+     */
+    fun selfCloudDevice(): DemuCloudDevice = DemuCloudDevice(
+        id = identity.id,
+        name = identity.name,
+        publicKey = identity.publicKey,
+        lastIp = "",
+        lastPort = serverPort,
+        pairedAt = 0L,
+        node = runCatching { IrohLink.nodeId() }.getOrNull().orEmpty(),
+    )
+
     fun mergeCloudDevices(devices: List<DemuCloudDevice>) {
         val owner = ownerProvider()
         var changed = false
