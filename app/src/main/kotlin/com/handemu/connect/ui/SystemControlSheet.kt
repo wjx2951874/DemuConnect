@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -118,73 +119,38 @@ fun SystemControlSheet(
     var tab by remember { mutableStateOf(PanelTab.Network) }
     val surface = MiuixTheme.colorScheme.onSurface
 
-    // 固定占屏 92%：内部滚动区用 weight(1f) 拿到真实剩余高度，不再靠屏幕高度做减法。
-    // 只要有权限就撑满，读状态期间也能滑动，不至于卡在半屏被裁掉。
-    var dragOffset by remember { mutableFloatStateOf(0f) }
     DemuBottomSheet(
         onDismiss = onClose,
-        heightFraction = if (allowed) 0.92f else 0f,
-        dragOffset = dragOffset,
-    ) {
-        // 顶部拖拽条：往下一甩就关，符合系统底部弹窗的手感。
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .padding(vertical = 10.dp)
-                .pointerInput(Unit) {
-                    detectVerticalDragGestures(
-                        onDragStart = { dragOffset = 0f },
-                        onDragEnd = {
-                            if (dragOffset > 120f) onClose() else dragOffset = 0f
-                        },
-                        onDragCancel = { dragOffset = 0f },
-                        onVerticalDrag = { _, dy ->
-                            dragOffset = (dragOffset + dy).coerceAtLeast(0f)
-                        },
-                    )
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                Modifier
-                    .size(width = 36.dp, height = 4.dp)
-                    .background(surface.copy(alpha = 0.18f), CircleShape),
-            )
-        }
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("控制面板", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    listOfNotNull(
-                        state.peerName.ifBlank { "对方的设备" },
-                        state.state?.foreground?.substringBefore("/")?.let { "前台 $it" },
-                        if (state.updatedAt > 0L) {
-                            "更新于 " + SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-                                .format(Date(state.updatedAt))
-                        } else {
-                            null
-                        },
-                    ).joinToString(" · "),
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = surface.copy(alpha = 0.5f),
-                )
-            }
+        title = "控制面板",
+        endAction = {
             Text(
                 if (state.busy) "同步中" else "刷新",
-                fontSize = 12.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 color = MiuixTheme.colorScheme.primary,
                 modifier = Modifier
                     .clickable(onClick = onRefresh)
-                    .padding(vertical = 6.dp, horizontal = 8.dp),
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
             )
-        }
-
-        Spacer(Modifier.height(12.dp))
+        },
+    ) {
+        Text(
+            listOfNotNull(
+                state.peerName.ifBlank { "对方的设备" },
+                state.state?.foreground?.substringBefore("/")?.let { "前台 $it" },
+                if (state.updatedAt > 0L) {
+                    "更新于 " + SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+                        .format(Date(state.updatedAt))
+                } else {
+                    null
+                },
+            ).joinToString(" · "),
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            color = surface.copy(alpha = 0.5f),
+        )
+        Spacer(Modifier.height(10.dp))
 
         if (!allowed) {
             Hint(
@@ -225,7 +191,7 @@ fun SystemControlSheet(
         Column(
             Modifier
                 .fillMaxWidth()
-                .weight(1f)
+                .fillMaxHeight(0.66f)
                 .verticalScroll(rememberScrollState()),
         ) {
             when (tab) {
