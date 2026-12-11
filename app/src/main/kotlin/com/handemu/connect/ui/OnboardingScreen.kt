@@ -679,18 +679,19 @@ private fun OnboardingControls(
     ) {
         if (step == STEP_WELCOME) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                // 圆形继续键用 Miuix 的默认（浅色）按钮配色，不是主色实心块。
+                // 欢迎页圆形继续键：主色实心底 + onPrimary 箭头。
                 Button(
                     onClick = onPrimary,
                     cornerRadius = 44.dp,
                     minWidth = 88.dp,
                     minHeight = 88.dp,
                     insideMargin = PaddingValues(0.dp),
+                    colors = ButtonDefaults.buttonColorsPrimary(),
                 ) {
                     Icon(
                         imageVector = MiuixIcons.ChevronForward,
                         contentDescription = "继续",
-                        tint = MiuixTheme.colorScheme.onSurface,
+                        tint = MiuixTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(30.dp),
                     )
                 }
