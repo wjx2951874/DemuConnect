@@ -733,6 +733,9 @@ class SystemControlManager(
             .takeIf { it.isNotBlank() }
 
         var note = ""
+        // 手势要按对方当前分辨率换算，这条前缀在每次命令执行时现场取一次尺寸。
+        val sizePrefix =
+            "S=\$(wm size 2>/dev/null | tail -1 | sed 's/.*: //'); W=\${S%x*}; H=\${S#*x}; "
         val command = when (key) {
             "dnd" -> "settings put global zen_mode $value"
             "rotate" -> "settings put system accelerometer_rotation $value"
@@ -830,9 +833,6 @@ class SystemControlManager(
         }
         if (command == null) return
 
-        val sizePrefix =
-            "S=\$(wm size 2>/dev/null | tail -1 | sed 's/.*: //'); W=\${S%x*}; H=\${S#*x}; "
-
         val netKey = key in setOf("wifi", "data", "wifi_connect", "airplane", "bt")
         when (key) {
             "screenshot" -> note = "已在对方相册保存截图"
@@ -840,9 +840,6 @@ class SystemControlManager(
             "killfg" -> note = "已强停对方前台应用"
             "reboot_recovery" -> note = "已发送重启到 Recovery 指令"
             "text" -> note = "已输入到对方焦点输入框"
-            "diag_ping" -> note = "延迟：" + result.output.lines().lastOrNull { it.contains("time=") || it.contains("rtt") }.orEmpty()
-            "app_uninstall" -> note = if (result.ok) "已卸载" else "卸载失败（系统应用或已卸载）"
-            "set_pin" -> note = if (result.ok) "锁屏密码已设置" else "设置失败：${result.output.take(40)}"
             "app_trim" -> note = "已清理各应用缓存"
             "kill_bg" -> note = "已清理对方后台进程"
             "reboot" -> note = "已发送重启指令"
@@ -852,6 +849,14 @@ class SystemControlManager(
         val result = privilege.exec(command, 12_000, preferRoot = true)
         DLog.i(context, "sys set $key=$value ok=${result.ok} out=${result.output.take(80)}")
         if (!result.ok && key == "screenshot") note = "截图失败：${result.output.take(60)}"
+        when (key) {
+            "diag_ping" -> note = "延迟：" + (
+                result.output.lines().lastOrNull { it.contains("time=") || it.contains("rtt") }?.trim()
+                    ?: result.output.take(40).trim()
+                )
+            "app_uninstall" -> note = if (result.ok) "已卸载" else "卸载失败（系统应用或已卸载）"
+            "set_pin" -> note = if (result.ok) "锁屏密码已设置" else "设置失败：${result.output.take(40)}"
+        }
 
         // 命令已经落地，先秒回一个「按请求值生效」，控制端开关立刻对齐。
         if (!result.ok || key != "screenshot") {
