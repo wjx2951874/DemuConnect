@@ -44,11 +44,37 @@ class DemuApp : Application() {
         private set
     lateinit var web: com.handemu.connect.web.WebConsole
         private set
+    /**
+     * 闪退兜底：把最后一次未捕获异常的完整堆栈写到外部文件目录，
+     * 用户在「文件管理 → Android/data/com.handemu.connect/files」里就能拿到。
+     * 原生层崩溃（Rust/JNI）抓不到，这种情况只能看 logcat，所以这里只保证 Java/Kotlin 侧有据可查。
+     */
+    private fun installCrashCatcher() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching {
+                val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.CHINA)
+                    .format(java.util.Date())
+                val text = buildString {
+                    append("time=").append(stamp).append('\n')
+                    append("thread=").append(thread.name).append('\n')
+                    append("version=").append(BuildConfig.VERSION_NAME).append('\n')
+                    append(android.util.Log.getStackTraceString(error))
+                }
+                val dir = getExternalFilesDir(null) ?: filesDir
+                java.io.File(dir, "crash-last.txt").writeText(text)
+            }
+            previous?.uncaughtException(thread, error)
+                ?: run { android.os.Process.killProcess(android.os.Process.myPid()) }
+        }
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var connectionWatchdog: ConnectionWatchdog
 
     override fun onCreate() {
         super.onCreate()
+        installCrashCatcher()
         DLog.install(this)
         account = DemuAccount(this)
         pairing = PairingManager(this) {
