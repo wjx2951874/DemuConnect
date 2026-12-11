@@ -1145,8 +1145,39 @@
   /* ---- 收帧（外层 5 字节信封） ---- */
   var rxBuf = new Uint8Array(0);
 
+  function hexBytes(u8, n){
+    var out = [];
+    for (var i = 0; i < Math.min(n, u8.length); i++){
+      out.push(("0" + u8[i].toString(16)).slice(-2));
+    }
+    return out.join(" ");
+  }
+
+  /* 流有可能不是从 codec id 开始（不同 scrcpy 版本/中断重连），
+     这里在开头 4KB 里找 'h264' / 'h265' 的 4 字节魔数，找到就把前面的字节丢掉，避免永久错位。 */
+  function resync(rx){
+    if (rx.length < 4) return rx;
+    var deadline = Math.min(rx.length - 3, 4096);
+    for (var i = 0; i < deadline; i++){
+      if (rx[i] === 0x68 && rx[i+1] === 0x32 && rx[i+2] === 0x36 && (rx[i+3] === 0x34 || rx[i+3] === 0x35)){
+        if (i > 0){
+          logEvent("warn", "视频流错位，跳过 " + i + " 字节重新对齐");
+          return rx.subarray(i);
+        }
+        return rx;
+      }
+    }
+    return rx;
+  }
+
   function onBinary(arrayBuffer){
     var chunk = toBytes(arrayBuffer);
+    if (!window.__firstBytes && chunk.length >= 8){
+      window.__firstBytes = true;
+      var head = hexBytes(chunk, 32);
+      logEvent("", "首包字节 " + head);
+      reportToDevice("首包字节 " + head);
+    }
     if (session) session.bytes += chunk.length;
     rateBytes += chunk.length;
     if (!rxBuf.length) rxBuf = chunk;
@@ -1155,6 +1186,7 @@
       merged.set(rxBuf, 0); merged.set(chunk, rxBuf.length);
       rxBuf = merged;
     }
+    rxBuf = resync(rxBuf);
     while (rxBuf.length >= 5){
       var len = ((rxBuf[1] << 24) | (rxBuf[2] << 16) | (rxBuf[3] << 8) | rxBuf[4]) >>> 0;
       if (rxBuf.length < 5 + len) return;
