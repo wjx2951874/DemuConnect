@@ -44,7 +44,7 @@ fun dataDir(): File {
  * 空值表示继续用 n0 官方 relay（国内网络下通常连不上，跨网会表现为「一直打洞」）。
  */
 /** 没配置时用的自建中继：国内（低延迟，兜底）+ 香港（大带宽，https 反代）。 */
-const val DEFAULT_RELAY = "http://relay.handemu.com/,http://122.51.16.195:21180"
+const val DEFAULT_RELAY = "http://122.51.16.195:21180"
 
 fun relayConfigText(): String {
     System.getenv("DEMU_IROH_RELAYS")?.takeIf { it.isNotBlank() }?.let { return it.trim() }
