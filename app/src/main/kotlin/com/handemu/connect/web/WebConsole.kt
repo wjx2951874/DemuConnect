@@ -79,6 +79,7 @@ class WebConsole(
     private val identity by lazy { DeviceIdentity(context) }
     private var retryJob: Job? = null
     private var stopped = false
+    private var rtc: WebRtcLink? = null
 
     /**
      * 账号模式掉线后一直重试：3s 起步、逐次翻倍、封顶 60s。
@@ -202,7 +203,11 @@ class WebConsole(
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val type = runCatching { JSONObject(text).optString("t") }.getOrDefault("")
                 when (type) {
-                    "ready" -> startSession()
+                    "ready" -> {
+                        startSession()
+                        startWebRtc()
+                    }
+                    "sig" -> onSignal(JSONObject(text))
                     "peer-gone" -> {
                         teardown()
                         _state.update { it.copy(viewers = 0, message = "浏览器已断开，等待重新连接…") }
@@ -432,6 +437,14 @@ class WebConsole(
         payload[3] = ((length ushr 8) and 0xFF).toByte()
         payload[4] = (length and 0xFF).toByte()
         System.arraycopy(data, 0, payload, 5, length)
+        // 画面/声音能走 P2P 就走 P2P（浏览器直连，不过服务器）；控制仍走 WebSocket，稳一点
+        if (channel != CH_CONTROL) {
+            val link = rtc
+            if (link != null && link.isOpen) {
+                link.send(payload)
+                return true
+            }
+        }
         return webSocket.send(payload.toByteString())
     }
 
@@ -457,7 +470,43 @@ class WebConsole(
         }
     }
 
+    // ---------------------------------------------------------------- WebRTC
+
+    private fun startWebRtc() {
+        rtc?.close()
+        val link = WebRtcLink(
+            context = context,
+            emit = { json -> sendJson(json) },
+            onOpened = {
+                sendJson(JSONObject().put("t", "webrtc-up"))
+                _state.update { it.copy(message = "画面走 P2P 直连") }
+            },
+            onClosed = {
+                DLog.i(context, "webrtc channel closed, fallback to relay")
+                _state.update { it.copy(message = "P2P 断开，回退中继") }
+            },
+        )
+        rtc = link
+        runCatching { link.start() }
+            .onFailure { DLog.i(context, "webrtc start failed: ${it.message}") }
+    }
+
+    private fun onSignal(json: JSONObject) {
+        val link = rtc ?: return
+        when (json.optString("kind")) {
+            "answer" -> link.onAnswer(json.optString("sdp"))
+            "ice" -> runCatching { link.onRemoteCandidate(json) }
+            "abort" -> {
+                link.close()
+                rtc = null
+                _state.update { it.copy(message = "浏览器不支持 P2P，走中继") }
+            }
+        }
+    }
+
     private fun teardown() {
+        rtc?.close()
+        rtc = null
         runCatching { videoLocal?.close() }
         runCatching { audioLocal?.close() }
         runCatching { controlLocal?.close() }
