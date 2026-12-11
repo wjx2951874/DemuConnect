@@ -68,6 +68,9 @@ class WebRtcLink(
     private var pc: PeerConnection? = null
     @Volatile
     private var channel: DataChannel? = null
+
+    /** 浏览器经 P2P 通道发来的数据（含 5 字节信封）。 */
+    var onInbound: ((ByteArray) -> Unit)? = null
     private val frameId = AtomicInteger(0)
 
     @Volatile
@@ -206,7 +209,14 @@ class WebRtcLink(
                 }
             }
 
-            override fun onMessage(buffer: DataChannel.Buffer) = Unit
+            override fun onMessage(buffer: DataChannel.Buffer) {
+                // 浏览器从 P2P 通道下来的控制帧（触摸/按键），走这里直接注入，
+                // 不用再绕一圈香港中继，触控才跟手。
+                val buf = buffer.data
+                val out = ByteArray(buf.remaining())
+                buf.get(out)
+                onInbound?.invoke(out)
+            }
         })
     }
 

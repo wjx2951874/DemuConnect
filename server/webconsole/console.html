@@ -817,6 +817,7 @@
 
   /* ================= 媒体通道（scrcpy 协议） ================= */
   var CH_JSON = 0, CH_VIDEO = 1, CH_AUDIO = 2, CH_CONTROL = 3;
+  var rtcDc = null, dcControlOK = false;   // 设备端明确说支持 P2P 控制后才切过去
   var ACTION_DOWN = 0, ACTION_UP = 1, ACTION_MOVE = 2;
   var POINTER_GENERIC = -2;
 
@@ -825,13 +826,17 @@
   var lastVideoAt = 0, lastFpsAt = 0, fpsFrames = 0, rateBytes = 0, rateAt = 0;
 
   function send(channel, payload){
-    if (!session || !session.ws || session.ws.readyState !== WebSocket.OPEN) return false;
     var buf = new Uint8Array(5 + payload.length);
     buf[0] = channel;
     var n = payload.length;
     buf[1] = (n >>> 24) & 255; buf[2] = (n >>> 16) & 255;
     buf[3] = (n >>> 8) & 255;  buf[4] = n & 255;
     buf.set(payload, 5);
+    // 控制帧优先走 P2P：绕香港服务器一圈再回到手机上，触摸会明显发飘
+    if (channel === CH_CONTROL && dcControlOK && rtcDc && rtcDc.readyState === "open"){
+      try { rtcDc.send(buf); return true; } catch (e){}
+    }
+    if (!session || !session.ws || session.ws.readyState !== WebSocket.OPEN) return false;
     session.ws.send(buf);
     return true;
   }
@@ -1173,16 +1178,23 @@
     holding = true; lastPos = p;
     controlTouch(ACTION_DOWN, p.x, p.y);
   });
+  var moveQueued = false, movePos = null;
+  function flushMove(){
+    moveQueued = false;
+    if (!movePos || !holding) return;
+    controlTouch(ACTION_MOVE, movePos.x, movePos.y);
+  }
   cv.addEventListener("pointermove", function(ev){
     if (!holding) return;
     var p = toVideo(ev);
     if (lastPos && Math.abs(p.x - lastPos.x) < 1.5 && Math.abs(p.y - lastPos.y) < 1.5) return;
-    lastPos = p;
-    controlTouch(ACTION_MOVE, p.x, p.y);
+    lastPos = p; movePos = p;
+    if (!moveQueued){ moveQueued = true; requestAnimationFrame(flushMove); }
   });
   cv.addEventListener("pointerup", function(ev){
     if (!holding) return;
     holding = false;
+    movePos = null;
     var p = toVideo(ev);
     controlTouch(ACTION_UP, p.x, p.y);
   });
@@ -1261,7 +1273,10 @@
       $("splash").innerHTML = "<div><b>等待画面</b>正在重新建立通道…</div>";
       return;
     }
-    if (msg.t === "webrtc-up"){ setConn("已连接 · P2P", "on"); return; }
+    if (msg.t === "webrtc-up"){
+      if (msg.dcControl) dcControlOK = true;
+      setConn("已连接 · P2P", "on"); return;
+    }
     if (msg.t === "waiting"){ setConn("等待设备…", "wait"); }
     else if (msg.t === "ready"){
       if (session) session.ready = true;

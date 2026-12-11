@@ -503,15 +503,12 @@ class WebConsole(
         payload[3] = ((length ushr 8) and 0xFF).toByte()
         payload[4] = (length and 0xFF).toByte()
         System.arraycopy(data, 0, payload, 5, length)
-        // 本次会话选定哪条通道就只走哪条，避免两条流混在一起错位。控制帧永远走 WebSocket。
-        if (channel != CH_CONTROL) {
-            val link = rtc
-            if (transport == "rtc") {
-                if (link != null && link.isOpen) {
-                    link.send(payload)
-                }
-                return true
-            }
+        // 本次会话选定哪条通道就只走哪条，避免两条流混在一起错位。
+        // 控制帧也走同一条：P2P 通的时候再绕香港中继，触控延迟会翻倍。
+        val link = rtc
+        if (transport == "rtc" && link != null && link.isOpen) {
+            link.send(payload)
+            return true
         }
         return webSocket.send(payload.toByteString())
     }
@@ -590,9 +587,10 @@ class WebConsole(
             onOpened = {
                 if (!ready.isCompleted) ready.complete(true)
                 lastAck = System.currentTimeMillis()
-                sendJson(JSONObject().put("t", "webrtc-up"))
+                sendJson(JSONObject().put("t", "webrtc-up").put("dcControl", 1))
                 trace("P2P 数据通道已开")
             },
+            onInbound = { bytes -> onBinary(bytes) },
             onClosed = {
                 DLog.i(context, "webrtc channel closed")
                 if (!ready.isCompleted) ready.complete(false)
