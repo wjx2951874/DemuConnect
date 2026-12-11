@@ -398,15 +398,18 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsPage(state: A
             }
         }
     }
-    item { SectionLabel("连接") }
+    item { SectionLabel("跨网（iroh）") }
     item {
         Card(insideMargin = PaddingValues(6.dp)) {
-            SwitchRow(
-                "跨网中继",
-                "不在同一 Wi-Fi 时经中继转发，速度较慢",
-                state.relayEnabled,
-                last = false,
-            ) { state.relayEnabled = it }
+            SettingRow(
+                "内核状态",
+                when {
+                    state.engine.irohReady -> "就绪 · 可跨网直连"
+                    else -> "未加载（仅局域网）"
+                },
+            )
+            SettingRow("节点 ID", state.engine.irohNodeId?.take(16)?.plus("…") ?: "—")
+            SettingRow("本机端口", if (state.engine.port > 0) "${state.engine.port}" else "—")
             SwitchRow("开机自启", "开机后在托盘常驻", state.startOnBoot, last = true) { state.startOnBoot = it }
         }
     }

@@ -51,3 +51,17 @@ jpackage 不支持交叉编译，Linux 上打不出 Windows 安装包。
 - 其它系统：`~/.demuconnect/`
 
 身份私钥只存在本地，配对码由两台设备各自算出，服务器（中继）看不到。
+
+## 传输与账号（0.2.0）
+
+- **局域网优先**：同一 Wi-Fi 下走自建 UDP 发现 + TCP 链路，延迟最低。
+- **跨网走 iroh**：不在同一网络时按 node id 拨号，打洞成功是直连，失败回落中继；
+  界面在设备行直接标「iroh 直连 / iroh 中继」。
+- **一条链路两种传输**：链路层抽象成「一对字节流 + 一个关闭动作」，
+  TCP 与 iroh 通道共用同一套 JSON 握手（LINK_HELLO / CHALLENGE / AUTH / OK）。
+- **账号同步设备**：登录 account.handemu.com 后，配对成功的设备自动推到账号下，
+  换台电脑登录同一账号即可看到设备列表（只同步名字/公钥/最近地址，不同步私钥与内容）。
+
+原生内核在 `native/`（Rust + iroh），桌面端通过同包同名的 `NativeLink` 复用同一份
+JNI 实现；Windows 的 `demulink.dll` 由 CI 在 windows-latest 编译后打进安装包的
+`app/native/` 目录。
