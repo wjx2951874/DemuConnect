@@ -1,6 +1,8 @@
 package com.handemu.connect.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,8 +11,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,8 +32,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -43,13 +52,11 @@ import top.yukonga.miuix.kmp.basic.TextButton
 
 /**
  * 首次启动引导：欢迎 → 提升权限（Root / Shizuku）→ 登录（可跳过）→ 权限待办清单 → 完成。
- * 视觉走 Miuix 组件 + 浅色渐变底，跟主界面同一套语言。
+ * 第一页走极简风：整屏柔和渐变 + 一片半透明大字 + 底部圆形箭头，不放插画和说明文字。
  */
 private val Ink = Color(0xFF12131A)
 private val Sub = Color(0xFF7C828E)
 private val Accent = Color(0xFF3482FF)
-private val PageTop = Color(0xFFF6F7FB)
-private val PageBottom = Color(0xFFEDF1F9)
 
 @Composable
 fun OnboardingScreen(
@@ -65,37 +72,35 @@ fun OnboardingScreen(
     var busy by remember { mutableStateOf(false) }
     var lastMsg by remember { mutableStateOf("") }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(PageTop, PageBottom)))
-    ) {
+    Box(Modifier.fillMaxSize().background(Color(0xFFF7F5FD))) {
+        SoftBackdrop()
+
         Column(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
+                .statusBarsPadding()
+                .padding(horizontal = 22.dp)
         ) {
-            Spacer(Modifier.height(if (step == 0) 150.dp else 72.dp))
-
             when (step) {
                 // ---------------------------------------------------------- 欢迎
                 0 -> {
-                    Text("DemuConnect", fontSize = 34.sp, fontWeight = FontWeight.SemiBold, color = Ink)
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        "手机控制手机，画面、声音、触控一次到位。",
-                        fontSize = 15.sp, color = Sub,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        "接下来用一分钟把权限准备好，之后就不用再管了。",
-                        fontSize = 13.sp, color = Sub,
-                    )
+                    Box(
+                        Modifier.fillMaxWidth().height(520.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "DemuConnect",
+                            fontSize = 44.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xBFFFFFFF),
+                        )
+                    }
                 }
 
                 // ---------------------------------------------------------- 权限
                 1 -> {
+                    Spacer(Modifier.height(48.dp))
                     SectionTitle("提升控制权限")
                     Text(
                         "权限越高，能替你做的事越多。两样都有时优先用 Root。",
@@ -162,6 +167,7 @@ fun OnboardingScreen(
 
                 // ---------------------------------------------------------- 登录
                 2 -> {
+                    Spacer(Modifier.height(48.dp))
                     SectionTitle("登录账户")
                     Text(
                         "登录后设备列表会自动同步到网页控制台，换设备也不用重新配。",
@@ -180,6 +186,7 @@ fun OnboardingScreen(
 
                 // ---------------------------------------------------------- 清单
                 3 -> {
+                    Spacer(Modifier.height(48.dp))
                     SectionTitle("把权限补齐")
                     Text(
                         if (state.anyReady) "有提权通道，下面这些可以直接一键改掉。" else "当前没有提权通道，点每一项会跳到对应系统页面。",
@@ -243,7 +250,9 @@ fun OnboardingScreen(
 
                 // ---------------------------------------------------------- 完成
                 else -> {
-                    Spacer(Modifier.height(40.dp))
+                    Spacer(Modifier.height(56.dp))
+                    ReadyArt()
+                    Spacer(Modifier.height(28.dp))
                     Text("准备完成", fontSize = 30.sp, fontWeight = FontWeight.SemiBold, color = Ink)
                     Spacer(Modifier.height(12.dp))
                     Text(
@@ -257,46 +266,157 @@ fun OnboardingScreen(
                 }
             }
 
-            Spacer(Modifier.height(36.dp))
+            // 第一页是整屏构图，不额外留白，避免出现无意义的滚动
+            if (step != 0) Spacer(Modifier.height(210.dp))
         }
 
-        // 底部主按钮
-        Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 28.dp)
-        ) {
-            when (step) {
-                1 -> TextButton(
-                    text = "继续",
-                    onClick = { step = 2 },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                2 -> {
-                    TextButton(
-                        text = "去登录",
-                        onClick = { onFinish(true) },
+        // 第一页只有一个圆形箭头，其他页用常规按钮
+        if (step == 0) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 132.dp)
+                    .size(80.dp)
+                    .shadow(24.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(Color(0xE8FFFFFF))
+                    .clickable { step = 1 },
+                contentAlignment = Alignment.Center,
+            ) {
+                ArrowRight()
+            }
+        } else {
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 22.dp, vertical = 22.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 18.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    repeat(5) { index ->
+                        Box(
+                            Modifier
+                                .padding(horizontal = 3.dp)
+                                .height(6.dp)
+                                .width(if (index == step) 20.dp else 6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(if (index == step) Color(0xFF7C77C8) else Color(0x1F000000))
+                        )
+                    }
+                }
+                when (step) {
+                    1 -> TextButton(
+                        text = "继续",
+                        onClick = { step = 2 },
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.height(8.dp))
-                    TextButton(
-                        text = "跳过登录",
-                        onClick = { step = 3 },
+                    2 -> {
+                        TextButton(
+                            text = "去登录",
+                            onClick = { onFinish(true) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        TextButton(
+                            text = "跳过登录",
+                            onClick = { step = 3 },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    3 -> TextButton(
+                        text = "继续",
+                        onClick = { step = 4 },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    else -> TextButton(
+                        text = "开始使用",
+                        onClick = { onFinish(false) },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                3 -> TextButton(
-                    text = "继续",
-                    onClick = { step = 4 },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                else -> TextButton(
-                    text = if (step == 0) "开始" else "开始使用",
-                    onClick = { if (step == 0) step = 1 else onFinish(false) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
             }
+        }
+    }
+}
+
+/**
+ * 整屏弥散渐变：中间偏上一团淡紫，右下角一点淡蓝，左下留白。
+ * 在 drawBehind 里按实际尺寸画，换屏幕比例也不会把渐变挤歪。
+ */
+@Composable
+private fun SoftBackdrop() {
+    Box(
+        Modifier.fillMaxSize().drawBehind {
+            drawRect(
+                Brush.radialGradient(
+                    colors = listOf(Color(0xFFC3BAF5), Color(0x00C3BAF5)),
+                    center = Offset(size.width * 0.50f, size.height * 0.13f),
+                    radius = size.width * 1.20f,
+                )
+            )
+            drawRect(
+                Brush.radialGradient(
+                    colors = listOf(Color(0xFFB7CCF6), Color(0x00B7CCF6)),
+                    center = Offset(size.width * 0.99f, size.height * 0.70f),
+                    radius = size.width * 0.95f,
+                )
+            )
+            drawRect(
+                Brush.radialGradient(
+                    colors = listOf(Color(0xFFFFFFFF), Color(0x00FFFFFF)),
+                    center = Offset(size.width * 0.04f, size.height * 0.94f),
+                    radius = size.width * 0.90f,
+                )
+            )
+        }
+    )
+}
+
+@Composable
+private fun ArrowRight() {
+    Canvas(Modifier.size(30.dp)) {
+        val stroke = 2.4.dp.toPx()
+        val color = Color(0xFF4B4A54)
+        val midY = size.height / 2f
+        drawLine(color, Offset(size.width * 0.10f, midY), Offset(size.width * 0.90f, midY), stroke, StrokeCap.Round)
+        drawLine(
+            color,
+            Offset(size.width * 0.56f, size.height * 0.18f),
+            Offset(size.width * 0.90f, midY),
+            stroke,
+            StrokeCap.Round,
+        )
+        drawLine(
+            color,
+            Offset(size.width * 0.56f, size.height * 0.82f),
+            Offset(size.width * 0.90f, midY),
+            stroke,
+            StrokeCap.Round,
+        )
+    }
+}
+
+/** 完成页的收尾图形：一个圆底 + 勾。 */
+@Composable
+private fun ReadyArt() {
+    Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(112.dp).background(
+                Brush.radialGradient(listOf(Color(0x2234C759), Color(0x0034C759))),
+                CircleShape,
+            ),
+        )
+        Box(
+            Modifier.size(64.dp).clip(CircleShape).background(Color(0xFF34C759)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("✓", fontSize = 30.sp, color = Color.White, fontWeight = FontWeight.Bold)
         }
     }
 }
