@@ -29,7 +29,7 @@ class SmsNotificationListener : NotificationListenerService() {
      * 复制过去既不能读也不能回，只会把对方通知栏刷满。
      */
     private val blockedCategories = setOf(
-        Notification.CATEGORY_MEDIA,
+        // 媒体播放走 TRANSPORT，系统没有 CATEGORY_MEDIA 这个常量。
         Notification.CATEGORY_TRANSPORT,
         Notification.CATEGORY_SERVICE,
         Notification.CATEGORY_PROGRESS,

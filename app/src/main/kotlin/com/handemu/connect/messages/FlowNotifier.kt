@@ -28,7 +28,13 @@ object FlowNotifier {
     const val EXTRA_MIRROR_PEER = "demu.mirror_peer_id"
     const val EXTRA_MIRROR_NAME = "demu.mirror_peer_name"
 
-    private const val CHANNEL_ID = "demu_flow"
+    /** 点通知上的「打开对方 App」时带的包名。 */
+    const val EXTRA_OPEN_APP_PKG = "demu.open_app_pkg"
+
+    private const val CHANNEL_ID = "demu_flow_v2"
+
+    /** 0.1.121 建过的旧通道，重要性改不了只能删掉重建。 */
+    private const val LEGACY_CHANNEL_ID = "demu_flow"
     private const val CHANNEL_NAME = "跨设备通知"
     private const val CHANNEL_DESC = "同账户设备流转过来的应用通知"
 
@@ -98,12 +104,25 @@ object FlowNotifier {
             .setShowWhen(true)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(openPending)
 
         decodeIcon(message.icon)?.let { builder.setLargeIcon(it) }
 
         if (message.sourceDeviceId.isNotBlank()) {
+            // 先给人「打开对方 App」：多数时候用户就是想看那条消息、顺手回一句，
+            // 拉整个屏幕太重；真要画面再点「镜像对方」。
+            if (message.appPackage.isNotBlank()) {
+                val openApp = baseIntent(context)
+                    .putExtra(EXTRA_OPEN_APP_PKG, message.appPackage)
+                    .putExtra(EXTRA_MIRROR_PEER, message.sourceDeviceId)
+                    .putExtra(EXTRA_MIRROR_NAME, message.sourceName)
+                val openAppPending = PendingIntent.getActivity(
+                    context, id + 2, openApp,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                builder.addAction(0, "打开对方 App", openAppPending)
+            }
             val mirror = baseIntent(context)
                 .putExtra(EXTRA_MIRROR_PEER, message.sourceDeviceId)
                 .putExtra(EXTRA_MIRROR_NAME, message.sourceName)
@@ -140,14 +159,20 @@ object FlowNotifier {
     private fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        // 旧通道是 DEFAULT 重要性，建好之后等级改不了；删掉让它不再出现在设置里。
+        if (manager.getNotificationChannel(LEGACY_CHANNEL_ID) != null) {
+            runCatching { manager.deleteNotificationChannel(LEGACY_CHANNEL_ID) }
+        }
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(
             CHANNEL_ID,
             CHANNEL_NAME,
-            NotificationManager.IMPORTANCE_DEFAULT,
+            // HIGH 才会横幅弹出；DEFAULT 只在通知栏躺着，等于用户根本注意不到。
+            NotificationManager.IMPORTANCE_HIGH,
         ).apply {
             description = CHANNEL_DESC
             setShowBadge(true)
+            enableVibration(true)
         }
         manager.createNotificationChannel(channel)
     }

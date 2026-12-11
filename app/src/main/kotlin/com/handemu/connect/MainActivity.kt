@@ -188,11 +188,28 @@ private fun DemuConnectApp(
     /** 从系统通知点进来时要定位的消息 id。 */
     var highlightFlowId by remember { mutableStateOf<String?>(null) }
 
+    // 「更多」面板针对哪台设备。必须声明在这个 Composable 里：
+    // 设备详情页和底部面板都在这个作用域内用它。
+    var moreFor by remember { mutableStateOf<PairedPeer?>(null) }
+    var webConsoleOpen by remember { mutableStateOf(false) }
+    // Android 13 以下没有“柔光玻璃”选项，默认走“默认”导航。
+    var barMode by remember { mutableIntStateOf(if (Build.VERSION.SDK_INT >= 33) BAR_GLASS else BAR_DEFAULT) }
+    val context = LocalContext.current.applicationContext
+    val app = context as DemuApp
+    val account = app.account
+    val pairing = app.pairing
+
     LaunchedEffect(launchIntent) {
         val value = launchIntent ?: return@LaunchedEffect
         val peer = value.getStringExtra(com.handemu.connect.messages.FlowNotifier.EXTRA_MIRROR_PEER)
         val flowId = value.getStringExtra(com.handemu.connect.messages.FlowNotifier.EXTRA_OPEN_FLOW)
+        val openApp = value.getStringExtra(com.handemu.connect.messages.FlowNotifier.EXTRA_OPEN_APP_PKG)
         when {
+            !openApp.isNullOrBlank() && !peer.isNullOrBlank() -> {
+                // 通知上的「打开对方 App」：不拉屏幕，只让对方切到那个应用。
+                app.system.appStartOn(peer, openApp)
+                Toast.makeText(context, "已让对方打开该应用", Toast.LENGTH_SHORT).show()
+            }
             !peer.isNullOrBlank() -> {
                 // 通知上的「镜像对方」：直接进那台设备的屏幕控制页。
                 tab = 1
@@ -206,16 +223,6 @@ private fun DemuConnectApp(
         }
         onLaunchConsumed()
     }
-    // 「更多」面板针对哪台设备。必须声明在这个 Composable 里：
-    // 设备详情页和底部面板都在这个作用域内用它。
-    var moreFor by remember { mutableStateOf<PairedPeer?>(null) }
-    var webConsoleOpen by remember { mutableStateOf(false) }
-    // Android 13 以下没有“柔光玻璃”选项，默认走“默认”导航。
-    var barMode by remember { mutableIntStateOf(if (Build.VERSION.SDK_INT >= 33) BAR_GLASS else BAR_DEFAULT) }
-    val context = LocalContext.current.applicationContext
-    val app = context as DemuApp
-    val account = app.account
-    val pairing = app.pairing
     val localNetworkPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->

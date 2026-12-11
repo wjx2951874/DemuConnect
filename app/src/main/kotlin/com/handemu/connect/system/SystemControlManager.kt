@@ -292,6 +292,24 @@ class SystemControlManager(
     fun laterMute(minutes: Int) = sendArg("later_mute", minutes.toString(), "$minutes 分钟后静音")
 
     fun appStart(pkg: String) = sendArg("app_start", pkg, "正在启动 $pkg")
+
+    /**
+     * 让指定设备打开某个应用，不要求先打开控制面板。
+     * 通知上的「打开对方 App」走这里：用户点一下，对方屏幕直接切到那个应用。
+     */
+    fun appStartOn(peerId: String, pkg: String) {
+        if (peerId.isBlank() || pkg.isBlank()) return
+        scope.launch {
+            val ok = pairing.sendToPeer(
+                peerId,
+                JSONObject().put("type", "SYS_SET")
+                    .put("key", "app_start")
+                    .put("arg", pkg)
+                    .put("value", 1),
+            )
+            if (!ok) DLog.i(context, "app_start 下发失败：对方不在线 peer=$peerId")
+        }
+    }
     fun appStop(pkg: String) = sendArg("app_stop", pkg, "已强停 $pkg")
     fun appUninstall(pkg: String) = sendArg("app_uninstall", pkg, "已卸载 $pkg")
     fun trimCaches() = send("app_trim", 1)
