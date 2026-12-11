@@ -363,7 +363,7 @@ class WebConsole(
         val command = runner + "CLASSPATH='$path' app_process -Djava.io.tmpdir=/data/local/tmp / " +
             "com.genymobile.scrcpy.Server $SERVER_VERSION scid=$tag log_level=warn " +
             "max_size=0 video_bit_rate=8000000 max_fps=60 $audioParams " +
-            "control=true tunnel_forward=true cleanup=false power_on=true stay_awake=false " +
+            "control=true tunnel_forward=true cleanup=false power_on=true stay_awake=true " +
             "clipboard_autosync=false 2>&1"
         DLog.i(context, "web console scrcpy start scid=$tag")
         process = privilege.openProcess(command).process
