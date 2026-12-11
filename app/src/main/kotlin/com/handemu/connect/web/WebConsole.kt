@@ -21,8 +21,8 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.net.LocalSocket
-import java.net.LocalSocketAddress
+import android.net.LocalSocket
+import android.net.LocalSocketAddress
 import java.util.concurrent.TimeUnit
 
 /**
