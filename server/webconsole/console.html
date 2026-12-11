@@ -174,7 +174,10 @@
     /* 给画布一个确定的盒高，否则竖屏画面会被 max-height 顶出面板、上下被裁掉 */
     height:calc(100dvh - 300px)}
   .screenwrap canvas{display:block;background:#000;touch-action:none;border-radius:3px}
-  .screenwrap:fullscreen{height:100dvh;width:100vw;border-radius:0;padding:0}
+  .screenwrap:fullscreen{height:100% !important;width:100% !important;border-radius:0;padding:0}
+  .fitdbg{position:absolute;left:6px;bottom:6px;z-index:9;font:11px/1.4 ui-monospace,monospace;
+    color:#9fe3c4;background:rgba(0,0,0,.62);padding:4px 7px;border-radius:5px;pointer-events:none;
+    white-space:pre;max-width:96%;overflow:hidden}
   .splash{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;
     color:#6b7688;font-size:12.5px;line-height:1.9}
   .splash b{display:block;color:#c9d2e0;font-size:13.5px;margin-bottom:6px;font-weight:550}
@@ -409,6 +412,7 @@
               <div class="screenwrap" id="screenwrap">
                 <div class="splash" id="splash"><div><b>等待画面</b>正在和设备建立通道…</div></div>
                 <canvas id="cv" width="720" height="1280"></canvas>
+                <div class="fitdbg" id="fitdbg">尺寸诊断</div>
               </div>
               <div class="statbar">
                 <span>FPS <b id="sbFps">—</b></span>
@@ -965,7 +969,8 @@
     } catch (e){}
   }
 
-  // 按容器可用空间等比缩放，尺寸直接算成 px 写进 style，不依赖 CSS 的 max-* 推算
+  // 按容器可用空间等比缩放，尺寸直接算成 px 写进 style；
+  // 设完再读回真实 rect 校正一次，防止任何 CSS/缩放干扰
   function fitCanvas(){
     if (!videoW || !videoH) return;
     var wrap = $("screenwrap");
@@ -974,6 +979,22 @@
     var s = Math.min(availW / videoW, availH / videoH);
     cv.style.width = Math.round(videoW * s) + "px";
     cv.style.height = Math.round(videoH * s) + "px";
+    for (var i = 0; i < 3; i++){
+      var r = cv.getBoundingClientRect();
+      if (!r.width || !r.height) break;
+      if (r.width <= availW + 1 && r.height <= availH + 1) break;
+      s = s * Math.min(availW / r.width, availH / r.height);
+      cv.style.width = Math.round(videoW * s) + "px";
+      cv.style.height = Math.round(videoH * s) + "px";
+    }
+    var wr = wrap.getBoundingClientRect(), cr = cv.getBoundingClientRect();
+    var dbg = $("fitdbg");
+    if (dbg) dbg.textContent = "容器 " + Math.round(wr.width) + "×" + Math.round(wr.height) +
+      " (内容 " + wrap.clientWidth + "×" + wrap.clientHeight + ")\n" +
+      "视频 " + videoW + "×" + videoH + "\n" +
+      "画布 " + cv.style.width + "×" + cv.style.height +
+      "  实测 " + Math.round(cr.width) + "×" + Math.round(cr.height) +
+      "\n缩放 " + s.toFixed(3) + "  全屏 " + (document.fullscreenElement ? "是" : "否");
   }
 
   function draw(frame){
@@ -1698,6 +1719,8 @@
   window.addEventListener("resize", fitCanvas);
   window.addEventListener("orientationchange", function(){ setTimeout(fitCanvas, 250); });
   document.addEventListener("fullscreenchange", function(){ setTimeout(fitCanvas, 120); });
+  document.addEventListener("webkitfullscreenchange", function(){ setTimeout(fitCanvas, 120); });
+  setInterval(fitCanvas, 1000);
   if (window.ResizeObserver) new ResizeObserver(fitCanvas).observe($("screenwrap"));
   setConn("未连接", "");
   renderEvents();
