@@ -21,6 +21,7 @@ HTTP 路由：
 
 import asyncio
 import base64
+import collections
 import hashlib
 import json
 import os
@@ -36,6 +37,27 @@ HOST = "0.0.0.0"
 PORT = int(os.environ.get("PORT", "3020"))
 HERE = os.path.dirname(os.path.abspath(__file__))
 PAGE = os.path.join(HERE, "console.html")
+
+# 设备端日志：实时落盘 + 内存环形缓冲，网页里能直接翻，出问题不用靠截图
+LOG_DIR = os.environ.get("LOG_DIR", os.path.join(HERE, "logs"))
+DEVICE_LOGS = {}
+try:
+    os.makedirs(LOG_DIR, exist_ok=True)
+except Exception:
+    pass
+
+
+def record_log(owner, device, text):
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    line = f"{stamp} {text}"
+    buf = DEVICE_LOGS.setdefault((owner, device), collections.deque(maxlen=1000))
+    buf.append(line)
+    safe = "".join(ch for ch in f"{owner}_{device}" if ch.isalnum() or ch in "_-")
+    try:
+        with open(os.path.join(LOG_DIR, safe + ".log"), "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except Exception:
+        pass
 
 PREVIEW_HTML = """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 <title>移动端预览</title>
@@ -242,7 +264,7 @@ def owner_of(token):
     return str(raw) if raw is not None else None
 
 
-async def pipe_loop(conn, peer_getter, tag="?"):
+async def pipe_loop(conn, peer_getter, tag="?", log_key=None):
     """把一端收到的帧原样丢给另一端。顺带记一笔，方便判断「没画面」到底卡在哪一段。"""
     frames = 0
     bytes_in = 0
@@ -259,6 +281,13 @@ async def pipe_loop(conn, peer_getter, tag="?"):
             except Exception:
                 head = "?"
             log("json", tag, head)
+            if log_key and tag == "device":
+                try:
+                    msg = json.loads(payload)
+                    if msg.get("t") == "log":
+                        record_log(log_key[0], log_key[1], str(msg.get("msg"))[:500])
+                except Exception:
+                    pass
         else:
             frames += 1
             bytes_in += len(payload)
@@ -277,8 +306,9 @@ async def serve_device_token(conn, owner, device, name):
     entry = {"conn": conn, "peer": None, "name": name, "seen": time.time()}
     devices[key] = entry
     log("device online", owner[:8], device[:8], name)
+    record_log(owner, device, f"设备上线 name={name}")
     try:
-        await pipe_loop(conn, lambda: entry["peer"] if entry["conn"] is not None else None, "device")
+        await pipe_loop(conn, lambda: entry["peer"] if entry["conn"] is not None else None, "device", key)
     finally:
         entry["conn"] = None
         entry["seen"] = time.time()
@@ -290,6 +320,7 @@ async def serve_device_token(conn, owner, device, name):
         if peer and not peer.closed:
             await peer.send_text(json.dumps({"t": "peer-gone"}))
         log("device offline", device[:8])
+        record_log(owner, device, "设备离线（WebSocket 断开）")
 
 
 async def serve_client_token(conn, owner, device):
@@ -302,6 +333,7 @@ async def serve_client_token(conn, owner, device):
     await conn.send_text(json.dumps({"t": "ready", "name": entry["name"]}))
     await dev.send_text(json.dumps({"t": "ready", "name": entry["name"]}))
     log("paired by account", device[:8])
+    record_log(owner, device, "浏览器接入，开始会话")
     try:
         await pipe_loop(conn, lambda: entry["conn"] if entry["peer"] is conn else None, "client")
     finally:
@@ -376,6 +408,31 @@ async def handle(request_line, headers, reader, writer):
         return
 
     # ---------- 当前账号下在线的设备 ----------
+    if route == "/api/logs":
+        auth = headers.get("authorization", "")
+        token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        owner = owner_of(token) if token else None
+        if not owner:
+            http_response(writer, "401 Unauthorized", b'{"detail":"bad token"}', "application/json")
+            writer.close()
+            return
+        want = (query.get("device") or [""])[0]
+        key = (owner, want)
+        buf = DEVICE_LOGS.get(key)
+        lines = list(buf) if buf else []
+        if not lines:
+            safe = "".join(ch for ch in f"{owner}_{want}" if ch.isalnum() or ch in "_-")
+            path = os.path.join(LOG_DIR, safe + ".log")
+            try:
+                with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+                    lines = fh.read().splitlines()[-1000:]
+            except Exception:
+                lines = []
+        body = json.dumps({"device": want, "lines": lines}, ensure_ascii=False).encode()
+        http_response(writer, "200 OK", body, "application/json; charset=utf-8")
+        writer.close()
+        return
+
     if route == "/api/online":
         auth = headers.get("authorization", "")
         token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
