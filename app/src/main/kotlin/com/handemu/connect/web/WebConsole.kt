@@ -111,13 +111,9 @@ class WebConsole(
     /** 只有用户自己点「下线」才为 true；重启 App / 开机都不会自动恢复上线。 */
     var manualOffline: Boolean
         get() = prefs.getBoolean("manual_offline", false)
-        private set(value) {
+        set(value) {
             prefs.edit().putBoolean("manual_offline", value).apply()
         }
-
-    fun setManualOffline(value: Boolean) {
-        manualOffline = value
-    }
 
     /** 系统层面自动上线：登录了、没被用户下线，就连上去。不需要用户进任何页面。 */
     fun autoStart() {
