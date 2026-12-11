@@ -49,6 +49,10 @@ data class ScreenUiState(
     val canControl: Boolean = true,
     val sharingPeerId: String = "",
     val sharingMessage: String = "",
+    /** 本机是否真的有一条共享会话在跑。和 sharingPeerId 分开记：
+     *  peerId 有时会被清掉（对端重连、状态刷新），但 scrcpy 进程还活着，
+     *  首页一旦只信 peerId 就会出现「还在共享却没有停止按钮」。 */
+    val sharingActive: Boolean = false,
 )
 
 /**
@@ -358,16 +362,29 @@ class ScreenMirrorManager(
         // 按钮点了毫无反应，用户看到的就是「点了没变」。
         _state.update { it.copy(audioEnabled = !muted) }
         desiredMuted = muted
-        val audio = viewer?.audio ?: return
-        if (!audio.available) return
-        audio.muted = muted
+        val session = viewer ?: return
+        val audio = session.audio
+        if (audio != null && audio.available) {
+            audio.muted = muted
+            return
+        }
+        // 音频通道已经断了（对端切了音频源、Opus 解码出错等）：只把图标点亮是骗人的，
+        // 要真的重新拉一条会话，声音才可能回来。
+        if (!muted) {
+            val peerId = session.peerId.ifBlank { _state.value.peerId }
+            if (peerId.isNotBlank()) {
+                _state.update { it.copy(message = "声音通道已断开，正在重新连接…") }
+                DLog.i(context, "audio dead, reconnect for sound peer=$peerId")
+                reconnectViewer(peerId, _state.value.deviceName)
+            }
+        }
     }
 
     fun stopSharing() {
         val old = source
         if (old == null) {
             // 会话已经不在了但界面还认为在共享：把状态清干净，按钮不能点了没反应。
-            _state.update { it.copy(sharingPeerId = "", sharingMessage = "已停止共享") }
+            _state.update { it.copy(sharingPeerId = "", sharingActive = false, sharingMessage = "已停止共享") }
             return
         }
         pairing.sendToPeer(old.peerId, JSONObject().put("type", "SCREEN_STOP").put("id", old.id))
@@ -479,7 +496,9 @@ class ScreenMirrorManager(
         val id = message.optString("id")
         val newSource = SourceSession(id, peerId, (System.nanoTime() and 0x7fffffff).toInt())
         source = newSource
-        _state.update { it.copy(sharingPeerId = peerId, sharingMessage = "正在启动屏幕共享…") }
+        _state.update {
+            it.copy(sharingPeerId = peerId, sharingActive = true, sharingMessage = "正在启动屏幕共享…")
+        }
         try {
             startSource(newSource)
             if (source != newSource) return
@@ -948,7 +967,9 @@ class ScreenMirrorManager(
         if (notify) {
             pairing.sendToPeer(session.peerId, JSONObject().put("type", "SCREEN_STOP").put("id", session.id).put("message", message))
         }
-        _state.update { it.copy(sharingPeerId = "", sharingMessage = friendlySharingMessage(message)) }
+        _state.update {
+            it.copy(sharingPeerId = "", sharingActive = false, sharingMessage = friendlySharingMessage(message))
+        }
     }
 
     @Synchronized private fun sourceRefCompareAndClear(session: SourceSession): Boolean {
