@@ -29,8 +29,10 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,6 +43,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -69,11 +73,28 @@ fun ScreenControlScreen(
     linkMode: LinkMode? = null,
 ) {
     val currentState by rememberUpdatedState(state)
+    // 远控页要占满整块屏幕：本机状态栏和导航条一露出来就是一圈黑边，
+    // 而且会吃掉顶部 40dp 左右的画面。进页面隐藏，退出还原。
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val window = (view.context as? android.app.Activity)?.window
+        val controller = window?.let {
+            androidx.core.view.WindowCompat.getInsetsController(it, view)
+        }
+        controller?.systemBarsBehavior =
+            androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            controller?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+    }
     var showMenu by remember { mutableStateOf(false) }
     var showStatus by remember { mutableStateOf(false) }
     var showUnlock by remember { mutableStateOf(false) }
     var pin by remember { mutableStateOf("") }
     var debugTouch by remember { mutableStateOf(false) }
+    // 圆点拖到哪儿，单位是像素偏移，不做持久化：每次进来从左上角开始更可预期。
+    var dotOffset by remember { mutableStateOf(IntOffset.Zero) }
     var debugText by remember { mutableStateOf("等待触摸") }
     LaunchedEffect(state.message) {
         showStatus = state.message.isNotBlank()
@@ -83,12 +104,26 @@ fun ScreenControlScreen(
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).navigationBarsPadding()) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).clipToBounds()) {
         val availableWidth = maxWidth.value
         val availableHeight = maxHeight.value
-        val ratio = state.width.toFloat() / state.height.toFloat().coerceAtLeast(1f)
-        val fitWidth = minOf(availableWidth, availableHeight * ratio)
-        val fitHeight = fitWidth / ratio
+        // 不写死任何比例：按对端上报的画面比例，和控制端可用区域比。
+        // 两者接近（手机对手机）就铺满，宁可裁掉一点边也不留黑；
+        // 差得多（平板看手机这种）就退回完整显示，否则会裁掉一大块操作区。
+        val remoteRatio = (state.width.toFloat() / state.height.toFloat().coerceAtLeast(1f))
+            .coerceAtLeast(0.1f)
+        val localRatio = (availableWidth / availableHeight.coerceAtLeast(1f)).coerceAtLeast(0.1f)
+        val fillScreen = kotlin.math.abs(remoteRatio - localRatio) < 0.08f
+        val fitWidth: Float
+        val fitHeight: Float
+        if (fillScreen) {
+            // cover：按较高的那一边放大，超出的部分被父容器裁掉。
+            fitHeight = maxOf(availableHeight, availableWidth / remoteRatio)
+            fitWidth = fitHeight * remoteRatio
+        } else {
+            fitWidth = minOf(availableWidth, availableHeight * remoteRatio)
+            fitHeight = fitWidth / remoteRatio
+        }
 
         AndroidView(
             factory = { context ->
@@ -299,29 +334,33 @@ fun ScreenControlScreen(
 
         // 极简悬浮状态条：只有一个很小的胶囊，点它才弹出操作面板。
         // 不再占顶部一条工具栏，也不挡被控机顶部的手势区。
+        // 一个小圆点代替原来的文字胶囊：蓝=已连上、黄=还在连。
+        // 可以随手拖到任何位置，避免挡住画面里的按钮（这本来就是悬浮物的意义）。
         if (!showMenu) {
-            Row(
-                Modifier.align(Alignment.TopStart).statusBarsPadding()
-                    .padding(start = 10.dp, top = 6.dp)
-                    .background(Color.Black.copy(alpha = 0.42f), RoundedCornerShape(50))
-                    .clickable { showMenu = true }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Box(
+                Modifier.align(Alignment.TopStart)
+                    .offset { dotOffset }
+                    .padding(10.dp)
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.40f))
+                    .pointerInput(Unit) { detectTapGestures { showMenu = true } }
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, drag ->
+                            change.consume()
+                            dotOffset = IntOffset(
+                                (dotOffset.x + drag.x).toInt(),
+                                (dotOffset.y + drag.y).toInt(),
+                            )
+                        }
+                    },
+                contentAlignment = Alignment.Center,
             ) {
                 Box(
-                    Modifier.size(6.dp).background(
-                        if (state.connected) Color(0xFF34C759) else Color(0xFFFF9F0A),
+                    Modifier.size(10.dp).background(
+                        if (state.connected) Color(0xFF3B82F6) else Color(0xFFFFC53D),
                         CircleShape,
                     ),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    state.deviceName.ifBlank { if (state.connected) "已连接" else "连接中" },
-                    color = Color.White.copy(alpha = 0.92f),
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 168.dp),
                 )
             }
         }
@@ -351,6 +390,14 @@ fun ScreenControlScreen(
                     .background(Color.Black.copy(alpha = 0.88f), RoundedCornerShape(26.dp))
                     .padding(horizontal = 6.dp, vertical = 8.dp),
             ) {
+                Text(
+                    state.deviceName.ifBlank { "远程设备" },
+                    color = Color.White.copy(alpha = 0.55f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                )
                 SheetItem("远程主页") { showMenu = false; onKey(3) }
                 SheetItem("远程返回键") { showMenu = false; onKey(4) }
                 SheetItem("最近任务") { showMenu = false; onKey(187) }
