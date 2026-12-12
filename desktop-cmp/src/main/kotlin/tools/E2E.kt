@@ -32,10 +32,17 @@ fun main() {
     val store = Store()
     val account = Account(store) {}
     if (!account.login(user, pass)) {
-        println("登录失败：${account.lastError}")
-        return
+        // 账号服务抖动（实测会返回 503 upstream connect error）时，
+        // 本地已有未过期 token 就继续用，别因为一次请求失败就把整条链路判死。
+        if (account.loggedIn) {
+            println("[1] 登录接口暂不可用（${account.lastError}），沿用本地已保存的登录态")
+        } else {
+            println("登录失败：${account.lastError}")
+            return
+        }
+    } else {
+        println("[1] 登录成功 ${store.id}")
     }
-    println("[1] 登录成功 ${store.id}")
 
     val cloud = account.listDevices()
     val engine = Engine(store) {}

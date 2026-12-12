@@ -25,8 +25,16 @@ dependencies {
     implementation("org.json:json:20240303")
     // 纯 Java 的 H.264 解码：手机端推的是 scrcpy 的裸 H.264，
     // 不引 FFmpeg 原生库，安装包不会平白多两百多兆
-    implementation("org.jcodec:jcodec:0.2.5")
-    implementation("org.jcodec:jcodec-javase:0.2.5")
+    // 解码改用 FFmpeg：手机端编码器输出 High Profile（SPS 67 64），
+    // jcodec 对这条路径内部状态会直接崩（this.data is null），
+    // 换成 FFmpeg 后任意 profile / 分辨率都能出图，且手机端不用改参数、不用重装。
+    implementation("org.bytedeco:javacv:1.5.11")
+    implementation("org.bytedeco:ffmpeg:7.1-1.5.11")
+    implementation("org.bytedeco:javacpp:1.5.11")
+    runtimeOnly("org.bytedeco:ffmpeg:7.1-1.5.11:linux-x86_64")
+    runtimeOnly("org.bytedeco:javacpp:1.5.11:linux-x86_64")
+    runtimeOnly("org.bytedeco:ffmpeg:7.1-1.5.11:windows-x86_64")
+    runtimeOnly("org.bytedeco:javacpp:1.5.11:windows-x86_64")
 }
 
 // 版本号与构建号编进程序，更新检查靠它比对；CI 用 -PbuildNumber=${{github.run_number}} 注入
