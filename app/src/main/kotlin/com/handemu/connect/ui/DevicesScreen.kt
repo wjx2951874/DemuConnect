@@ -101,23 +101,7 @@ fun DevicesScreen(
                 color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
                 modifier = Modifier.weight(1f),
             )
-            // 触摸区做够 34dp，之前 12sp 纯文字点不中，看起来就是「点了没反应」。
-            Box(
-                Modifier
-                    .height(30.dp)
-                    .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f), RoundedCornerShape(15.dp))
-                    .clickable(onClick = onOpenDiagnostics)
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    "连接诊断",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MiuixTheme.colorScheme.primary,
-                )
-            }
-            Spacer(Modifier.width(8.dp))
+            // 「连接诊断」入口已删：真正出问题时用户看的是状态行里的原因，不需要再点进去看一堆字段。
             if (peers.isNotEmpty()) {
                 // 添加设备降级成右上角的小按钮，不再占一整张卡片。
                 Box(
