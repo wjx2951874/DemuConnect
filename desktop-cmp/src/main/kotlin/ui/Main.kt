@@ -62,8 +62,10 @@ private fun startClipboardSync(engine: Engine) {
 
 @OptIn(ExperimentalComposeUiApi::class)
 private fun runApp(startInTray: Boolean = false) = application {
+    // 验收截图时把窗口拉高，长页面能一屏看完；正常运行不受影响
+    val shotTall = System.getenv("DEMU_SHOT_TALL") == "1"
     val state = rememberWindowState(
-        size = DpSize(1080.dp, 720.dp),
+        size = if (shotTall) DpSize(1100.dp, 2050.dp) else DpSize(1080.dp, 720.dp),
         position = WindowPosition.Aligned(Alignment.Center),
     )
 
@@ -73,6 +75,7 @@ private fun runApp(startInTray: Boolean = false) = application {
     val account = remember { Account(store) { holder[0]?.bump() } }
     val messages = remember { core.MessageCenter(store, account) { holder[0]?.bump() } }
     val notices = remember { core.NoticeCenter(store) { holder[0]?.bump() } }
+    val updater = remember { core.Updater(store) { holder[0]?.bump() } }
 
     // 登录态下把同账号设备拉下来并入本地（云端有公钥，进来就能直接连，不用再配对）
     fun pullAccountDevices() {
@@ -85,7 +88,7 @@ private fun runApp(startInTray: Boolean = false) = application {
     }
     account.onLoggedIn = { pullAccountDevices(); messages.refresh() }
     val ui = remember {
-        AppUiState(engine, account, messages, notices, store.name, store.id).also {
+        AppUiState(engine, account, messages, notices, updater, store.name, store.id).also {
             holder[0] = it
             System.getenv("DEMU_SHOT_PAGE")?.toIntOrNull()?.let { p -> it.page = p }
             System.getenv("DEMU_SHOT_TAB")?.toIntOrNull()?.let { t -> it.flowTab = t }
@@ -110,7 +113,21 @@ private fun runApp(startInTray: Boolean = false) = application {
         // 已登录（读到了本地 token）就直接开消息同步，不必等用户再点一次。
         if (account.loggedIn) messages.start()
         pullAccountDevices()
+        // 启动 8 秒后静默查一次更新：不打扰开机，也不用用户自己去点。
+        val updateCheck = thread(isDaemon = true, name = "demu-update-check") {
+            try {
+                Thread.sleep(8_000)
+                updater.check()
+            } catch (_: Throwable) {
+            }
+        }
+        updater.onQuit = {
+            runCatching { messages.stop() }
+            runCatching { engine.stop() }
+            exitApplication()
+        }
         onDispose {
+            updateCheck.interrupt()
             messages.stop()
             engine.stop()
         }

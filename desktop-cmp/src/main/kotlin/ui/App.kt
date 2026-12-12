@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.NavigationRail
@@ -793,6 +794,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsPage(state: A
     }
     item { SectionLabel("自建中转") }
     item { RelayCard(state) }
+    item { SectionLabel("关于与更新") }
+    item { UpdateCard(state) }
 }
 
 /**
@@ -801,6 +804,85 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsPage(state: A
  * 官方 relay 在国内经常连不上，跨网就永远停在「打洞中」，这时候必须有自己的中转。
  * 地址必须在端点 bind 之前生效，所以保存后要重启应用。
  */
+/**
+ * 在线更新卡片。
+ *
+ * 一眼能看清三件事：现在是什么版本、远端有没有更新、下一步该点哪个按钮。
+ * 下载走断点续传，装的时候 Inno 静默跑完自己起回来，不用再去找安装包。
+ */
+@Composable
+private fun UpdateCard(state: AppUiState) {
+    val up = state.updater
+    val phase = up.phase
+    Card(insideMargin = PaddingValues(16.dp)) {
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Demu 互联", style = MiuixTheme.textStyles.title4)
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        up.currentLabel,
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                up.status,
+                style = MiuixTheme.textStyles.footnote2,
+                color = when (phase) {
+                    core.UpdatePhase.FAILED -> MiuixTheme.colorScheme.error
+                    core.UpdatePhase.AVAILABLE, core.UpdatePhase.READY -> MiuixTheme.colorScheme.primary
+                    else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+                },
+            )
+            if (phase == core.UpdatePhase.DOWNLOADING) {
+                Spacer(Modifier.height(10.dp))
+                LinearProgressIndicator(progress = { up.progress })
+            }
+            if (phase == core.UpdatePhase.AVAILABLE && up.latest.notes.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    up.latest.notes,
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                when (phase) {
+                    core.UpdatePhase.DOWNLOADING -> TextButton(text = "暂停", onClick = {
+                        up.cancel()
+                        state.bump()
+                    })
+                    core.UpdatePhase.AVAILABLE -> TextButton(text = "下载更新", onClick = {
+                        up.download()
+                        state.bump()
+                    })
+                    core.UpdatePhase.READY -> TextButton(text = "立即重启并安装", onClick = {
+                        up.install()
+                    })
+                    core.UpdatePhase.INSTALLING -> TextButton(
+                        text = "正在安装…",
+                        onClick = {},
+                        enabled = false,
+                    )
+                    else -> TextButton(text = "检查更新", onClick = {
+                        up.check()
+                        state.bump()
+                    })
+                }
+                if (phase == core.UpdatePhase.FAILED || phase == core.UpdatePhase.READY ||
+                    up.downloadedBytes > 0L
+                ) {
+                    TextButton(text = "打开文件夹", onClick = { up.openUpdatesFolder() })
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun RelayCard(state: AppUiState) {
     var text by remember { mutableStateOf(core.relayConfigText()) }

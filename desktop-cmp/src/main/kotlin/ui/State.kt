@@ -21,6 +21,7 @@ class AppUiState(
     val account: Account,
     val messages: core.MessageCenter,
     val notices: core.NoticeCenter,
+    val updater: core.Updater,
     val localName: String,
     val localId: String,
 ) {

@@ -354,6 +354,78 @@ fun main() {
     val reread = NoticeCenter(noticeStore) {}
     check("通知与开关都能持久化", reread.items.size == 3 && reread.phoneToPc && reread.pcToPhone)
 
+    // ---- 在线更新：本地起 HTTP 服务，真跑一遍检查 / 断点续传 / 校验 ----
+    run {
+        val upDir = File(System.getProperty("java.io.tmpdir"), "demu-selftest-upd").apply {
+            deleteRecursively(); mkdirs()
+        }
+        val payload = ByteArray(3 * 1024 * 1024) { (it % 251).toByte() }
+        val payloadSha = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(payload).joinToString("") { "%02x".format(it) }
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        val pkgUrl = "http://127.0.0.1:$port/desktop/pkg.exe"
+        val feed = """{"version":"9.9.9","build":999999,"notes":"自测","url":"$pkgUrl","size":${payload.size},"sha256":"$payloadSha"}"""
+        server.createContext("/desktop/latest.json") { ex ->
+            val bytes = feed.toByteArray()
+            ex.responseHeaders.add("Content-Type", "application/json")
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        server.createContext("/desktop/pkg.exe") { ex ->
+            val range = ex.requestHeaders.getFirst("Range")
+            val from = range?.removePrefix("bytes=")?.substringBefore("-")?.toIntOrNull() ?: 0
+            if (from > 0) {
+                ex.responseHeaders.add("Content-Range", "bytes $from-${payload.size - 1}/${payload.size}")
+                ex.sendResponseHeaders(206, (payload.size - from).toLong())
+            } else {
+                ex.sendResponseHeaders(200, payload.size.toLong())
+            }
+            ex.responseBody.use { it.write(payload, from, payload.size - from) }
+        }
+        server.start()
+        try {
+            val updStore = Store(upDir)
+            System.setProperty("demu.update.url", "http://127.0.0.1:$port/desktop/latest.json")
+            val upd = Updater(updStore)
+            check("版本号比较", compareVersion("0.10.0", "0.9.9") > 0 && compareVersion("0.2.0", "0.2.0") == 0)
+
+            upd.check()
+            var waited = 0
+            while (upd.phase == UpdatePhase.CHECKING && waited < 8000) { Thread.sleep(100); waited += 100 }
+            check("检查到新版本", upd.phase == UpdatePhase.AVAILABLE, upd.status)
+            check("更新说明解析", upd.latest.build == 999999 && upd.latest.sha256 == payloadSha)
+
+            upd.download()
+            waited = 0
+            while ((upd.phase == UpdatePhase.DOWNLOADING) && waited < 20000) { Thread.sleep(100); waited += 100 }
+            check("下载并校验通过", upd.phase == UpdatePhase.READY, upd.status)
+            val got = upd.installer
+            check("安装包大小一致", got != null && got.length() == payload.size.toLong())
+
+            // 断点续传：只剩前 1MB 的 .part，看它能否接着下完并且最终文件仍正确
+            got?.delete()
+            val part = File(upDir, "updates/${got!!.name}.part")
+            part.parentFile.mkdirs()
+            part.writeBytes(payload.copyOfRange(0, 1024 * 1024))
+            val upd2 = Updater(updStore)
+            upd2.check()
+            waited = 0
+            while (upd2.phase == UpdatePhase.CHECKING && waited < 8000) { Thread.sleep(100); waited += 100 }
+            upd2.download()
+            waited = 0
+            while ((upd2.phase == UpdatePhase.DOWNLOADING) && waited < 20000) { Thread.sleep(100); waited += 100 }
+            check(
+                "断点续传后续完且校验通过",
+                upd2.phase == UpdatePhase.READY && upd2.downloadedBytes >= payload.size.toLong(),
+                upd2.status,
+            )
+        } finally {
+            server.stop(0)
+            System.clearProperty("demu.update.url")
+        }
+    }
+
     // 账号中心是外部依赖，默认不跑；设 DEMU_ONLINE_TEST=1 时验证错误分支
     if (System.getenv("DEMU_ONLINE_TEST") == "1") {
         val account = Account(storeC) {}

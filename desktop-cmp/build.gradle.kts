@@ -29,6 +29,29 @@ dependencies {
     implementation("org.jcodec:jcodec-javase:0.2.5")
 }
 
+// 版本号与构建号编进程序，更新检查靠它比对；CI 用 -PbuildNumber=${{github.run_number}} 注入
+val buildInfoDir = layout.buildDirectory.dir("generated/buildinfo")
+val generateBuildInfo = tasks.register("generateBuildInfo") {
+    val outDir = buildInfoDir
+    val ver = version.toString()
+    val build = (project.findProperty("buildNumber") as String? ?: "0").toIntOrNull() ?: 0
+    outputs.dir(outDir)
+    doLast {
+        val file = outDir.get().asFile.resolve("BuildInfo.kt")
+        file.parentFile.mkdirs()
+        file.writeText(
+            "package core\n\n" +
+                "/** 由构建脚本生成，不要手改。 */\n" +
+                "object BuildInfo {\n" +
+                "    const val VERSION = \"$ver\"\n" +
+                "    const val BUILD = $build\n" +
+                "}\n",
+        )
+    }
+}
+kotlin.sourceSets["main"].kotlin.srcDir(buildInfoDir)
+tasks.named("compileKotlin") { dependsOn(generateBuildInfo) }
+
 compose.desktop {
     application {
         mainClass = "ui.MainKt"
