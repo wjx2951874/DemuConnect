@@ -54,6 +54,8 @@ interface DemuAccountApi {
     suspend fun resetPassword(identifier: String, code: String, password: String): DemuSession
     /** 检测用户名是否可注册：true=未被占用；不可用 / 格式不符抛异常并带可读 message */
     suspend fun checkUsername(username: String): Boolean
+    /** 第一步预检：校验邮箱验证码是否正确，不消费验证码；错误抛异常并带可读 message */
+    suspend fun checkCode(email: String, code: String)
 
     // ---------- 资料 / 头像 ----------
     /** 拉取当前账户资料（含 avatar、avatar_previous） */

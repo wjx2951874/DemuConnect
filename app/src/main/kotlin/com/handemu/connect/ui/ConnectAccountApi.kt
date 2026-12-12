@@ -1,6 +1,7 @@
 package com.handemu.connect.ui
 
 import com.demu.account.ui.DemuAccountApi
+import com.demu.account.ui.DemuAccountException
 import com.demu.account.ui.DemuProfile
 import com.demu.account.ui.DemuSession
 import com.handemu.connect.account.DemuAccount
@@ -15,9 +16,9 @@ import com.handemu.connect.account.DemuAccount
 internal class ConnectAccountApi(private val account: DemuAccount) : DemuAccountApi {
 
     override suspend fun login(identifier: String, password: String): DemuSession =
-        account.loginSession(identifier, password)
+        mapErrors { account.loginSession(identifier, password) }
 
-    override suspend fun sendCode(email: String) = account.sendCode(email)
+    override suspend fun sendCode(email: String) = mapErrors { account.sendCode(email) }
 
     override suspend fun register(
         email: String,
@@ -25,7 +26,7 @@ internal class ConnectAccountApi(private val account: DemuAccount) : DemuAccount
         username: String,
         code: String,
         nickname: String,
-    ): DemuSession = account.register(email, password, username, code, nickname)
+    ): DemuSession = mapErrors { account.register(email, password, username, code, nickname) }
 
     override suspend fun forgotCode(identifier: String): String {
         account.forgotCode(identifier)
@@ -38,7 +39,15 @@ internal class ConnectAccountApi(private val account: DemuAccount) : DemuAccount
         password: String,
     ): DemuSession = account.resetPassword(identifier, code, password)
 
-    override suspend fun checkUsername(username: String): Boolean = account.checkUsername(username)
+    override suspend fun checkUsername(username: String): Boolean =
+        mapErrors { account.checkUsername(username) }
+
+    /**
+     * 注册第一步的「先验证码后填密码」预检。
+     * 账户 Worker 目前只在 register / reset 时消费验证码，没有独立预检端点，
+     * 这里不拦人，交给提交注册时统一校验（失败也只在表单内提示一次）。
+     */
+    override suspend fun checkCode(email: String, code: String) = Unit
 
     override suspend fun me(): DemuProfile = account.fetchProfile()
 
@@ -62,4 +71,12 @@ internal class ConnectAccountApi(private val account: DemuAccount) : DemuAccount
 
     override suspend fun resetPasswordByCode(code: String, newPassword: String): DemuSession =
         account.resetPasswordByCode(code, newPassword)
+
+    private suspend fun <T> mapErrors(block: suspend () -> T): T = try {
+        block()
+    } catch (e: DemuAccountException) {
+        throw e
+    } catch (e: Exception) {
+        throw DemuAccountException(e.message ?: "网络异常")
+    }
 }

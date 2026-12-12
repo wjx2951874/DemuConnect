@@ -298,7 +298,21 @@ fun DemuAccountScreen(
             fail("请输入 6 位数字验证码")
             return
         }
-        requireAgreed { regStep = 2 }
+        // 先向后端预检验证码是否正确，错误当场拦住；不必等到填完密码提交注册才报错
+        requireAgreed {
+            scope.launch {
+                loading = true
+                formError = null
+                try {
+                    api.checkCode(email.trim(), code.trim())
+                    regStep = 2
+                } catch (e: Exception) {
+                    fail(e.message ?: "验证码校验失败，请重试")
+                } finally {
+                    loading = false
+                }
+            }
+        }
     }
 
     fun submitCreate() {
