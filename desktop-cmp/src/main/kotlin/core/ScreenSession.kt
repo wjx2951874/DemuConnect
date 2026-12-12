@@ -1,7 +1,14 @@
 package core
 
-import org.jcodec.codecs.h264.H264Decoder
-import org.jcodec.scale.AWTUtil
+import org.bytedeco.ffmpeg.avcodec.AVCodecContext
+import org.bytedeco.ffmpeg.avcodec.AVPacket
+import org.bytedeco.ffmpeg.avutil.AVFrame
+import org.bytedeco.ffmpeg.swscale.SwsContext
+import org.bytedeco.ffmpeg.global.avcodec.*
+import org.bytedeco.ffmpeg.global.avutil.*
+import org.bytedeco.ffmpeg.global.swscale.*
+import org.bytedeco.javacpp.BytePointer
+import org.bytedeco.javacpp.IntPointer
 import org.json.JSONObject
 import java.awt.image.BufferedImage
 import java.io.EOFException
@@ -14,6 +21,51 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+
+
+/**
+ * FFmpeg 的 avio 读回调是从 native 线程里调 Java 的 read() 的，
+ * 用 PipedInputStream 时它在 JVM 里 wait() 会和 JNI 调用互相卡住（实测 grabImage 永不返回）。
+ * 这里换成阻塞队列：有数据立刻返回，没数据 take() 等待，行为对 native 侧最稳定。
+ */
+private class QueueInputStream : InputStream() {
+    private val queue = java.util.concurrent.LinkedBlockingQueue<ByteArray>()
+    private var current: ByteArray? = null
+    private var offset = 0
+    @Volatile private var finished = false
+
+    fun feed(bytes: ByteArray) {
+        if (!finished) queue.put(bytes)
+    }
+
+    fun finish() {
+        finished = true
+        queue.offer(ByteArray(0))
+    }
+
+    override fun read(): Int {
+        val one = ByteArray(1)
+        return if (read(one, 0, 1) <= 0) -1 else one[0].toInt() and 0xff
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (len == 0) return 0
+        while (true) {
+            val cur = current
+            if (cur != null && offset < cur.size) {
+                val n = minOf(len, cur.size - offset)
+                System.arraycopy(cur, offset, b, off, n)
+                offset += n
+                return n
+            }
+            current = null
+            offset = 0
+            val next = try { queue.take() } catch (_: InterruptedException) { return -1 }
+            if (next.isEmpty()) return -1
+            current = next
+        }
+    }
+}
 
 /**
  * 桌面端作为「观看 + 控制端」接管一台手机的屏幕。
@@ -208,59 +260,83 @@ class ScreenSession(
 
     /** 读 scrcpy 视频流并逐帧解码。 */
     private fun runVideo(socket: Socket) {
-        val decoder = H264Decoder()
+        val toImage = YuvToImage()
+        var ctx: AVCodecContext? = null
+        var pkt: AVPacket? = null
+        var frame: AVFrame? = null
         try {
             val input = socket.getInputStream()
-            readExactly(input, 1) // dummy byte
-            readExactly(input, 64) // 设备名，只为对齐协议边界
-            val codec = readExactly(input, 4)
-            if (!codec.contentEquals(byteArrayOf(0x68, 0x32, 0x36, 0x34))) {
+            // 5.0.1 默认先发 1 字节 dummy + 64 字节设备名，再发 codec；
+            // 若以后把它关掉，流第一个 4 字节直接就是 "h264"，这里自适应兼容两种。
+            val h264 = byteArrayOf(0x68, 0x32, 0x36, 0x34)
+            var codec = readExactly(input, 4)
+            if (!codec.contentEquals(h264)) {
+                readExactly(input, 61) // 已读 4，补满 1+64 前缀
+                codec = readExactly(input, 4)
+            }
+            if (!codec.contentEquals(h264)) {
                 status("对端提供的不是 H.264（${codec.joinToString("") { "%02x".format(it) }}）", true)
                 return
             }
-            status("画面已连接", false)
+            // 流元数据：4 字节标志（最高位恒为 1）+ 4 字节宽 + 4 字节高。
+            val meta = readExactly(input, 12)
+            val metaW = int32(meta, 4)
+            val metaH = int32(meta, 8)
+            if (metaW > 0 && metaH > 0) {
+                width = metaW
+                height = metaH
+                onSize?.invoke(metaW, metaH)
+            }
+            status("画面已连接 ${metaW}x${metaH}", false)
+
+            // 直接用 avcodec 解，不经过 avformat：
+            // scrcpy 每帧边界由 12 字节头给出，本来就不需要 demuxer，
+            // 而 FFmpegFrameGrabber 在非 seekable 实时流上会卡住不吐帧（实测 grabImage 永不返回）。
+            val dec = avcodec_find_decoder(AV_CODEC_ID_H264)
+                ?: run { status("系统里没有 H.264 解码器", true); return }
+            val c = avcodec_alloc_context3(dec)
+            c.flags(c.flags() or AV_CODEC_FLAG_LOW_DELAY)
+            if (avcodec_open2(c, dec, null as org.bytedeco.ffmpeg.avutil.AVDictionary?) < 0) {
+                status("H.264 解码器初始化失败", true)
+                return
+            }
+            ctx = c
+            val p = av_packet_alloc()
+            val f = av_frame_alloc()
+            pkt = p
+            frame = f
+
             var frames = 0
             var lastReport = System.currentTimeMillis()
-            var decodedBytes = 0L
             while (running) {
                 val header = readExactly(input, 12)
-                if (header[0].toInt() and 0x80 != 0) {
-                    // codec meta 包：宽高在 4/8 偏移
-                    val w = int32(header, 4)
-                    val h = int32(header, 8)
-                    if (w > 0 && h > 0 && (w != width || h != height)) {
-                        width = w
-                        height = h
-                        onSize?.invoke(w, h)
-                    }
-                    continue
-                }
-                val ptsFlags = long64(header, 0)
                 val length = int32(header, 8)
-                if (length <= 0 || length > 16 * 1024 * 1024) throw IllegalStateException("视频帧长度异常：$length")
+                if (length == 0) continue
+                if (length < 0 || length > 16 * 1024 * 1024) throw IllegalStateException("视频帧长度异常：$length")
                 val payload = readExactly(input, length)
-                decodedBytes += length
-                val isConfig = ptsFlags and CONFIG_FLAG != 0L
-                // config 包（SPS/PPS）也要喂给解码器，否则关键帧解不出来。
-                val picture = runCatching {
-                    decoder.decodeFrame(ByteBuffer.wrap(payload), null)
-                }.getOrNull() ?: continue
-                if (isConfig) continue
-                val image = runCatching { AWTUtil.toBufferedImage(picture) }.getOrNull() ?: continue
-                if (image.width != width || image.height != height) {
-                    width = image.width
-                    height = image.height
-                    onSize?.invoke(width, height)
+
+                av_new_packet(p, length)
+                p.data().put(payload, 0, payload.size)
+                val sent = avcodec_send_packet(c, p)
+                av_packet_unref(p)
+                if (sent < 0 && sent != -11 /* EAGAIN */) continue
+
+                while (avcodec_receive_frame(c, f) == 0) {
+                    val image = toImage.convert(f)
+                    av_frame_unref(f)
+                    if (image == null) continue
+                    if (image.width != width || image.height != height) {
+                        width = image.width
+                        height = image.height
+                        onSize?.invoke(width, height)
+                    }
+                    onFrame?.invoke(image)
+                    frames++
                 }
-                onFrame?.invoke(image)
-                frames++
                 val now = System.currentTimeMillis()
                 if (now - lastReport >= 1_000) {
-                    if (frames < 3) {
-                        status("画面已连接但几乎没有帧（${frames}fps，${decodedBytes / 1024}KB/s），对端可能在省电或解码失败", true)
-                    }
+                    if (frames == 0) status("已连接但这一秒没有解出帧，对端可能在省电", true)
                     frames = 0
-                    decodedBytes = 0
                     lastReport = now
                 }
             }
@@ -269,7 +345,88 @@ class ScreenSession(
         } catch (t: Throwable) {
             if (running) status("画面中断：${t.message}", true)
         } finally {
+            runCatching { toImage.release() }
+            runCatching { frame?.let { av_frame_free(it) } }
+            runCatching { pkt?.let { av_packet_free(it) } }
+            runCatching { ctx?.let { avcodec_free_context(it) } }
             finish()
+        }
+    }
+
+    /**
+     * YUV → BufferedImage。sws 上下文和目标帧都复用：
+     * 1200x2670 一帧 BGR 就有 9.6MB，25fps 下每帧重新分配等于每秒新造 240MB，必然卡成 PPT。
+     */
+    private class YuvToImage {
+        private var sws: SwsContext? = null
+        private var dst: AVFrame? = null
+        private var w = 0
+        private var h = 0
+        private var stride = 0
+
+        fun convert(src: AVFrame): BufferedImage? {
+            val sw = src.width()
+            val sh = src.height()
+            if (sw <= 0 || sh <= 0) return null
+            if (sws == null || dst == null || w != sw || h != sh) {
+                release()
+                w = sw
+                h = sh
+                // 目标帧交给 FFmpeg 自己按 BGR24 分配：它会同时把 data 指针和 linesize
+                // 一起填好。之前手工 new PointerPointer + IntPointer 传进去，
+                // linesize 根本没写进 native 内存（实测读回来是 0），
+                // sws_scale 判定目标地址非法直接返回 -22，一块像素都不写 → 出来全黑。
+                sws = sws_getContext(
+                    w, h, src.format(),
+                    w, h, AV_PIX_FMT_BGR24,
+                    SWS_BILINEAR,
+                    null as org.bytedeco.ffmpeg.swscale.SwsFilter?,
+                    null as org.bytedeco.ffmpeg.swscale.SwsFilter?,
+                    null as org.bytedeco.javacpp.DoublePointer?,
+                ) ?: return null
+                val f = av_frame_alloc()
+                f.format(AV_PIX_FMT_BGR24)
+                f.width(w)
+                f.height(h)
+                if (av_frame_get_buffer(f, 32) < 0) {
+                    av_frame_free(f)
+                    return null
+                }
+                dst = f
+                stride = f.linesize(0)
+            }
+            val s = sws ?: return null
+            val d = dst ?: return null
+            @Suppress("UNCHECKED_CAST")
+            val ret = sws_scale(
+                s,
+                src.data() as org.bytedeco.javacpp.PointerPointer<org.bytedeco.javacpp.Pointer>,
+                src.linesize(), 0, h,
+                d.data() as org.bytedeco.javacpp.PointerPointer<org.bytedeco.javacpp.Pointer>,
+                d.linesize(),
+            )
+            if (ret < 0) return null
+
+            val image = BufferedImage(w, h, BufferedImage.TYPE_3BYTE_BGR)
+            // 按目标帧真实行宽取数据，再逐行拷进 BufferedImage（它的 stride 可能带 padding）
+            val raw = ByteArray(stride * h)
+            d.data(0).position(0).capacity(stride.toLong() * h).get(raw)
+            val target = (image.raster.dataBuffer as java.awt.image.DataBufferByte).data
+            val imgStride = target.size / h
+            val rowBytes = w * 3
+            for (y in 0 until h) {
+                System.arraycopy(raw, y * stride, target, y * imgStride, rowBytes)
+            }
+            return image
+        }
+
+        fun release() {
+            dst?.let { av_frame_free(it) }
+            dst = null
+            sws?.let { sws_freeContext(it) }
+            sws = null
+            w = 0
+            h = 0
         }
     }
 

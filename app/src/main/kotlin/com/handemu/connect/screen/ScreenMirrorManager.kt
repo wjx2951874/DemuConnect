@@ -701,6 +701,9 @@ class ScreenMirrorManager(
             "com.genymobile.scrcpy.Server $SERVER_VERSION scid=$scid log_level=info " +
             "max_size=0 video_bit_rate=$bitRate max_fps=$maxFps $videoParams " + audioParams +
             " control=true tunnel_forward=true cleanup=false power_on=true stay_awake=true " +
+            // 别发 dummy byte 和设备名：这两段是给 scrcpy 自带客户端对齐用的，
+            // 我们只认「4 字节 codec + 12 字节帧头」，多发一段就整体错位一帧都解不出来。
+            "send_dummy_byte=false send_device_meta=false " +
             "clipboard_autosync=false 2>&1"
         val command = contextRunner + serverCommand
         // 有 Root 就一定走 Root：Root 域连自己的抽象 socket、抓内部声音都不受限。
