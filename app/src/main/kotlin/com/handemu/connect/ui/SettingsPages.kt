@@ -53,6 +53,25 @@ fun SyncAdvancedPage(
     onSmsForwardChange: (Boolean) -> Unit = {},
     onOpen: (String) -> Unit,
 ) {
+    val smsCtx = LocalContext.current
+    // 这三项是验证码能不能到的全部前提，用户从系统设置里改完回来要能立刻看到变化。
+    var smsReadGranted by remember {
+        mutableStateOf(com.handemu.connect.messages.SmsAccess.readSmsGranted(smsCtx))
+    }
+    var smsRestricted by remember {
+        mutableStateOf(com.handemu.connect.messages.SmsAccess.restrictedAllowed(smsCtx))
+    }
+    var smsBroadcast by remember {
+        mutableStateOf(com.handemu.connect.messages.SmsAccess.receiveSmsGranted(smsCtx))
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            smsReadGranted = com.handemu.connect.messages.SmsAccess.readSmsGranted(smsCtx)
+            smsRestricted = com.handemu.connect.messages.SmsAccess.restrictedAllowed(smsCtx)
+            smsBroadcast = com.handemu.connect.messages.SmsAccess.receiveSmsGranted(smsCtx)
+            kotlinx.coroutines.delay(1500)
+        }
+    }
     Column(
         Modifier
             .fillMaxSize()
@@ -106,6 +125,23 @@ fun SyncAdvancedPage(
                     checked = smsForwardEnabled,
                     onCheckedChange = onSmsForwardChange,
                 )
+                if (smsForwardEnabled) {
+                    Spacer(Modifier.height(4.dp))
+                    StatusLine("短信读取", if (smsReadGranted) "已给" else "未给 · 收不到任何短信")
+                    StatusLine(
+                        "通知类短信",
+                        if (smsRestricted) "已允许 · 验证码可读" else "未允许 · 验证码读不到",
+                    )
+                    StatusLine("广播通道", if (smsBroadcast) "已给 · 被清理后台也能收" else "未给 · 只靠后台监听")
+                    if (!smsRestricted) {
+                        Text(
+                            "去哪开：" + com.handemu.connect.messages.SmsAccess.restrictedPathHint(),
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                        )
+                    }
+                }
             }
         }
 
@@ -164,6 +200,9 @@ fun PermissionPage(
                 PackageManager.PERMISSION_GRANTED,
         )
     }
+    var smsRestricted by remember {
+        mutableStateOf(com.handemu.connect.messages.SmsAccess.restrictedAllowed(ctx))
+    }
     var notificationsOn by remember { mutableStateOf(areNotificationsOn(ctx)) }
     var diagnosing by remember { mutableStateOf(false) }
     var diagText by remember { mutableStateOf("") }
@@ -182,6 +221,7 @@ fun PermissionPage(
             nlEnabled = isNotificationListenerOn(ctx)
             smsGranted = ctx.checkSelfPermission(android.Manifest.permission.READ_SMS) ==
                 PackageManager.PERMISSION_GRANTED
+            smsRestricted = com.handemu.connect.messages.SmsAccess.restrictedAllowed(ctx)
             kotlinx.coroutines.delay(1500)
         }
     }
@@ -211,10 +251,10 @@ fun PermissionPage(
                 )
                 ArrowPreference(
                     title = "短信读取权限",
-                    summary = if (smsGranted) {
-                        "已允许 · 再去应用信息里勾「通知类短信」，验证码才读得到"
-                    } else {
-                        "未允许 · 点击授权，HyperOS 才会在应用信息里显示「通知类短信」"
+                    summary = when {
+                        !smsGranted -> "未允许 · 点击授权，HyperOS 才会显示「通知类短信」"
+                        !smsRestricted -> "已给读取，但「通知类短信」未开 · 验证码仍读不到"
+                        else -> "已允许 · 通知类短信已开，验证码可读"
                     },
                     onClick = onRequestSmsPermission,
                 )

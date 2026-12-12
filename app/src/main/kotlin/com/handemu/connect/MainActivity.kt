@@ -348,12 +348,22 @@ private fun DemuConnectApp(
         ActivityResultContracts.RequestPermission(),
     ) { granted -> DLog.i(context, "notification permission granted=$granted") }
     // 短信读取只为让 HyperOS 显示「通知类短信」这个子项，不申请它系统不给入口。
+    // 广播权限一起申请：广播通道在进程被杀后仍能被系统拉起，比后台监听可靠。
+    val smsPermissions = arrayOf(
+        android.Manifest.permission.READ_SMS,
+        android.Manifest.permission.RECEIVE_SMS,
+    )
     val smsPermission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        val granted = result.values.all { it }
         Toast.makeText(
             context,
-            if (granted) "短信读取已允许：请到应用信息里勾选「通知类短信」" else "短信读取未允许",
+            if (granted) {
+                "短信权限已给：请到应用信息里勾选「通知类短信」"
+            } else {
+                "有权限没给，验证码可能收不到"
+            },
             Toast.LENGTH_LONG,
         ).show()
     }
@@ -711,7 +721,7 @@ private fun DemuConnectApp(
                                     android.Manifest.permission.READ_SMS,
                                 ) == android.content.pm.PackageManager.PERMISSION_GRANTED
                                 if (!granted) {
-                                    smsPermission.launch(android.Manifest.permission.READ_SMS)
+                                    smsPermission.launch(smsPermissions)
                                 }
                             }
                         },
@@ -729,7 +739,7 @@ private fun DemuConnectApp(
                             com.handemu.connect.privilege.SmsProbe.run(app, app.privilege)
                         },
                         onRequestSmsPermission = {
-                            smsPermission.launch(android.Manifest.permission.READ_SMS)
+                            smsPermission.launch(smsPermissions)
                         },
                         onUnlockSms = {
                             com.handemu.connect.privilege.SmsProbe.unlock(app, app.privilege)

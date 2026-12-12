@@ -262,9 +262,12 @@ class MessageCenter(
     fun publishSms(address: String, body: String, occurredAt: Long) {
         val clean = body.trim()
         if (clean.isEmpty()) return
-        val eventId = stableEventId(
-            "sms:$address:$occurredAt:${clean.take(40)}",
-        )
+        // 广播和 provider 两条路都会各触发一次，时间戳差几百毫秒很正常。
+        // eventId 按「分钟 + 正文」归并，同一分钟的同一条只入库一次；跨分钟仍算两条，
+        // 用户重发验证码时不会把后一条吞掉。
+        val minute = occurredAt / 60_000L
+        val fingerprint = clean.replace(Regex("\\s+"), " ").take(200)
+        val eventId = stableEventId("sms:$address:$minute:$fingerprint")
         enqueue(
             eventId,
             occurredAt,

@@ -20,6 +20,12 @@
         所以不会恢复短信广播监听，通知仍走通知流转。
     -->
     <uses-permission android:name="android.permission.READ_SMS" />
+    <!--
+        广播通道：SMS_RECEIVED 在隐式广播豁免名单里，静态注册在进程被杀后仍能被系统拉起，
+        比 ContentObserver 更不容易漏。验证码类短信能否通过广播到达，同样取决于
+        READ_RESTRICTED_MESSAGES（小米叫「通知类短信」）这个 appop。
+    -->
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -93,6 +99,16 @@
             android:exported="false"
             android:stopWithTask="false"
             android:foregroundServiceType="connectedDevice" />
+
+        <receiver
+            android:name=".messages.SmsReceiver"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter android:priority="999">
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".BootReceiver"

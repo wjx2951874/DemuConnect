@@ -59,8 +59,13 @@ class SmsInboxWatcher(
             // 第一次开启只记住当前最大 id，避免把库里历史短信一次性全转发出去。
             if (prefs.getLong(KEY_LAST_ID, 0L) == 0L) {
                 val top = maxId()
-                if (top > 0) prefs.edit().putLong(KEY_LAST_ID, top).apply()
+                if (top > 0) {
+                    prefs.edit().putLong(KEY_LAST_ID, top).apply()
+                    return@launch
+                }
             }
+            // 不是首次：说明上次退出到这次启动之间进来过短信，补一次，把漏掉的验证码发出去。
+            drain()
         }
         val obs = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean, uri: Uri?) {
@@ -84,6 +89,22 @@ class SmsInboxWatcher(
     fun stop() {
         observer?.let { runCatching { context.contentResolver.unregisterContentObserver(it) } }
         observer = null
+    }
+
+    /**
+     * 广播送来的新短信。广播比 observer 及时，但两条路都会到达，
+     * 去重交给 MessageCenter 的事件 id（按分钟 + 正文归并）。
+     */
+    fun onBroadcastSms(address: String, body: String, at: Long) {
+        if (!enabled) return
+        if (!SmsCode.looksLikeCode(body)) return
+        onCode(address, body, at)
+    }
+
+    /** 外部（广播、回到前台）要求补一次：把 provider 里比 last_id 新的都翻一遍。 */
+    fun kick() {
+        if (!enabled) return
+        scope.launch { drain() }
     }
 
     private fun maxId(): Long = runCatching {

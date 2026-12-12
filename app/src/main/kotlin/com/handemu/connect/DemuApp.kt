@@ -111,6 +111,8 @@ class DemuApp : Application() {
                 runCatching { pairing.refresh() }
                 // 回到前台顺手补一次网页控制台上线，断线重试兜底之外的第二次机会
                 runCatching { web.autoStart() }
+                // 进程可能在后台被杀过，期间进来的验证码没人转发：回前台补扫一次。
+                runCatching { smsWatcher.kick() }
             }
 
             override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) = Unit
