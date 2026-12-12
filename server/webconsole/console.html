@@ -13,6 +13,7 @@
     --r:20px;
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{max-width:100%;overflow-x:hidden}
   html,body{height:100%}
   html.has-token #login{display:none}
   html.has-token #app{display:flex}
@@ -87,7 +88,8 @@
   .main{flex:1;min-width:0;display:flex;flex-direction:column}
   .topbar{height:64px;flex:0 0 auto;display:flex;align-items:center;gap:12px;padding:0 24px;
     background:rgba(244,245,247,.86);backdrop-filter:blur(12px);position:sticky;top:0;z-index:15}
-  .topbar .crumb{font-size:22px;font-weight:700;letter-spacing:-.02em}
+  .topbar .crumb{font-size:22px;font-weight:700;letter-spacing:-.02em;min-width:0;overflow:hidden;
+    text-overflow:ellipsis;white-space:nowrap}
   .topbar .crumb b{font-weight:700}
   .topbar .right{margin-left:auto;display:flex;align-items:center;gap:10px}
   .pill{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:999px;
@@ -148,14 +150,16 @@
   .devcard{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;
     display:flex;flex-direction:column;gap:12px;transition:.16s;box-shadow:0 1px 2px rgba(16,24,40,.03)}
   .devcard:hover{box-shadow:0 10px 28px rgba(20,30,60,.08);transform:translateY(-1px)}
-  .devcell{display:flex;align-items:center;gap:12px}
+  .devcell{display:flex;align-items:center;gap:12px;min-width:0}
+  .devcell>div{min-width:0;flex:1}
   .devicon{width:44px;height:44px;border-radius:14px;background:var(--blue-soft);color:#3a6fdb;
     display:grid;place-items:center;flex:0 0 auto}
   .devicon svg{width:22px;height:22px}
   .devname{font-weight:650;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .devsub{font-size:12px;color:var(--ink3);margin-top:3px}
-  .devcard .foot{display:flex;align-items:center;gap:8px;margin-top:auto}
-  .devcard .foot .btn{flex:1}
+  .devcard .foot{display:flex;align-items:center;gap:8px;margin-top:auto;min-width:0;flex-wrap:wrap}
+  .devcard .foot .btn{flex:0 0 auto;min-width:0}
+  .devcard .foot .devsub{flex:1}
 
   table.list{width:100%;border-collapse:collapse;table-layout:fixed}
   table.list th{text-align:left;font-weight:500;color:var(--ink3);font-size:12px;padding:9px 15px;
@@ -256,13 +260,19 @@
       font-size:10px;display:none}
     .railfoot{display:none}
     .main{order:1;height:calc(100% - 62px)}
-    .topbar{height:58px;padding:0 16px}
-    .topbar .crumb{font-size:24px}
+    .topbar{height:58px;padding:0 14px;gap:8px}
+    .topbar .crumb{font-size:22px;flex:1;min-width:0}
+    .topbar .right{gap:6px;flex:0 0 auto}
+    .topbar .right .pill{padding:5px 9px;font-size:11px}
+    .topbar .right .btn{padding:6px 10px;font-size:12px}
     .content{padding:2px 14px 92px}
     .stats{grid-template-columns:1fr 1fr;gap:10px}
     .stat{padding:14px 15px;border-radius:18px}
     .stat .v{font-size:23px}
-    .devcards{grid-template-columns:1fr}
+    .devcards{grid-template-columns:minmax(0,1fr)}
+    .devcard{padding:14px}
+    .devcard .foot{flex-wrap:wrap;gap:10px}
+    .devcard .foot .btn{width:100%;flex:none;padding:11px}
     .devhead{flex-direction:column;align-items:flex-start;gap:10px}
     .devhead .sp{margin-left:0;width:100%}
     .devhead .sp .btn{flex:1;min-width:72px}
@@ -784,10 +794,10 @@
         '<div class="devcell"><span class="devicon">' + PHONE_ICON + '</span>' +
           '<div style="min-width:0"><div class="devname">' + esc(d.name) + '</div>' +
           '<div class="devsub mono">' + id.slice(0, 18) + '</div></div></div>' +
-        '<div class="devsub">' + (d.online
-            ? (d.busy ? "已有会话在使用" : "可直接连接")
-            : (d.lastSeen ? "最后在线 " + seenText(d.lastSeen) : "从未上线")) + '</div>' +
         '<div class="foot"><span class="pill ' + s.cls + '"><i></i><span>' + s.text + '</span></span>' +
+          '<span class="devsub">' + (d.online
+            ? (d.busy ? "已有会话在使用" : "可直接连接")
+            : (d.lastSeen ? "最后在线 " + seenText(d.lastSeen) : "从未上线")) + '</span>' +
           (d.online
             ? '<button class="btn sm ' + (isCur ? "" : "primary") + '" data-connect="' + id + '">' + (isCur ? "打开" : "连接") + '</button>'
             : '<button class="btn sm" disabled>未上线</button>') +

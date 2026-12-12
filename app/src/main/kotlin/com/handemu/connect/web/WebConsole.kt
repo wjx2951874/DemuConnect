@@ -123,9 +123,9 @@ class WebConsole(
             prefs.edit().putBoolean("manual_offline", value).apply()
         }
 
-    /** 系统层面自动上线：登录了、没被用户下线，就连上去。不需要用户进任何页面。 */
+    /** 系统层面自动上线：只要登录了就连上去，没有开关、不需要用户确认。 */
     fun autoStart() {
-        if (manualOffline) return
+        manualOffline = false // 老版本存过「手动下线」，这里直接清掉，避免把上线卡死
         if (account.token().isBlank()) return
         if (_state.value.running && socket != null) return
         start()
