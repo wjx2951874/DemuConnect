@@ -108,6 +108,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $key = Join-Path $env:RUNNER_TEMP 'demu_deploy'
           [IO.File]::WriteAllText($key, $env:DEPLOY_KEY, [Text.UTF8Encoding]::new($false))
+          # Windows 上 OpenSSH 会拒绝权限过宽的私钥，必须只留当前用户可读
+          icacls $key /inheritance:r | Out-Null
+          icacls $key /grant:r "$($env:USERNAME):(R)" | Out-Null
           $exe = (Get-ChildItem desktop-cmp/build/installer/*.exe | Select-Object -First 1).FullName
           $ver = (Select-String -Path desktop-cmp/build.gradle.kts -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
           $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
