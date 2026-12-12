@@ -100,10 +100,23 @@ fun main() {
             }
         }
         session.onStatus = { text, bad -> println("      画面状态：$text${if (bad) "（失败）" else ""}") }
+        // 关键接线：SCREEN_READY / SCREEN_STOP 是走 Engine.messageTap 下来的，
+        // 而只有图形界面（Main.kt）会注册它。命令行工具以前没接，导致手机端明明回了
+        // READY，这边也没人收，永远超时报「对方没有响应」——之前所有屏幕测试都是假阴性。
+        engine.messageTap = { _, m -> session.onMessage(m) }
         session.start()
-        val ok = latch.await(25, TimeUnit.SECONDS)
+        // 关键：被控端要先部署 scrcpy-server、申请录屏授权，首次可能要 30 秒以上，
+        // 这段是在后台等 SCREEN_READY 的。以前从这里就开始数 25 秒，等于流还没建就先判死。
+        // 现在先等握手就绪，再给 60 秒收帧。
+        val readyDeadline = System.currentTimeMillis() + 150_000
+        while (System.currentTimeMillis() < readyDeadline && !session.isReady && !session.failed) {
+            Thread.sleep(400)
+        }
+        if (!session.isReady) println("      握手未完成（失败=${session.failed}）")
+        val ok = session.isReady && latch.await(60, TimeUnit.SECONDS)
         session.stop(notify = true)
-        println("      $tag 帧：${if (ok) "已保存 ${outDir}/$tag.png（${session.width}x${session.height}）" else "25 秒没出图"}")
+        engine.messageTap = null
+        println("      $tag 帧：${if (ok) "已保存 ${outDir}/$tag.png（${session.width}x${session.height}）" else "60 秒没出图"}")
         Thread.sleep(1200)
         return ok
     }

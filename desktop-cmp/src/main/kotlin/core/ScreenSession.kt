@@ -64,6 +64,10 @@ class ScreenSession(
     @Volatile private var audioSocket: Socket? = null
     /** 被控端是否真的开了音频流；它没开就不能多接一条，否则会卡住它的 accept 顺序。 */
     @Volatile private var canAudio = false
+    /** 握手是否已完成（收到 SCREEN_READY）。调用方要按这个来计时，不能在 start() 之后立刻数秒。 */
+    val isReady: Boolean get() = ready.count == 0L
+    /** 会话是否已经失败，失败就别再等了。 */
+    val failed: Boolean get() = failure.isNotBlank()
     @Volatile private var controlSocket: Socket? = null
     @Volatile private var controlOut: OutputStream? = null
     private val controlLock = Any()
@@ -89,8 +93,9 @@ class ScreenSession(
                 return@thread
             }
             status("正在请求对方共享屏幕…", false)
-            // 手机端要临时部署 scrcpy-server、申请录屏授权，首次可能要十几秒。
-            val ok = ready.await(45, TimeUnit.SECONDS)
+            // 手机端要临时部署 scrcpy-server、拉起服务、申请录屏授权，实测慢的时候能到一分钟。
+            // 以前等 45 秒，超时就报「对方没有响应」，其实它只是还在启动。
+            val ok = ready.await(120, TimeUnit.SECONDS)
             if (!ok) {
                 status(if (failure.isNotBlank()) failure else "对方没有响应共享请求（可能未授予录屏/高级权限）", true)
                 finish()
