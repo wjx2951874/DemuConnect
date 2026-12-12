@@ -314,6 +314,26 @@ class MessageCenter(
         requestSync()
     }
 
+    /** 当前账户是否已经用同步密码接管密钥。 */
+    val passphraseProtected: Boolean
+        get() = activeAccount.isNotBlank() && crypto.hasPassphrase(activeAccount)
+
+    /**
+     * 设置同步密码：之后新消息都用密码派生的密钥，服务端完全不参与密钥分发。
+     * 两台设备必须输入同一个密码，否则互相解不开。
+     */
+    fun setPassphrase(passphrase: String): String {
+        val accountId = activeAccount
+        if (accountId.isBlank()) return "还没登录账户"
+        if (passphrase.trim().length < 6) return "同步密码至少 6 位"
+        return runCatching {
+            if (crypto.hasPassphrase(accountId)) return "已经设置过了"
+            crypto.adoptPassphrase(accountId, passphrase.trim())
+            requestSync()
+            "已启用 · 以后新消息都用这个密码派生，服务端解不开"
+        }.getOrElse { "设置失败：${it.message ?: "未知错误"}" }
+    }
+
     /**
      * 手动重拉：把拉取游标退回 0，重新扫一遍云端事件。
      * 旧版本会把「暂时解不开」的事件连游标一起跳过，那些消息只能靠重拉补回来。
@@ -422,7 +442,8 @@ class MessageCenter(
                     .put("envelope", crypto.wrapGroupKey(key, target, currentVersion)))
             }
         }
-        if (shares.length() > 0) {
+        // 用密码派生后不再往外分发密钥：分发就等于又把服务端拉回密钥链上。
+        if (shares.length() > 0 && !crypto.hasPassphrase(accountId)) {
             response = account.syncRequest(
                 "/api/sync/key-shares", "POST",
                 JSONObject().put("deviceId", crypto.deviceId).put("shares", shares),
@@ -532,6 +553,8 @@ class MessageCenter(
     /** true 表示这条已经处理完（含重复），false 表示暂时处理不了，游标不能往前走。 */
     private suspend fun processEvent(accountId: String, event: CipherEvent): Boolean {
         if (_messages.value.any { it.id == event.eventId }) return true
+        // 对方用同步密码发的消息，本机没设密码就永远解不开：直接跳过，别把游标堵住。
+        if (event.keyVersion == AccountMessageCrypto.DERIVED_VERSION && !crypto.hasPassphrase(accountId)) return true
         val source = directory.firstOrNull { it.id == event.deviceId }
             ?: run {
                 refreshDirectory(accountId)

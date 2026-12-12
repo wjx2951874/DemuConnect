@@ -91,6 +91,38 @@ class AccountMessageCrypto(context: Context) {
         return key to version
     }
 
+    /** 是否已用「同步密码」接管密钥。 */
+    fun hasPassphrase(accountId: String): Boolean = prefs.getBoolean("pass_$accountId", false)
+
+    companion object {
+        /**
+         * 密码派生密钥固定用这个版本号。
+         * 不能用「当前版本 +1」：两台设备各自加一版，版本不同就互相找不到密钥。
+         */
+        const val DERIVED_VERSION = 1001
+    }
+
+    /**
+     * 用同步密码派生账户同步密钥。
+     *
+     * salt 由 accountId 固定推导，所以两台设备输入同一个密码会得到同一把密钥，
+     * 不需要任何设备间密钥分发，服务端也就没法塞假公钥来劫持。
+     * 密码只在本机参与 KDF，从不上行 —— 登录用的密码不算，那个服务器是知道的。
+     */
+    fun adoptPassphrase(accountId: String, passphrase: String): Int {
+        val salt = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("demu-sync-kdf-v1:$accountId".toByteArray())
+        val spec = javax.crypto.spec.PBEKeySpec(passphrase.toCharArray(), salt, 210_000, 256)
+        val key = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            .generateSecret(spec).encoded
+        prefs.edit()
+            .putString(keyName(accountId, DERIVED_VERSION), Base64.encodeToString(key, Base64.NO_WRAP))
+            .putInt("version_$accountId", DERIVED_VERSION)
+            .putBoolean("pass_$accountId", true)
+            .apply()
+        return DERIVED_VERSION
+    }
+
     fun wrapGroupKey(groupKey: ByteArray, target: SyncDevice, version: Int = 1): String {
         val secret = PairCrypto.sharedSecret(identity.privateKey, PairCrypto.decodePublic(target.publicKey))
         val wrappingKey = PairCrypto.deriveSecret(

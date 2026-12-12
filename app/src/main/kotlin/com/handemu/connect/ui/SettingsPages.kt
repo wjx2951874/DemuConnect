@@ -22,6 +22,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -168,6 +178,79 @@ fun SyncAdvancedPage(
                                 }
                             }
                         },
+                    )
+                }
+            }
+        }
+
+        SectionTitle("同步密钥")
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+                StatusLine(
+                    "加密方式",
+                    if (passphraseProtected) "同步密码 · 服务端解不开"
+                    else "设备间分发 · 依赖服务端转发公钥",
+                )
+                if (!passphraseProtected) {
+                    Spacer(Modifier.height(10.dp))
+                    var pass by remember { mutableStateOf("") }
+                    var note by remember { mutableStateOf("") }
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.05f))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BasicTextField(
+                            value = pass,
+                            onValueChange = { pass = it },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                fontSize = 13.sp,
+                                color = MiuixTheme.colorScheme.onSurface,
+                            ),
+                            cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
+                            visualTransformation = PasswordVisualTransformation(),
+                            decorationBox = { inner ->
+                                if (pass.isEmpty()) {
+                                    Text(
+                                        "设置同步密码（至少 6 位）",
+                                        fontSize = 13.sp,
+                                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                                    )
+                                }
+                                inner()
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "启用",
+                            fontSize = 13.sp,
+                            color = MiuixTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clickable {
+                                    if (pass.isBlank()) return@clickable
+                                    note = onSetPassphrase(pass)
+                                    pass = ""
+                                }
+                                .padding(vertical = 2.dp),
+                        )
+                    }
+                    if (note.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            note,
+                            fontSize = 11.sp,
+                            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "开启后新消息的密钥由这个密码派生，服务器只经手密文，也不再参与分发密钥。两台设备都要设成同一个密码，没设的那台会收不到新消息。密码从不上传，忘了就解不开。",
+                        fontSize = 11.sp,
+                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
                     )
                 }
             }
