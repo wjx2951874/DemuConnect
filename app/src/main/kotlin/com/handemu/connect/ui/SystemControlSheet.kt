@@ -135,7 +135,7 @@ fun SystemControlSheet(
     ) {
         Text(
             listOfNotNull(
-                state.peerName.ifBlank { "对方的设备" },
+                state.peerName.ifBlank { "该设备" },
                 state.state?.foreground?.substringBefore("/")?.let { "前台 $it" },
                 if (state.updatedAt > 0L) {
                     "更新于 " + SimpleDateFormat("HH:mm:ss", Locale.getDefault())
@@ -153,15 +153,15 @@ fun SystemControlSheet(
 
         if (!allowed) {
             Hint(
-                "对方尚未允许「控制面板」。请让对方在设备详情里打开这项权限。",
-                "默认关闭：它能改网络、系统设置，甚至重启对方设备。",
+                "该设备还没有「控制面板」权限，请到设备详情里打开。",
+                "默认关闭：它能改网络、系统设置，甚至重启该设备。",
             )
             return@DemuBottomSheet
         }
 
         val current = state.state
         if (current == null) {
-            Hint(state.message.ifBlank { "正在读取对方状态…" }, null)
+            Hint(state.message.ifBlank { "正在读取该设备状态…" }, null)
             return@DemuBottomSheet
         }
 
@@ -269,7 +269,7 @@ fun SystemControlSheet(
             }
             Spacer(Modifier.height(10.dp))
             Text(
-                state.message.ifBlank { "命令在对方设备上执行，需要对方开启 Shizuku 或 Root。" },
+                state.message.ifBlank { "命令在该设备上执行，需要它开启 Shizuku 或 Root。" },
                 fontSize = 11.sp,
                 color = surface.copy(alpha = 0.38f),
             )
@@ -394,7 +394,7 @@ private fun NetworkTab(
 
         if (current.wifiList.isEmpty()) {
             Text(
-                "没扫到网络。可能是对方 Wi-Fi 关了、没给「附近的设备」权限，或系统不提供扫描接口。",
+                "没扫到网络。可能是该设备 Wi-Fi 关了、没给「附近的设备」权限，或系统不提供扫描接口。",
                 fontSize = 12.sp,
                 color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
@@ -556,7 +556,7 @@ private fun DisplayTab(
             }
         }
         Divider()
-        SwitchRow("自动亮度", "由对方的光线传感器决定", current.brightnessAuto, onBrightnessAuto)
+        SwitchRow("自动亮度", "由该设备的光线传感器决定", current.brightnessAuto, onBrightnessAuto)
     }
 
     Spacer(Modifier.height(12.dp))
@@ -668,7 +668,7 @@ private fun AppTab(
             PanelButton("清理各应用缓存") { onTrimCaches() }
         }
         Text(
-            if (fgPkg != null) "对方前台：$fgPkg" else "抓不到对方前台应用",
+            if (fgPkg != null) "该设备前台：$fgPkg" else "抓不到该设备前台应用",
             fontSize = 11.sp,
             color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.42f),
             modifier = Modifier.padding(start = 16.dp, bottom = 12.dp),
@@ -835,7 +835,7 @@ private fun ActionTab(
             )
         }
         Text(
-            "直接注入对方当前焦点输入框，不会弹出对方输入法；只支持英文、数字与符号，中文请用剪贴板流转。",
+            "直接注入该设备当前焦点的输入框，不会调起它的输入法；只支持英文、数字与符号，中文请用剪贴板流转。",
             fontSize = 10.sp,
             color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.4f),
             modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp),
@@ -880,7 +880,7 @@ private fun ActionTab(
             PanelButton("30 分钟后静音") { onLaterMute(30) }
         }
         Text(
-            "指令在对方本地定时，本机退出也不受影响。",
+            "指令在该设备本地定时，本机退出也不受影响。",
             fontSize = 10.sp,
             color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.4f),
             modifier = Modifier.padding(start = 16.dp, bottom = 10.dp),
@@ -921,8 +921,8 @@ private fun DangerCard(
             )
             Divider()
             Row(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DangerButton("重启对方", enabled = rootReady) { confirm = "reboot" }
-                DangerButton("关机对方", enabled = rootReady) { confirm = "shutdown" }
+                DangerButton("重启该设备", enabled = rootReady) { confirm = "reboot" }
+                DangerButton("关机该设备", enabled = rootReady) { confirm = "shutdown" }
             }
             Row(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DangerButton("进 Recovery", enabled = rootReady) { confirm = "recovery" }
@@ -945,7 +945,7 @@ private fun DangerCard(
             }
             Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Text(
-                    "$label 会立刻中断对方正在做的事，这里无法撤销。",
+                    "$label 会立刻中断该设备正在做的事，这里无法撤销。",
                     fontSize = 12.sp,
                     color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
                 )
