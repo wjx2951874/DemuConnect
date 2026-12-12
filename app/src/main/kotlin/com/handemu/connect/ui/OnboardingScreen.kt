@@ -54,8 +54,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import com.demu.account.ui.DemuAccountScreen
 import com.handemu.connect.account.DemuAccount
 
@@ -310,15 +309,6 @@ fun OnboardingScreen(
                                 }
                             },
                         )
-                        // 两个通道都没有时才给「跳过」，用弹窗讲清普通权限的代价；有权限就不出现。
-                        if (!state.rootAvailable && !state.shizukuAuthorized) {
-                            Spacer(Modifier.height(16.dp))
-                            TextButton(
-                                text = "跳过",
-                                onClick = { skipDialog = true },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
                     }
 
                     STEP_PERMISSIONS -> StepPage(
@@ -473,15 +463,14 @@ fun OnboardingScreen(
                 }
             }
 
-            if (skipDialog) {
-                NormalModeDialog(
-                    onDismiss = { skipDialog = false },
-                    onConfirm = {
-                        skipDialog = false
-                        step = STEP_PERMISSIONS
-                    },
-                )
-            }
+            NormalModeDialog(
+                show = skipDialog,
+                onDismiss = { skipDialog = false },
+                onConfirm = {
+                    skipDialog = false
+                    step = STEP_PERMISSIONS
+                },
+            )
 
             // 欢迎页的圆键画在页面内部（按屏宽比例定位），底部条只服务其余步骤。
             if (step != STEP_WELCOME) {
@@ -493,13 +482,15 @@ fun OnboardingScreen(
                     primaryText = when (step) {
                         STEP_LOGIN -> ""
                         STEP_DONE -> "开始使用"
+                        STEP_PRIVILEGE -> if (state.anyReady) "继续" else "跳过"
                         else -> "继续"
                     },
                     onBack = { step -= 1 },
                     onPrimary = {
                         when (step) {
                             STEP_TERMS -> step = STEP_PRIVILEGE
-                            STEP_PRIVILEGE -> step = STEP_PERMISSIONS
+                            STEP_PRIVILEGE ->
+                                if (state.anyReady) step = STEP_PERMISSIONS else skipDialog = true
                             STEP_PERMISSIONS -> step = if (loggedIn) STEP_DONE else STEP_LOGIN
                             STEP_LOGIN -> onFinish(true)
                             STEP_DONE -> onFinish(false)
@@ -744,49 +735,43 @@ private fun PrivilegePanel(
     }
 }
 
-/** 普通权限说明弹窗：Miuix 卡片放在居中 Dialog 里，讲清代价再让人继续。 */
+/** 普通权限说明：Miuix 原生底部弹层（OverlayBottomSheet），从下往上推。 */
 @Composable
-private fun NormalModeDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    Dialog(
+private fun NormalModeDialog(show: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    OverlayBottomSheet(
+        show = show,
+        title = "以普通权限继续",
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 40.dp),
-        ) {
-            Column(Modifier.padding(24.dp)) {
-                Text(
-                    text = "以普通权限继续",
-                    style = MiuixTheme.textStyles.title3,
-                )
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "投屏每次需要手动确认，系统声音无法转发，部分控制功能不可用。" +
-                        "之后可以在设置中随时补充授权。",
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-                Spacer(Modifier.height(22.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(
-                        onClick = onDismiss,
-                        modifier = Modifier.weight(1f),
-                        minHeight = 44.dp,
-                    ) {
-                        Text("返回")
-                    }
-                    Button(
-                        onClick = onConfirm,
-                        colors = ButtonDefaults.buttonColorsPrimary(),
-                        modifier = Modifier.weight(1f),
-                        minHeight = 44.dp,
-                    ) {
-                        Text("继续")
-                    }
-                }
+        Column(Modifier.fillMaxWidth()) {
+            Text(
+                text = "投屏时每次都要在系统弹窗里手动确认；系统声音无法转发；" +
+                    "通知同步与部分控制功能不可用。",
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "之后可以在设置里补授权，不影响正常使用。",
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            Spacer(Modifier.height(20.dp))
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColorsPrimary(),
+                modifier = Modifier.fillMaxWidth(),
+                minHeight = 48.dp,
+            ) {
+                Text("继续")
             }
+            Spacer(Modifier.height(8.dp))
+            TextButton(
+                text = "返回",
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(12.dp))
         }
     }
 }
