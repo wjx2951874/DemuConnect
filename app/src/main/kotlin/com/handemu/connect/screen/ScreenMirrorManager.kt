@@ -1336,7 +1336,7 @@ class ScreenMirrorManager(
     }
 
     companion object {
-        const val SERVER_VERSION = "4.1"
+        const val SERVER_VERSION = "5.0.1"
         const val ASSET_PATH = "screen/scrcpy-server-v5.0.1.jar"
     }
 }
