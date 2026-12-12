@@ -124,11 +124,11 @@ import com.handemu.connect.ui.SystemControlSheet
  */
 object RemoteBackRouter {
     /**
-     * 参数 true 表示长按（退出远控），false 表示短按（把返回发给被控机）。
+     * 参数 true 表示长按（把返回键发给被控机），false 表示短按（退出远控）。
      */
     @Volatile var route: ((Boolean) -> Unit)? = null
 
-    /** 长按已生效，这一次按键的 UP 要吞掉，否则退出页面后松手会再退一层。 */
+    /** 长按已生效，这一次按键的 UP 要吞掉，否则松手后会再触发一次导航。 */
     @Volatile var consumed: Boolean = false
 
     /** 离开远控页时清掉路由，并让 Activity 把未触发的长按计时器取消。 */
@@ -627,8 +627,11 @@ private fun DemuConnectApp(
                     val peerName = visiblePeers.firstOrNull { it.id == peerId }?.name ?: "Android 设备"
                     LaunchedEffect(peerId) { app.screen.openViewer(peerId, peerName) }
                     DisposableEffect(screenState.peerId) {
+                        // 返回键短按就退出远控——这是所有人的第一直觉，之前反过来：
+                        // 短按把「返回」发给被控机，想退出的用户只会把对方 App 退掉，还得长按才能走。
+                        // 现在短按退出，长按才把返回键发给对端（进阶用法），菜单里也有显式的「远程返回键」。
                         RemoteBackRouter.route = { isLong ->
-                            if (isLong) goBack() else app.screen.sendKey(4)
+                            if (isLong) app.screen.sendKey(4) else goBack()
                         }
                         onDispose { RemoteBackRouter.clear() }
                     }

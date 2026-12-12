@@ -13,10 +13,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.AnimatedVisibility
@@ -27,6 +30,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -312,9 +316,12 @@ fun ScreenControlScreen(
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    state.deviceName.ifBlank { if (state.connected) "已连接" else "连接中" }.take(10),
+                    state.deviceName.ifBlank { if (state.connected) "已连接" else "连接中" },
                     color = Color.White.copy(alpha = 0.92f),
                     fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 168.dp),
                 )
             }
         }
@@ -338,10 +345,14 @@ fun ScreenControlScreen(
         ) {
             Column(
                 Modifier.width(228.dp)
+                    // 字体放大或小屏时这排菜单会超出屏幕，必须能滚，之前是死的。
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState())
                     .background(Color.Black.copy(alpha = 0.88f), RoundedCornerShape(26.dp))
                     .padding(horizontal = 6.dp, vertical = 8.dp),
             ) {
                 SheetItem("远程主页") { showMenu = false; onKey(3) }
+                SheetItem("远程返回键") { showMenu = false; onKey(4) }
                 SheetItem("最近任务") { showMenu = false; onKey(187) }
                 SheetItem("远程解锁") { showMenu = false; pin = ""; showUnlock = true }
                 SheetItem(
@@ -357,7 +368,7 @@ fun ScreenControlScreen(
                     Modifier.padding(horizontal = 14.dp, vertical = 4.dp).fillMaxWidth()
                         .height(1.dp).background(Color.White.copy(alpha = 0.10f)),
                 )
-                SheetItem("退出远控（长按返回）", danger = true) { showMenu = false; onBack() }
+                SheetItem("退出远控", danger = true) { showMenu = false; onBack() }
             }
         }
     }

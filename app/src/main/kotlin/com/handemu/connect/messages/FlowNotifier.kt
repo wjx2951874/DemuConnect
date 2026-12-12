@@ -189,13 +189,17 @@ object FlowNotifier {
                 Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
 
-    /** 系统规定的大图标边长（像素）；取不到就按 64dp 估算。 */
+    /**
+     * 大图标边长（像素）。系统 dimen 报的是 64dp，但 HyperOS 实际排布更紧，
+     * 给到 64dp 会被裁掉一条边（图标只剩一半）。这里直接按 48dp 封顶：
+     * 宁可比框小一点由系统等比铺开，也不能大出去被裁。
+     */
     private fun largeIconSize(context: Context): Int {
         val res = context.resources
         val id = res.getIdentifier("notification_large_icon_width", "dimen", "android")
-        val px = if (id != 0) runCatching { res.getDimensionPixelSize(id) }.getOrDefault(0) else 0
-        if (px > 0) return px
-        return (res.displayMetrics.density * 64f).toInt().coerceAtLeast(48)
+        val declared = if (id != 0) runCatching { res.getDimensionPixelSize(id) }.getOrDefault(0) else 0
+        val cap = (res.displayMetrics.density * 48f).toInt().coerceAtLeast(96)
+        return if (declared in 1..cap) declared else cap
     }
 
     private fun decodeIcon(icon: String): Bitmap? {
