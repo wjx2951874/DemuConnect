@@ -148,6 +148,10 @@ private fun runApp(startInTray: Boolean = false) = application {
             onExit = { exitApplication() },
         )
     }
+    // CI 里要验托盘菜单的中文，靠环境变量把菜单在截图前弹出来。
+    if (System.getenv("DEMU_SHOT_TRAY") == "1") {
+        preShot = { TraySupport.showMenuForShot() }
+    }
     // 通知双向接线：手机来的落进通知中心并弹系统气泡，电脑这边的事件按开关推回手机。
     DisposableEffect(trayIcon) {
         messages.onMessageReceived = { message -> notices.ingestPhone(message) }

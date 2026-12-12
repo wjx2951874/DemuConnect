@@ -1,0 +1,57 @@
+name: desktop-win-ui
+
+# Windows 端的界面回归：编译 + 真机启动 + 自动截图。
+# 托盘菜单的中文、Compose 在 Windows 上的字体与缩放、通知卡片的实际排版，
+# 这三样在 Linux/xvfb 下的截图里看不出来，只能放到真 Windows 上拍。
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'desktop-cmp/**'
+
+jobs:
+  shot:
+    name: Windows 真机界面截图
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: 先编译一次
+        working-directory: desktop-cmp
+        run: ./gradlew :compileKotlin --no-daemon --console=plain
+
+      - name: 四个场景各截一张
+        shell: pwsh
+        working-directory: desktop-cmp
+        run: |
+          New-Item -ItemType Directory -Force shots | Out-Null
+
+          function Capture([string]$name, [int]$page, [int]$tab, [bool]$tray) {
+            $env:DEMU_SHOT = "$PWD/shots/$name.png"
+            $env:DEMU_SHOT_DELAY = "10000"
+            $env:DEMU_SHOT_PAGE = "$page"
+            $env:DEMU_SHOT_TAB = "$tab"
+            if ($tray) { $env:DEMU_SHOT_TRAY = "1" } else { Remove-Item Env:DEMU_SHOT_TRAY -ErrorAction SilentlyContinue }
+            Write-Host "=== 截图场景 $name ==="
+            ./gradlew :run --no-daemon --console=plain --quiet
+            if (Test-Path $env:DEMU_SHOT) { Write-Host "OK   $name" } else { Write-Host "MISS $name" }
+          }
+
+          Capture "01-devices" 0 0 $false
+          Capture "02-flow-notice" 1 2 $false
+          Capture "03-flow-files" 1 0 $false
+          Capture "04-tray-menu" 0 0 $true
+
+          Get-ChildItem shots | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: win-ui-shots
+          path: desktop-cmp/shots/*.png
+          if-no-files-found: warn

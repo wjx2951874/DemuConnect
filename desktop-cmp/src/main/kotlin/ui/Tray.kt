@@ -169,6 +169,16 @@ object TraySupport {
         }
     }
 
+    /**
+     * 无人值守截图用：直接在鼠标位置把右键菜单弹出来，让 Robot 能截到。
+     * 托盘菜单的中文渲染只能在真 Windows 上验证，Linux 截图永远看不到它。
+     */
+    fun showMenuForShot(onShow: () -> Unit = {}, onExit: () -> Unit = {}) {
+        val p = runCatching { java.awt.MouseInfo.getPointerInfo()?.location }.getOrNull()
+            ?: java.awt.Point(200, 200)
+        popup(p, onShow, onExit)
+    }
+
     fun remove(icon: TrayIcon?) {
         if (icon == null) return
         runCatching { SystemTray.getSystemTray().remove(icon) }

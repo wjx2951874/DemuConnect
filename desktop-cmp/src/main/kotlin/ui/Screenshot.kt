@@ -17,6 +17,9 @@ fun maybeScreenshotAndExit() {
     val delayMs = System.getenv("DEMU_SHOT_DELAY")?.toLongOrNull() ?: 6000L
     thread(isDaemon = true, name = "demu-shot") {
         Thread.sleep(delayMs)
+        // 截图前先摆好要拍的东西（比如把托盘右键菜单弹出来）。
+        runCatching { preShot?.invoke() }
+        if (preShot != null) Thread.sleep(1200)
         runCatching {
             val size = Toolkit.getDefaultToolkit().screenSize
             val img = Robot().createScreenCapture(Rectangle(size))
@@ -26,3 +29,10 @@ fun maybeScreenshotAndExit() {
         Runtime.getRuntime().halt(0)
     }
 }
+
+/**
+ * 截图前要做的动作。托盘菜单这类"必须交互才出现"的界面靠它在无人值守时摆出来，
+ * 否则 Windows 上的中文菜单永远是没被验证过的状态。
+ */
+@Volatile
+var preShot: (() -> Unit)? = null
