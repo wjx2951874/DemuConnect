@@ -138,7 +138,12 @@ object FlowNotifier {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(openPending)
 
-        decodeIcon(message.icon)?.let { builder.setLargeIcon(it) }
+        // 大图标优先用本机重新渲染的高清版本：传输图最长 192px 且受无损上限约束，
+        // 通知栏在 3x 屏上要显示到近 192px，正好卡在临界点，看起来就不如系统图标干净。
+        // 本机没装那个应用时才退回传输图。
+        val bigIcon = AppIcons.bitmap(context, message.appPackage, 288)
+            ?: decodeIcon(message.icon)
+        bigIcon?.let { builder.setLargeIcon(it) }
 
         if (canMirror) {
             // 只读文字：回到消息页并高亮这一条。

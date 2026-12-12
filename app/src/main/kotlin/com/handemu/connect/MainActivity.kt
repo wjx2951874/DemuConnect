@@ -706,6 +706,18 @@ private fun DemuConnectApp(
                 } else if (detail == "互联记录") {
                     com.handemu.connect.ui.ConnectionLogScreen(onBack = { detail = null })
                 } else if (detail == "同步设置") {
+                    // 图标来源自检：只查包是否存在，不渲染位图，代价很小。
+                    val iconStats = androidx.compose.runtime.remember(flowMessages) {
+                        var local = 0
+                        var transfer = 0
+                        for (m in flowMessages) {
+                            val installed = m.appPackage.isNotBlank() && runCatching {
+                                context.packageManager.getApplicationInfo(m.appPackage, 0)
+                            }.isSuccess
+                            if (installed) local++ else if (m.icon.isNotBlank()) transfer++
+                        }
+                        local to transfer
+                    }
                     com.handemu.connect.ui.SyncAdvancedPage(
                         shizukuEnabled = shizukuEnabled,
                         shizukuAvailable = shizukuAvailable,
@@ -742,6 +754,8 @@ private fun DemuConnectApp(
                         onSetPassphrase = { pass -> app.messageCenter.setPassphrase(pass) },
                         onResync = { app.messageCenter.resyncAll() },
                         passphraseProtected = app.messageCenter.passphraseProtected,
+                        iconLocal = iconStats.first,
+                        iconTransfer = iconStats.second,
                         onOpen = { detail = it },
                     )
                 } else if (detail == "权限与提权") {

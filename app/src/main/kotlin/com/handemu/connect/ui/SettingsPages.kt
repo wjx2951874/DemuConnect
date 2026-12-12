@@ -70,6 +70,9 @@ fun SyncAdvancedPage(
     onResync: () -> Unit = {},
     /** 是否已经设过同步密码；这个状态挂在 MessageCenter 上，不在 messageState 里。 */
     passphraseProtected: Boolean = false,
+    /** 图标来源自检：本机能取到高清图标的条数 / 只能靠传输图的条数。 */
+    iconLocal: Int = 0,
+    iconTransfer: Int = 0,
     onOpen: (String) -> Unit,
 ) {
     val smsCtx = LocalContext.current
@@ -285,6 +288,17 @@ fun SyncAdvancedPage(
                     "最近上传",
                     agoText(messageState.lastUploadAt) +
                         if (messageState.error.isNotBlank()) " · ${messageState.error}" else "",
+                )
+                Spacer(Modifier.height(8.dp))
+                // 图标糊不糊，先看走的是哪条路：本机高清 288px，还是对方传过来的 192px。
+                StatusLine(
+                    "图标来源",
+                    when {
+                        iconLocal + iconTransfer == 0 -> "还没有消息"
+                        iconTransfer == 0 -> "本机高清 $iconLocal 条"
+                        iconLocal == 0 -> "传输图 $iconTransfer 条（本机都没装）"
+                        else -> "本机高清 $iconLocal 条 · 传输图 $iconTransfer 条"
+                    },
                 )
                 Spacer(Modifier.height(10.dp))
                 // 之前漏掉的消息，靠把游标退回 0 重扫一遍补回来，不用等它自己冒出来。
