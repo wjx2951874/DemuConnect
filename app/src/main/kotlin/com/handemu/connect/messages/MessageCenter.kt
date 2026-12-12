@@ -314,6 +314,20 @@ class MessageCenter(
         requestSync()
     }
 
+    /**
+     * 手动重拉：把拉取游标退回 0，重新扫一遍云端事件。
+     * 旧版本会把「暂时解不开」的事件连游标一起跳过，那些消息只能靠重拉补回来。
+     */
+    fun resyncAll() {
+        val accountId = activeAccount
+        if (accountId.isNotBlank()) {
+            prefs.edit().putLong(cursorName(accountId), 0L).apply()
+            stuckSequence = 0L
+            stuckCount = 0
+        }
+        requestSync()
+    }
+
     private fun requestSync() {
         syncRequested.incrementAndGet()
         // 只唤醒同步循环，别关实时连接：以前这里 close 一下，发得越勤，

@@ -196,6 +196,21 @@ fun SyncAdvancedPage(
                     agoText(messageState.lastUploadAt) +
                         if (messageState.error.isNotBlank()) " · ${messageState.error}" else "",
                 )
+                Spacer(Modifier.height(10.dp))
+                // 之前漏掉的消息，靠把游标退回 0 重扫一遍补回来，不用等它自己冒出来。
+                var resyncing by remember { mutableStateOf(false) }
+                Text(
+                    if (resyncing) "已发起，正在重拉云端消息…" else "重新拉取云端消息",
+                    fontSize = 12.5.sp,
+                    color = MiuixTheme.colorScheme.primary.copy(alpha = 0.9f),
+                    modifier = Modifier
+                        .clickable {
+                            if (resyncing) return@clickable
+                            resyncing = true
+                            onResync()
+                        }
+                        .padding(vertical = 4.dp),
+                )
             }
         }
     }
