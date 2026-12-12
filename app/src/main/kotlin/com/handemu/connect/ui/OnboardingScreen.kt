@@ -122,8 +122,22 @@ fun OnboardingScreen(
     val failedIds = remember { mutableStateMapOf<String, Boolean>() }
 
     // 进到「控制权限」时刷一次通道状态：之前已经授过权的，进来就该显示对号。
+    // 每一步都有各自的提示，切页必须清空，否则上一页的批量结果会串到这一页。
     LaunchedEffect(step) {
+        lastMsg = ""
+        failedIds.clear()
         if (step == STEP_PRIVILEGE) runCatching { privilege.refresh() }
+    }
+
+    // 已经拿到 Root 时持续轻量复核：用户在管理器里撤掉授权，
+    // 这里几秒内就会自动翻回「未授权」，重新露出检测按钮。
+    LaunchedEffect(step, state.rootAvailable) {
+        if (step != STEP_PRIVILEGE || !state.rootAvailable) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(3_000)
+            val stillOk = runCatching { privilege.verifyRoot() }.getOrDefault(true)
+            if (!stillOk) break
+        }
     }
 
     // 进到「更多权限」时先探一遍现状，卡片上才能显示真实状态。
@@ -155,7 +169,8 @@ fun OnboardingScreen(
                 if (wasOn) PermissionWizard.applyDisable(privilege, item)
                 else PermissionWizard.apply(privilege, item)
             }.getOrElse { ExecResult(-1, it.message ?: "执行失败", null) }
-            // 命令成功不等于生效，一律回读为准。
+            // 命令成功不等于生效：appops / settings 写入有延迟，等一拍再回读，否则会误判成失败。
+            kotlinx.coroutines.delay(250)
             val real = PermissionWizard.readState(privilege, item)
             granted[item.id] = real
             failedIds.remove(item.id)
@@ -191,6 +206,7 @@ fun OnboardingScreen(
                 if (open) PermissionWizard.apply(privilege, item)
                 else PermissionWizard.applyDisable(privilege, item)
             }.getOrElse { ExecResult(-1, "", null) }
+            kotlinx.coroutines.delay(200)
             val real = PermissionWizard.readState(privilege, item)
             granted[item.id] = real
             val hit = if (open) real else (r.ok && !real)
@@ -256,36 +272,32 @@ fun OnboardingScreen(
                             shizukuInstalled = state.shizukuInstalled,
                             busy = busy,
                             statusText = lastMsg,
-                            onRootManager = {
-                                lastMsg = if (privilege.openRootManager() != null) {
-                                    "已打开 Root 管理器，请在授权列表里允许 Demu"
-                                } else {
-                                    "未找到 Root 管理器，请确认已安装 KernelSU 或 Magisk"
-                                }
-                            },
-                            onRoot = {
+                            onCheckRoot = {
                                 if (!busy) {
                                     busy = true
                                     lastMsg = ""
                                     scope.launch {
+                                        // 先真去要一次（未决时会弹授权框），再读结果；
+                                        // 拿不到就把人送到管理器，否则这里永远只是“未授权”。
                                         val r = privilege.requestRoot()
+                                        privilege.checkRoot()
                                         busy = false
                                         lastMsg = if (r.ok) {
-                                            "已获得 Root 权限"
+                                            "Root 已授权"
                                         } else {
-                                            // 失败必须给出口：直接弹到管理器，让用户能当场去授权。
                                             val opened = privilege.openRootManager() != null
-                                            if (opened) "未获得 Root 权限，已打开管理器，请在其中允许 Demu"
-                                            else "未获得 Root 权限，请确认 Root 管理器已安装并授权"
+                                            if (opened) "未获得 Root 权限，已打开管理器"
+                                            else "未获得 Root 权限，请先安装并授权 Root 管理器"
                                         }
                                     }
                                 }
                             },
                             onShizuku = {
-                                lastMsg = when (runCatching { privilege.requestShizuku() }.getOrNull()) {
+                                val r = runCatching { privilege.requestShizuku() }.getOrNull()
+                                lastMsg = when (r) {
                                     ShizukuRequestResult.Authorized -> "Shizuku 已授权"
                                     ShizukuRequestResult.Requested -> "已在 Shizuku 中弹出授权请求"
-                                    ShizukuRequestResult.NeedsStart -> "Shizuku 服务未运行，请先启动"
+                                    ShizukuRequestResult.NeedsStart -> "已跳转到 Shizuku，请在其中启动服务"
                                     ShizukuRequestResult.NotInstalled -> "未安装 Shizuku"
                                     null -> "Shizuku 请求失败"
                                 }
@@ -302,7 +314,7 @@ fun OnboardingScreen(
                         icon = MiuixIcons.Settings,
                         title = "更多权限",
                         subtitle = if (state.anyReady) {
-                            "可自动完成的会直接生效，其余需在系统设置中开启"
+                            "可自动完成的会直接生效，其余需在系统设置中开启\n当前通道：${state.primary.label}"
                         } else {
                             "未获得提权通道，点击每一项将打开对应的系统设置"
                         },
@@ -644,7 +656,7 @@ private fun CheckBoxMark() {
     )
 }
 
-/** 控制权限：Root 与 Shizuku 两张同构卡，只给状态和动作，不摊技术日志。 */
+/** 控制权限：Root 与 Shizuku 两张同构卡，只有一处动作按钮。 */
 @Composable
 private fun PrivilegePanel(
     rootAvailable: Boolean,
@@ -653,14 +665,17 @@ private fun PrivilegePanel(
     shizukuInstalled: Boolean,
     busy: Boolean,
     statusText: String,
-    onRoot: () -> Unit,
-    onRootManager: () -> Unit,
+    onCheckRoot: () -> Unit,
     onShizuku: () -> Unit,
 ) {
     AppCard {
         BasicComponent(
             title = "Root",
-            summary = if (rootAvailable) "已授权" else "未授权",
+            summary = when {
+                rootAvailable -> "已授权"
+                busy -> "检测中"
+                else -> "未授权"
+            },
             endActions = { if (rootAvailable) CheckBoxMark() },
         )
         if (!rootAvailable) {
@@ -671,13 +686,8 @@ private fun PrivilegePanel(
                 horizontalArrangement = Arrangement.End,
             ) {
                 TextButton(
-                    text = "打开管理器",
-                    onClick = onRootManager,
-                    modifier = Modifier.padding(end = 4.dp),
-                )
-                TextButton(
-                    text = if (busy) "请求中" else "授权",
-                    onClick = onRoot,
+                    text = if (busy) "检测中" else "重新检测",
+                    onClick = onCheckRoot,
                     enabled = !busy,
                 )
             }
@@ -703,7 +713,7 @@ private fun PrivilegePanel(
                 horizontalArrangement = Arrangement.End,
             ) {
                 TextButton(
-                    text = if (shizukuAvailable) "授权" else if (shizukuInstalled) "启动" else "了解",
+                    text = if (shizukuAvailable) "授权" else "跳转",
                     onClick = onShizuku,
                     enabled = !busy,
                 )

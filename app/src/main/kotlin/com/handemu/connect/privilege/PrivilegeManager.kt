@@ -218,6 +218,21 @@ class PrivilegeManager(private val context: Context) {
         return null
     }
 
+    /**
+     * 轻量复核已授权的 Root：只跑一次已知路径的 `su -c id`。
+     * 用于页面停留期间自动发现「授权被撤销」，不能让用户永远看到旧的对勾。
+     */
+    suspend fun verifyRoot(): Boolean = withContext(Dispatchers.IO) {
+        val path = suPath ?: "su"
+        val r = execArgv(listOf(path, "-c", "id"), 1_500, PrivilegeChannel.Root)
+        val ok = r.code == 0 && r.output.contains("uid=0")
+        if (!ok) {
+            prefs.edit().putBoolean(KEY_ROOT_OK, false).apply()
+            _state.update { it.copy(rootAvailable = false, rootChecked = true) }
+        }
+        ok
+    }
+
     /** 真去要一次 Root 权限：发 su 请求（未决时会弹授权框），而不是只检测。 */
     suspend fun requestRoot(): ExecResult = withContext(Dispatchers.IO) {
         val paths = buildList {
