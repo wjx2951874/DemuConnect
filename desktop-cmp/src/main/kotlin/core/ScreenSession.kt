@@ -61,6 +61,7 @@ class ScreenSession(
     @Volatile private var failure = ""
 
     @Volatile private var videoSocket: Socket? = null
+    @Volatile private var audioSocket: Socket? = null
     @Volatile private var controlSocket: Socket? = null
     @Volatile private var controlOut: OutputStream? = null
     private val controlLock = Any()
@@ -151,6 +152,21 @@ class ScreenSession(
             return
         }
         videoSocket = video
+        // 被控端 scrcpy 是按 video → audio → control 的顺序 accept 的，缺哪一条就卡在哪一步，
+        // 后面的流永远连不上、画面一帧都不发。Android 12+（SDK>=30）手机端一定用 audio=true
+        // 起服务端，所以 audio 这条必须开——桌面端不复用声音，接住之后读丢就行。
+        runCatching { openStream("audio") }
+            .onSuccess { socket ->
+                audioSocket = socket
+                thread(isDaemon = true, name = "screen-audio-$peerId") {
+                    val sink = ByteArray(8192)
+                    runCatching {
+                        val input = socket.getInputStream()
+                        while (running && input.read(sink) >= 0) Unit
+                    }
+                }
+            }
+            .onFailure { status("音频通道未建立（不影响画面）：${it.message}", false) }
         // 控制流必须建：少一条会让被控端 scrcpy 的连接拓扑对不上。
         runCatching { openStream("control") }
             .onSuccess {
@@ -328,8 +344,10 @@ class ScreenSession(
         running = false
         ready.countDown()
         runCatching { videoSocket?.close() }
+        runCatching { audioSocket?.close() }
         runCatching { controlSocket?.close() }
         videoSocket = null
+        audioSocket = null
         controlSocket = null
         controlOut = null
     }
