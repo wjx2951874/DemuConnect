@@ -254,6 +254,27 @@ class MessageCenter(
         requestSync()
     }
 
+    /**
+     * 验证码短信上报。
+     *
+     * 事件 id 用「号码 + 时间 + 正文摘要」算，provider 变化事件重复触发时不会重复入库。
+     */
+    fun publishSms(address: String, body: String, occurredAt: Long) {
+        val clean = body.trim()
+        if (clean.isEmpty()) return
+        val eventId = stableEventId(
+            "sms:$address:$occurredAt:${clean.take(40)}",
+        )
+        enqueue(
+            eventId,
+            occurredAt,
+            JSONObject().put("type", FlowKind.SMS.name)
+                .put("address", address.take(60))
+                .put("body", clean.take(16_000)),
+        )
+        requestSync()
+    }
+
     fun publishClipboard(text: String) {
         val clean = text.trim()
         // 单字符抖动（"1"、"%") 是输入法和广告 SDK 干的，不进群聊。

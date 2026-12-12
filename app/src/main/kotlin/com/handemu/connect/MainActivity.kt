@@ -398,6 +398,7 @@ private fun DemuConnectApp(
     }
     val notifyAppList by app.notifyApps.apps.collectAsState()
     val messageState by app.messageCenter.state.collectAsState()
+    var smsForwardEnabled by remember { mutableStateOf(app.smsWatcher.enabled) }
     val clipboardEnabled by app.clipboardSync.enabled.collectAsState()
     val shizukuEnabled by app.clipboardSync.shizukuEnabled.collectAsState()
     val shizukuAvailable by app.clipboardSync.shizukuAvailable.collectAsState()
@@ -701,6 +702,19 @@ private fun DemuConnectApp(
                         onRequestShizukuPermission = { app.clipboardSync.requestShizukuPermission() },
                         notifyAppCount = notifyAppList.size,
                         messageState = messageState,
+                        smsForwardEnabled = smsForwardEnabled,
+                        onSmsForwardChange = { value ->
+                            smsForwardEnabled = value
+                            app.smsWatcher.setEnabled(value)
+                            if (value) {
+                                val granted = context.checkSelfPermission(
+                                    android.Manifest.permission.READ_SMS,
+                                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                if (!granted) {
+                                    smsPermission.launch(android.Manifest.permission.READ_SMS)
+                                }
+                            }
+                        },
                         onOpen = { detail = it },
                     )
                 } else if (detail == "权限与提权") {

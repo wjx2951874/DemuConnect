@@ -1,0 +1,151 @@
+package com.handemu.connect.messages
+
+import android.content.Context
+import android.database.ContentObserver
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.Telephony
+import com.handemu.connect.DLog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+/** 判断一条短信是不是验证码类，转发前用它过滤营销、账单、快递短信。 */
+internal object SmsCode {
+    private val digits = Regex("(?<!\\d)(\\d{4,8})(?!\\d)")
+    private val words = listOf(
+        "验证码", "校验码", "动态码", "确认码", "激活码", "动态密码", "code", "OTP",
+    )
+
+    fun looksLikeCode(body: String): Boolean {
+        if (body.isBlank()) return false
+        if (!digits.containsMatchIn(body)) return false
+        return words.any { body.contains(it, ignoreCase = true) }
+    }
+}
+
+/**
+ * 验证码短信转发。
+ *
+ * 监听 provider 的变化事件，只有真的来了新短信才查一次「_id 比上次大」的那几条：
+ * 不轮询、不常驻读库、不把历史短信补发出去。只有同时含验证码关键词和数字才转发，
+ * 营销短信、账单短信不进消息中心。
+ *
+ * 前提是 READ_SMS 已授予，且 HyperOS 的「通知类短信」开关（appop
+ * READ_RESTRICTED_MESSAGES）已打开，否则 provider 只回点对点短信。
+ */
+class SmsInboxWatcher(
+    private val context: Context,
+    private val onCode: (address: String, body: String, date: Long) -> Unit,
+) {
+    private data class InboxRow(val id: Long, val address: String, val body: String, val date: Long)
+
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var observer: ContentObserver? = null
+
+    val enabled: Boolean get() = prefs.getBoolean(KEY_ENABLED, false)
+
+    fun setEnabled(value: Boolean) {
+        prefs.edit().putBoolean(KEY_ENABLED, value).apply()
+        if (value) start() else stop()
+    }
+
+    fun start() {
+        if (!enabled || observer != null) return
+        scope.launch {
+            // 第一次开启只记住当前最大 id，避免把库里历史短信一次性全转发出去。
+            if (prefs.getLong(KEY_LAST_ID, 0L) == 0L) {
+                val top = maxId()
+                if (top > 0) prefs.edit().putLong(KEY_LAST_ID, top).apply()
+            }
+        }
+        val obs = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
+                scope.launch { drain() }
+            }
+        }
+        runCatching {
+            context.contentResolver.registerContentObserver(
+                Telephony.Sms.Inbox.CONTENT_URI,
+                true,
+                obs,
+            )
+        }.onSuccess {
+            observer = obs
+            DLog.i(context, "sms watcher started")
+        }.onFailure {
+            DLog.i(context, "sms watcher register failed: ${it.message}")
+        }
+    }
+
+    fun stop() {
+        observer?.let { runCatching { context.contentResolver.unregisterContentObserver(it) } }
+        observer = null
+    }
+
+    private fun maxId(): Long = runCatching {
+        context.contentResolver.query(
+            Telephony.Sms.Inbox.CONTENT_URI,
+            arrayOf(Telephony.Sms._ID),
+            null,
+            null,
+            "${Telephony.Sms._ID} DESC",
+        )?.use { if (it.moveToFirst()) it.getLong(0) else 0L } ?: 0L
+    }.getOrDefault(0L)
+
+    private fun drain() {
+        val last = prefs.getLong(KEY_LAST_ID, 0L)
+        val rows = queryRows("${Telephony.Sms._ID} > ?", arrayOf(last.toString()))
+        if (rows.isEmpty()) return
+        var newest = last
+        rows.forEach { row ->
+            if (row.id > newest) newest = row.id
+            if (SmsCode.looksLikeCode(row.body)) {
+                onCode(row.address, row.body, row.date)
+            }
+        }
+        if (newest > last) prefs.edit().putLong(KEY_LAST_ID, newest).apply()
+    }
+
+    private fun queryRows(selection: String?, args: Array<String>?): List<InboxRow> =
+        runCatching {
+            context.contentResolver.query(
+                Telephony.Sms.Inbox.CONTENT_URI,
+                arrayOf(
+                    Telephony.Sms._ID,
+                    Telephony.Sms.ADDRESS,
+                    Telephony.Sms.BODY,
+                    Telephony.Sms.DATE,
+                ),
+                selection,
+                args,
+                "${Telephony.Sms._ID} ASC",
+            )?.use { c ->
+                buildList {
+                    while (c.moveToNext()) {
+                        add(
+                            InboxRow(
+                                id = c.getLong(0),
+                                address = c.getString(1).orEmpty(),
+                                body = c.getString(2).orEmpty(),
+                                date = c.getLong(3),
+                            ),
+                        )
+                    }
+                }
+            }.orEmpty()
+        }.getOrElse {
+            // 没授权时每次变化都会抛 SecurityException，记一行就够，别刷日志。
+            DLog.i(context, "sms query failed: ${it.message}")
+            emptyList()
+        }
+
+    private companion object {
+        const val PREFS = "demu_sms_forward"
+        const val KEY_ENABLED = "enabled"
+        const val KEY_LAST_ID = "last_id"
+    }
+}

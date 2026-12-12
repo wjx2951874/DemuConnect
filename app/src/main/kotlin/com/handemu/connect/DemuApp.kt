@@ -31,6 +31,8 @@ class DemuApp : Application() {
         private set
     lateinit var messageCenter: com.handemu.connect.messages.MessageCenter
         private set
+    lateinit var smsWatcher: com.handemu.connect.messages.SmsInboxWatcher
+        private set
     lateinit var notifyApps: com.handemu.connect.messages.NotificationAppRegistry
         private set
     lateinit var privilege: PrivilegeManager
@@ -87,6 +89,10 @@ class DemuApp : Application() {
         com.handemu.connect.pairing.IrohLink.startAsync(this)
         transfers = FileTransferManager(this, pairing)
         messageCenter = com.handemu.connect.messages.MessageCenter(this, account)
+        // 验证码短信转发：只在开关打开时注册监听，且只转发含验证码特征的短信。
+        smsWatcher = com.handemu.connect.messages.SmsInboxWatcher(this) { address, body, date ->
+            messageCenter.publishSms(address, body, date)
+        }
         notifyApps = com.handemu.connect.messages.NotificationAppRegistry(this)
         clipboardSync = ClipboardSyncManager(this, pairing)
         clipboardSync.cloudSync = messageCenter::publishClipboard
@@ -117,6 +123,8 @@ class DemuApp : Application() {
         DemuKeepAliveService.start(this)
         // 进程一起来就以账号身份上线，用户不需要进「网页控制台」页面点任何东西
         web.autoStart()
+        // 上次开着就接着监听；没开就什么都不做（不注册 observer、不读库）。
+        smsWatcher.start()
         connectionWatchdog = ConnectionWatchdog(this, privilege, scope)
         connectionWatchdog.start()
         scope.launch {

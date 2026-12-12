@@ -49,6 +49,8 @@ fun SyncAdvancedPage(
     onRequestShizukuPermission: () -> Unit,
     notifyAppCount: Int,
     messageState: MessageCenterState,
+    smsForwardEnabled: Boolean = false,
+    onSmsForwardChange: (Boolean) -> Unit = {},
     onOpen: (String) -> Unit,
 ) {
     Column(
@@ -87,6 +89,22 @@ fun SyncAdvancedPage(
                     title = "通知流转应用",
                     summary = if (notifyAppCount > 0) "$notifyAppCount 个应用发过通知，可逐个关闭" else "应用发过通知后会自动出现在这里",
                     onClick = { onOpen("通知流转应用") },
+                )
+            }
+        }
+
+        SectionTitle("验证码短信")
+        Card(Modifier.fillMaxWidth()) {
+            Column {
+                SwitchPreference(
+                    title = "自动转发验证码短信",
+                    summary = if (smsForwardEnabled) {
+                        "已开启 · 只转发含验证码的短信，营销和账单短信不发"
+                    } else {
+                        "关闭 · 开启后新到的验证码会同步到同账户设备"
+                    },
+                    checked = smsForwardEnabled,
+                    onCheckedChange = onSmsForwardChange,
                 )
             }
         }
