@@ -200,11 +200,11 @@ object FlowNotifier {
         )
         val builder = NotificationCompat.Builder(context, SHARING_CHANNEL_ID)
             .setSmallIcon(com.handemu.connect.R.drawable.ic_stat_demu)
-            .setContentTitle("正在被远程控制")
-            .setContentText("${deviceName.ifBlank { "已配对设备" }} 正在查看本机屏幕，点「结束远控」可立即断开")
+            .setContentTitle("${deviceName.ifBlank { "已配对设备" }} 正在控制本机")
+            .setContentText("正在查看并操作本机屏幕 · 点「结束远控」立即断开")
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(
-                    "${deviceName.ifBlank { "已配对设备" }} 正在查看本机屏幕。\n下面「结束远控」会立刻断开并撤销它的查看授权，下次必须重新申请。",
+                    "${deviceName.ifBlank { "已配对设备" }} 正在查看并操作本机屏幕。\n点「结束远控」会立刻断开并撤销它的查看授权，它下次必须重新申请。",
                 ),
             )
             .setOngoing(true)
