@@ -567,8 +567,8 @@ class MessageCenter(
         updated = updated.sortedBy { it.occurredAt }.takeLast(500)
         _messages.value = updated
         saveMessages(updated)
-        // 对方流转过来的通知直接投到本机通知栏，不要求用户先打开 Demu。
-        if (!mine && kind == FlowKind.APP_NOTIFICATION) {
+        // 对方流转过来的通知和验证码直接投到本机通知栏，不要求用户先打开 Demu。
+        if (!mine && (kind == FlowKind.APP_NOTIFICATION || kind == FlowKind.SMS)) {
             runCatching { FlowNotifier.show(context, item) }
                 .onFailure { DLog.i(context, "flow notify failed: ${it.message}") }
         }

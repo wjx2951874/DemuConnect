@@ -85,7 +85,8 @@ object FlowNotifier {
      */
     fun show(context: Context, message: FlowMessage) {
         if (message.own) return
-        if (message.kind != FlowKind.APP_NOTIFICATION) return
+        // 通知和验证码短信都要弹：验证码有时效，等用户主动打开 Demu 再看就晚了。
+        if (message.kind != FlowKind.APP_NOTIFICATION && message.kind != FlowKind.SMS) return
         if (message.title.isBlank() && message.body.isBlank()) return
         // 只有标题的通知在对方那儿没有可用信息，不占通知栏。
         if (message.body.isBlank()) return
@@ -96,7 +97,11 @@ object FlowNotifier {
         ensureChannel(context)
 
         val id = idOf(message)
-        val title = message.title.ifBlank { message.appPackage.ifBlank { "通知" } }
+        val title = when (message.kind) {
+            // 短信没有应用名，用发件号码当标题，一眼知道是哪个平台发的码。
+            FlowKind.SMS -> message.address.ifBlank { "验证码短信" }
+            else -> message.title.ifBlank { message.appPackage.ifBlank { "通知" } }
+        }
         val body = message.body.ifBlank { "（无正文）" }
         val from = message.sourceName.trim()
         // HyperOS 的通知不显示 subText，设备名直接拼进标题，一眼看出是哪台设备发来的。
