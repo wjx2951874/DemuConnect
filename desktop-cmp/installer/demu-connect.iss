@@ -1,10 +1,11 @@
-﻿; DemuConnect Windows 安装程序（Inno Setup 6）
+; DemuConnect Windows 安装程序（Inno Setup 6）
 ; 由 CI 在 windows-latest 上编译：ISCC.exe installer\demu-connect.iss
 ; 前置产物：build\compose\binaries\main-release\app\DemuConnect（jpackage app-image）
 
-#define AppName "DemuConnect"
+#define AppName "Demu 互联"
+#define AppId "DemuConnect"
 #define AppVersion "0.2.0"
-#define AppPublisher "Demu"
+#define AppPublisher "翰德姆"
 #define AppExeName "DemuConnect.exe"
 
 ; 允许 CI 用 /DAppDirPath=... 覆盖，避免路径变动后脚本失效
@@ -21,9 +22,12 @@ AppPublisher={#AppPublisher}
 AppPublisherURL=https://demu.handemu.com
 AppSupportURL=https://github.com/wjx2951874/DemuConnect
 AppUpdatesURL=https://github.com/wjx2951874/DemuConnect/releases
-DefaultDirName={autopf}\{#AppName}
-DefaultGroupName=Demu
+; 目录固定英文，避免中文路径给后面的命令行和日志添麻烦；显示名才用中文
+DefaultDirName={autopf}\{#AppId}
+DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
+; 显示品牌欢迎页，而不是一上来就问装哪里
+DisableWelcomePage=no
 OutputDir=..\build\installer
 OutputBaseFilename=DemuConnect-Setup-{#AppVersion}
 SetupIconFile=app-icon.ico
@@ -33,7 +37,7 @@ WizardImageFile=wizard-image.bmp
 WizardSmallImageFile=wizard-small.bmp
 ; modern 跟随系统深浅色，120% 尺寸让字和留白舒展些
 WizardStyle=modern dynamic
-WizardSizePercent=120
+WizardSizePercent=130
 Compression=lzma2/max
 SolidCompression=yes
 ; 装到当前用户目录，不需要管理员权限，避免 UAC 弹窗（也便于开机自启写 HKCU）
@@ -48,6 +52,14 @@ UninstallDisplayName={#AppName}
 [Languages]
 Name: "cn"; MessagesFile: "ChineseSimplified.isl"
 #endif
+
+; 语言包只覆盖通用词条，品牌口吻和首页说明在这里自己写
+[Messages]
+WelcomeLabel1=欢迎安装 %1
+WelcomeLabel2=装好之后，这台电脑就能被手机连上：投屏遥控、传文件、同步通知，全都走一条通道。%n%n点「下一步」开始。
+FinishedHeadingLabel=装好了
+FinishedLabel=%1 已经装在这台电脑上。托盘里会常驻一个图标，关掉窗口也会继续在后台听手机。
+ClickFinish=[完成] 退出安装程序。
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: checkedonce
