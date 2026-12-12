@@ -576,6 +576,9 @@ class ScreenMirrorManager(
         }
         val id = message.optString("id")
         val newSource = SourceSession(id, peerId, (System.nanoTime() and 0x7fffffff).toInt())
+        // 观看端带了 audio=true 才给声音：scrcpy 服务端只要音频开着，就多一条必须被
+        // accept 的流，还要抓系统声音（Android 12+ 吃签名权限）。不要声音时干脆不开。
+        newSource.supportsAudio = message.optBoolean("audio", false)
         source = newSource
         com.handemu.connect.history.ConnectionLog.add(
             peerId,
@@ -1329,7 +1332,8 @@ class ScreenMirrorManager(
         @Volatile var serverLog: String = ""
         /** 本次会话是否真的抓了声音；就绪消息必须和这个一致，否则观看端会去接不存在的音频流。 */
         @Volatile var audioEnabled: Boolean = false
-        /** 观看端这一次明确要声音；老版本不带这个字段，按要处理。 */
+        /** 观看端这一次明确要声音；没带这个字段就按不要处理，宁可没声音也别起不来。 */
+        @Volatile var supportsAudio: Boolean = false
         /** 没抓声音时给观看端的明确原因，别让它干猜。 */
         @Volatile var audioNote: String = ""
         @Volatile var inputPermissionReported: Boolean = false
