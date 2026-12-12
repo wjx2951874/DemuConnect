@@ -130,16 +130,12 @@ private fun ControlConsole(
                     StepRow("亮度", sys?.brightness) { delta -> engine.brightnessStep(peerId, delta) }
                     Spacer(Modifier.height(6.dp))
                     StepRow("音量", sys?.volume) { delta -> engine.volumeStep(peerId, delta > 0) }
-                    Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(text = "静音", onClick = { engine.setSys(peerId, SysKeys.VOLUME_MUTE, 1) })
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "点一次走一格，数值是手机回报的实时值",
-                            style = MiuixTheme.textStyles.footnote2,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        )
-                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "亮度和音量点一次走一格，数值来自手机实时回报",
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
                 }
             }
 
@@ -148,23 +144,22 @@ private fun ControlConsole(
                 Column {
                     Text("媒体与快捷", style = MiuixTheme.textStyles.body1)
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(text = "上一首", onClick = { engine.media(peerId, "prev") })
-                        TextButton(text = "播放/暂停", onClick = { engine.media(peerId, "play") })
-                        TextButton(text = "下一首", onClick = { engine.media(peerId, "next") })
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(text = "返回", onClick = { engine.nav(peerId, SysKeys.NAV_BACK) })
-                        TextButton(text = "主页", onClick = { engine.nav(peerId, SysKeys.NAV_HOME) })
-                        TextButton(text = "最近", onClick = { engine.nav(peerId, SysKeys.NAV_RECENTS) })
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(text = "锁屏", onClick = { engine.setSys(peerId, SysKeys.LOCK, 1) })
-                        TextButton(text = "手机截屏", onClick = { engine.screenshot(peerId) })
-                        TextButton(text = "亮屏", onClick = { engine.setSys(peerId, SysKeys.WAKE, 1) })
-                    }
+                    // 三列网格，每格文案控制在三个字以内：右侧只有 340dp，
+                    // "播放/暂停""手机截屏"这种四五个字会被按钮最小宽度顶成两行。
+                    QuickRow("上一首" to { engine.media(peerId, "prev") },
+                        "播放" to { engine.media(peerId, "play") },
+                        "下一首" to { engine.media(peerId, "next") })
+                    Spacer(Modifier.height(6.dp))
+                    QuickRow("暂停" to { engine.media(peerId, "pause") },
+                        "静音" to { engine.setSys(peerId, SysKeys.VOLUME_MUTE, 1) },
+                        "截屏" to { engine.screenshot(peerId) })
+                    Spacer(Modifier.height(6.dp))
+                    QuickRow("返回" to { engine.nav(peerId, SysKeys.NAV_BACK) },
+                        "主页" to { engine.nav(peerId, SysKeys.NAV_HOME) },
+                        "最近" to { engine.nav(peerId, SysKeys.NAV_RECENTS) })
+                    Spacer(Modifier.height(6.dp))
+                    QuickRow("锁屏" to { engine.setSys(peerId, SysKeys.LOCK, 1) },
+                        "亮屏" to { engine.setSys(peerId, SysKeys.WAKE, 1) })
                 }
             }
 
@@ -297,6 +292,16 @@ private fun ControlConsole(
     }
 }
 
+/** 一行等宽的快捷按钮。weight 保证三列平分 340dp，不靠猜宽度。 */
+@Composable
+private fun QuickRow(vararg items: Pair<String, () -> Unit>) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items.forEach { (label, action) ->
+            TextButton(text = label, onClick = action, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
 /** 亮度/音量这种一格一格调的行：－ 数值 ＋。数值读不到就显示 --，不假装是 0。 */
 @Composable
 private fun StepRow(label: String, value: Int?, onStep: (Int) -> Unit) {
@@ -310,7 +315,7 @@ private fun StepRow(label: String, value: Int?, onStep: (Int) -> Unit) {
         Text(
             if (value == null) "--" else "$value",
             style = MiuixTheme.textStyles.body1,
-            modifier = Modifier.width(52.dp),
+            modifier = Modifier.width(40.dp),
             textAlign = TextAlign.Center,
         )
         TextButton(text = "＋", onClick = { onStep(1) })
