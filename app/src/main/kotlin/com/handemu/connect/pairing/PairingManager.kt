@@ -2552,11 +2552,12 @@ class PairingManager(
         val crypto: LinkCrypto? = null,
     ) {
         fun send(message: JSONObject) {
-            val line = if (crypto == null) {
+            val codec = crypto
+            val line = if (codec == null) {
                 message.toString()
             } else {
                 // 加密失败就是链路有问题，直接抛给 sendToPeer 的兜底去断链重连。
-                crypto.seal(message.toString())
+                codec.seal(message.toString())
             }
             synchronized(writer) {
                 writer.write(line + "\n")
@@ -2567,8 +2568,8 @@ class PairingManager(
         /** 读一行并解密；解密失败返回 null，上层按断链处理，绝不把密文当正文。 */
         fun readLine(): String? {
             val line = reader.readLine() ?: return null
-            if (crypto == null) return line
-            return runCatching { crypto.open(line) }.getOrNull()
+            val codec = crypto ?: return line
+            return runCatching { codec.open(line) }.getOrNull()
         }
 
         val encrypted: Boolean get() = crypto != null
