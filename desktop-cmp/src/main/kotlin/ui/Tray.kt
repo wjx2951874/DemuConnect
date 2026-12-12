@@ -1,15 +1,27 @@
 package ui
 
 import java.awt.Color
+import java.awt.Font
 import java.awt.Graphics2D
-import java.awt.MenuItem
-import java.awt.PopupMenu
+import java.awt.GraphicsEnvironment
+import java.awt.MouseInfo
+import java.awt.Point
 import java.awt.RenderingHints
 import java.awt.SystemTray
 import java.awt.TrayIcon
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
+import javax.swing.JMenuItem
+import javax.swing.JPopupMenu
+import javax.swing.JWindow
+import javax.swing.SwingUtilities
+import javax.swing.UIManager
+import javax.swing.border.EmptyBorder
+import javax.swing.event.PopupMenuEvent
+import javax.swing.event.PopupMenuListener
 
 /**
  * 托盘与开机自启。
@@ -38,14 +50,25 @@ object TraySupport {
 
     fun install(onShow: () -> Unit, onExit: () -> Unit): TrayIcon? = runCatching {
         if (!SystemTray.isSupported()) return null
+        useSystemMenuDefaults()
         val tray = SystemTray.getSystemTray()
-        val icon = TrayIcon(appIcon(), "Demu 互联", PopupMenu().apply {
-            add(MenuItem("打开主界面").apply { addActionListener { onShow() } })
-            addSeparator()
-            add(MenuItem("退出").apply { addActionListener { onExit() } })
-        })
+        val icon = TrayIcon(appIcon(), "Demu 互联")
         icon.isImageAutoSize = true
-        // 点气泡和点图标都会走到这里；有未读通知时优先执行通知动作。
+        // 右键弹菜单、左键回主界面；AWT 原生 PopupMenu 在 Windows 高缩放下
+        // 经常只画出一个空框，这里换成 Swing 菜单，字体也自己指定，中文才稳。
+        icon.addMouseListener(object : MouseAdapter() {
+            override fun mouseReleased(e: MouseEvent) {
+                if (e.isPopupTrigger || e.button == MouseEvent.BUTTON3) {
+                    val at = MouseInfo.getPointerInfo()?.location ?: return
+                    SwingUtilities.invokeLater { popup(at, onShow, onExit) }
+                }
+            }
+
+            override fun mouseClicked(e: MouseEvent) {
+                if (e.button == MouseEvent.BUTTON1 && !e.isPopupTrigger) onShow()
+            }
+        })
+        // 点气泡和双击图标都会走到这里；有未读通知时优先执行通知动作。
         icon.addActionListener {
             val action = balloonAction
             balloonAction = null
@@ -54,6 +77,74 @@ object TraySupport {
         tray.add(icon)
         icon
     }.getOrNull()
+
+    /**
+     * 托盘菜单用的字体。Windows 上 AWT/Swing 默认字体不一定带中文字形，
+     * 显式挑一个系统中文字体，找不到再退回逻辑字体。
+     */
+    private fun uiFont(size: Int = 13): Font {
+        val families = runCatching {
+            GraphicsEnvironment.getLocalGraphicsEnvironment().availableFontFamilyNames.toSet()
+        }.getOrDefault(emptySet())
+        val name = listOf(
+            "Microsoft YaHei UI",
+            "Microsoft YaHei",
+            "PingFang SC",
+            "Noto Sans CJK SC",
+            "Source Han Sans SC",
+            "WenQuanYi Micro Hei",
+        ).firstOrNull { it in families } ?: Font.DIALOG
+        return Font(name, Font.PLAIN, size)
+    }
+
+    /** 让 Swing 菜单用系统外观，并把等宽/菜单字体换成中文字体。 */
+    private fun useSystemMenuDefaults() {
+        runCatching {
+            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
+        }
+        val font = uiFont()
+        listOf(
+            "MenuItem.font", "Menu.font", "PopupMenu.font",
+            "Label.font", "ToolTip.font", "OptionPane.messageFont",
+        ).forEach { UIManager.put(it, font) }
+    }
+
+    private fun menuItem(text: String, action: () -> Unit): JMenuItem = JMenuItem(text).apply {
+        font = uiFont()
+        border = EmptyBorder(7, 16, 7, 16)
+        addActionListener { action() }
+    }
+
+    /**
+     * 在鼠标位置弹菜单。JPopupMenu 需要一个 invoker，托盘图标不是 Component，
+     * 用一个零尺寸窗口顶上，菜单一关就销毁。
+     */
+    private fun popup(at: Point, onShow: () -> Unit, onExit: () -> Unit) {
+        runCatching {
+            val menu = JPopupMenu().apply {
+                isLightWeightPopupEnabled = false
+                font = uiFont()
+                add(menuItem("打开主界面") { onShow() })
+                addSeparator()
+                add(menuItem("退出 Demu 互联") { onExit() })
+            }
+            val host = JWindow()
+            host.setLocation(at)
+            host.setSize(0, 0)
+            host.isVisible = true
+            menu.addPopupMenuListener(object : PopupMenuListener {
+                override fun popupMenuWillBecomeInvisible(e: PopupMenuEvent) {
+                    SwingUtilities.invokeLater { host.dispose() }
+                }
+
+                override fun popupMenuWillBecomeVisible(e: PopupMenuEvent) {}
+                override fun popupMenuCanceled(e: PopupMenuEvent) {
+                    SwingUtilities.invokeLater { host.dispose() }
+                }
+            })
+            menu.show(host, 0, 0)
+        }
+    }
 
     fun remove(icon: TrayIcon?) {
         if (icon == null) return

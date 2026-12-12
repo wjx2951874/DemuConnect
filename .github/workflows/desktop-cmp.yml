@@ -97,6 +97,32 @@ jobs:
           if-no-files-found: error
       # 装完即可在线更新：把包推到国内分发节点并覆盖 latest.json，
       # 客户端下次启动 8 秒后就能查到。只在 main 上发布，PR 只出 artifact。
+      # 手动触发时把安装向导截下来，界面里有没有英文、有没有空框一眼可见
+      - name: 截安装向导（仅手动触发）
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $exe = (Get-ChildItem desktop-cmp/build/installer/*.exe | Select-Object -First 1).FullName
+          $p = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 10
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $out = Join-Path $env:RUNNER_TEMP 'setup-wizard.png'
+          $bmp.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
+          $g.Dispose(); $bmp.Dispose()
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Get-Item $out | Select-Object FullName, Length
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: setup-wizard
+          path: ${{ runner.temp }}/setup-wizard.png
+          if-no-files-found: warn
+
       - name: 发布到国内分发节点
         if: github.ref == 'refs/heads/main'
         shell: pwsh
