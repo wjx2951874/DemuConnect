@@ -245,16 +245,28 @@ fun OnboardingScreen(
     // 之前套在引导页的 Column 里只能传 embedded = true + compactTitle = true，
     // 顶部条被压成只剩一个返回箭头，标题在引导流程里根本看不到。
     if (step == STEP_LOGIN) {
-        DemuAccountScreen(
-            api = ConnectAccountApi(account),
-            title = "登录 Demu 账户",
-            showRegister = true,
-            showReset = true,
-            showBrandHeader = false,
-            subtitle = "登录后设备列表会同步到网页控制台，换设备无需重新配对",
-            onLoggedIn = { _ -> step = STEP_DONE },
-            onClose = { step = STEP_DONE },
-        )
+        // 库页面自己占满屏，跳过入口单独浮在底部：引导流程里登录是可选的，
+        // 不能因为整屏接管就把「跳过」弄丢了。
+        Box(Modifier.fillMaxSize()) {
+            DemuAccountScreen(
+                api = ConnectAccountApi(account),
+                title = "登录 Demu 账户",
+                showRegister = true,
+                showReset = true,
+                showBrandHeader = false,
+                subtitle = "登录后设备列表会同步到网页控制台，换设备无需重新配对",
+                onLoggedIn = { _ -> step = STEP_DONE },
+                onClose = { step = STEP_DONE },
+            )
+            TextButton(
+                text = "跳过，稍后登录",
+                onClick = { step = STEP_DONE },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 8.dp),
+            )
+        }
         return
     }
 
