@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -220,7 +221,7 @@ fun OnboardingScreen(
 
             Box(Modifier.weight(1f)) {
                 when (step) {
-                    STEP_WELCOME -> WelcomePage()
+                    STEP_WELCOME -> WelcomePage(onContinue = { step = STEP_TERMS })
 
                     STEP_TERMS -> StepPage(
                         icon = MiuixIcons.Lock,
@@ -340,11 +341,13 @@ fun OnboardingScreen(
                             ) {
                                 BasicComponent(
                                     title = item.title,
-                                    // 小字说明：这项管什么 + 自动改不动时去哪儿点。
-                                    summary = if (failed) {
-                                        "${item.desc}\n自动修改没生效，${item.manualHint}"
-                                    } else {
-                                        "${item.desc}\n${item.manualHint}"
+                                    // 小字按状态分级：没拿到权限就只说这项管什么，
+                                    // 拿到了才补“已生效/怎么关”，失败才摊手动路径。
+                                    summary = when {
+                                        failed -> "${item.desc}\n自动修改没生效，${item.manualHint}"
+                                        okState == true -> "${item.desc}\n已生效，点右侧开关可以关掉"
+                                        okState == false -> "${item.desc}\n还没开启，点这一行可以打开"
+                                        else -> item.desc
                                     },
                                     summaryColor = if (failed) {
                                         BasicComponentDefaults.summaryColor(
@@ -453,38 +456,39 @@ fun OnboardingScreen(
                 }
             }
 
-            OnboardingControls(
-                step = step,
-                primaryEnabled = when (step) {
-                    STEP_TERMS -> termsChecked
-                    else -> !busy
-                },
-                primaryText = when (step) {
-                    STEP_LOGIN -> "去登录"
-                    STEP_DONE -> "开始使用"
-                    else -> "继续"
-                },
-                onBack = { step -= 1 },
-                onPrimary = {
-                    when (step) {
-                        STEP_WELCOME -> step = STEP_TERMS
-                        STEP_TERMS -> step = STEP_PRIVILEGE
-                        STEP_PRIVILEGE -> step = STEP_PERMISSIONS
-                        STEP_PERMISSIONS -> step = if (loggedIn) STEP_DONE else STEP_LOGIN
-                        STEP_LOGIN -> onFinish(true)
-                        STEP_DONE -> onFinish(false)
-                    }
-                },
-                secondaryText = when (step) {
-                    STEP_LOGIN -> "以后再说"
-                    else -> null
-                },
-                onSecondary = {
-                    if (step == STEP_LOGIN) {
-                        step = STEP_DONE
-                    }
-                },
-            )
+            // 欢迎页的圆键画在页面内部（按屏宽比例定位），底部条只服务其余步骤。
+            if (step != STEP_WELCOME) {
+                OnboardingControls(
+                    primaryEnabled = when (step) {
+                        STEP_TERMS -> termsChecked
+                        else -> !busy
+                    },
+                    primaryText = when (step) {
+                        STEP_LOGIN -> "去登录"
+                        STEP_DONE -> "开始使用"
+                        else -> "继续"
+                    },
+                    onBack = { step -= 1 },
+                    onPrimary = {
+                        when (step) {
+                            STEP_TERMS -> step = STEP_PRIVILEGE
+                            STEP_PRIVILEGE -> step = STEP_PERMISSIONS
+                            STEP_PERMISSIONS -> step = if (loggedIn) STEP_DONE else STEP_LOGIN
+                            STEP_LOGIN -> onFinish(true)
+                            STEP_DONE -> onFinish(false)
+                        }
+                    },
+                    secondaryText = when (step) {
+                        STEP_LOGIN -> "以后再说"
+                        else -> null
+                    },
+                    onSecondary = {
+                        if (step == STEP_LOGIN) {
+                            step = STEP_DONE
+                        }
+                    },
+                )
+            }
         }
     }
 }
@@ -790,7 +794,6 @@ private fun CenteredFinish() {
  */
 @Composable
 private fun OnboardingControls(
-    step: Int,
     primaryEnabled: Boolean,
     primaryText: String,
     onBack: () -> Unit,
@@ -805,28 +808,6 @@ private fun OnboardingControls(
             .padding(horizontal = 24.dp)
             .padding(top = 16.dp, bottom = 34.dp),
     ) {
-        if (step == STEP_WELCOME) {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                // 欢迎页圆形继续键：主色实心底 + onPrimary 箭头。
-                Button(
-                    onClick = onPrimary,
-                    cornerRadius = 44.dp,
-                    minWidth = 88.dp,
-                    minHeight = 88.dp,
-                    insideMargin = PaddingValues(0.dp),
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) {
-                    Icon(
-                        imageVector = MiuixIcons.ChevronForward,
-                        contentDescription = "继续",
-                        tint = MiuixTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(30.dp),
-                    )
-                }
-            }
-            return@Column
-        }
-
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -864,7 +845,7 @@ private fun OnboardingControls(
  * 入场只做缩放与淡入，不引入任何渐变或流光。
  */
 @Composable
-private fun WelcomePage() {
+private fun WelcomePage(onContinue: () -> Unit) {
     val alpha = remember { Animatable(0f) }
     val scale = remember { Animatable(0.86f) }
 
@@ -875,39 +856,69 @@ private fun WelcomePage() {
 
     val icon = rememberAppIcon()
 
-    Column(
-        Modifier.fillMaxSize().padding(horizontal = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        if (icon != null) {
-            Image(
-                bitmap = icon,
-                contentDescription = null,
-                modifier = Modifier
-                    .size(120.dp)
-                    .graphicsLayer {
-                        this.alpha = alpha.value
-                        scaleX = scale.value
-                        scaleY = scale.value
-                    },
-            )
-        } else {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // 照 Nexio 首启页的比例：圆键直径约屏宽 26%，圆心落在屏高 78% 附近。
+        val diameter = (maxWidth * 0.26f).coerceAtMost(112.dp)
+        val arrowSize = diameter * 0.34f
+        val bottomGap = (maxHeight * 0.216f - diameter / 2).coerceAtLeast(40.dp)
+
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            if (icon != null) {
+                Image(
+                    bitmap = icon,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(120.dp)
+                        .graphicsLayer {
+                            this.alpha = alpha.value
+                            scaleX = scale.value
+                            scaleY = scale.value
+                        },
+                )
+            } else {
+                Text(
+                    text = "Demu",
+                    fontSize = 48.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MiuixTheme.colorScheme.onBackground,
+                )
+            }
+            Spacer(Modifier.height(26.dp))
             Text(
-                text = "Demu",
-                fontSize = 48.sp,
+                text = "Demu互联",
+                fontSize = 36.sp,
                 fontWeight = FontWeight.Bold,
                 color = MiuixTheme.colorScheme.onBackground,
+                modifier = Modifier.graphicsLayer { this.alpha = alpha.value },
             )
         }
-        Spacer(Modifier.height(26.dp))
-        Text(
-            text = "Demu互联",
-            fontSize = 36.sp,
-            fontWeight = FontWeight.Bold,
-            color = MiuixTheme.colorScheme.onBackground,
-            modifier = Modifier.graphicsLayer { this.alpha = alpha.value },
-        )
+
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = bottomGap),
+            contentAlignment = Alignment.Center,
+        ) {
+            Button(
+                onClick = onContinue,
+                cornerRadius = diameter / 2,
+                minWidth = diameter,
+                minHeight = diameter,
+                insideMargin = PaddingValues(0.dp),
+                colors = ButtonDefaults.buttonColorsPrimary(),
+            ) {
+                Icon(
+                    imageVector = MiuixIcons.ChevronForward,
+                    contentDescription = "继续",
+                    tint = MiuixTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(arrowSize),
+                )
+            }
+        }
     }
 }
 
