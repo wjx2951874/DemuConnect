@@ -483,6 +483,13 @@ private fun DemuConnectApp(
         }
     }
     val topBarScroll = MiuixScrollBehavior()
+    // 顶栏在所有 tab 之间共用一个滚动行为：上一个页面滚到只剩小标题时，
+    // 切到新页面会继承折叠位置（用户看到「设置」只有居中一行小字就是为了这个）。
+    // 每次换页把偏移清零，大标题重新展开。
+    LaunchedEffect(tab, detail) {
+        topBarScroll.state.heightOffset = 0f
+        topBarScroll.state.contentOffset = 0f
+    }
     // 这里不再手动把折叠量清零：大标题高度是测量后才有的，测量前把 offset 归零会让
     // 折叠比例算成 0/0，Miuix 于是把「小标题 + 大标题」两张都以全不透明画出来，
     // 就是你看到的双标题。滚动状态交给 Miuix 自己维护即可。
@@ -1461,27 +1468,31 @@ private fun SettingsPage(
 
         GroupTitle("设备与授权")
         Card(Modifier.fillMaxWidth()) {
-            Column {
-                ArrowPreference(
-                    title = "已配对设备",
-                    summary = if (accountState.loggedIn) {
-                        "互联分组 · $peerCount 台"
-                    } else {
-                        "本机 · $peerCount 台"
-                    },
-                    onClick = { onOpen("已配对设备") },
-                )
-                ArrowPreference(
-                    title = "授权管理",
-                    summary = "本次会话 / 长期授权",
-                    onClick = { onOpen("授权管理") },
-                )
-                ArrowPreference(
-                    title = "审计记录",
-                    summary = "配对、授权、敏感操作",
-                    onClick = { onOpen("审计记录") },
-                )
-            }
+            ArrowPreference(
+                title = "已配对设备",
+                summary = if (accountState.loggedIn) {
+                    "互联分组 · $peerCount 台"
+                } else {
+                    "本机 · $peerCount 台"
+                },
+                onClick = { onOpen("已配对设备") },
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Card(Modifier.fillMaxWidth()) {
+            ArrowPreference(
+                title = "授权管理",
+                summary = "本次会话 / 长期授权",
+                onClick = { onOpen("授权管理") },
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Card(Modifier.fillMaxWidth()) {
+            ArrowPreference(
+                title = "审计记录",
+                summary = "配对、授权、敏感操作",
+                onClick = { onOpen("审计记录") },
+            )
         }
 
         GroupTitle("跨设备同步")
