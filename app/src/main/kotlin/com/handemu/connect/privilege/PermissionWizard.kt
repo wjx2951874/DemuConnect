@@ -27,6 +27,8 @@ object PermissionWizard {
         val disableCommand: String,
         /** 用于回读校验，输出包含该串即视为已开启。 */
         val probe: String,
+        /** 回读输出里出现这串就是被关掉了（优先于 [probe] 判断）。 */
+        val denyProbe: String = "",
         val probeCommand: String,
     ) {
         val canDisable: Boolean get() = disableCommand.isNotBlank()
@@ -51,10 +53,12 @@ object PermissionWizard {
                 desc = "让本应用能弹出连接状态、传输进度这类提示",
                 manualHint = "手动：设置 → 应用管理 → Demu 互联 → 通知 → 允许通知",
                 command = "pm grant $pkg android.permission.POST_NOTIFICATIONS",
-                disableCommand = "pm revoke $pkg android.permission.POST_NOTIFICATIONS",
-                // 只看 dumpsys 里有没有这个权限名是错的：未授权时它也会出现在清单里。
+                // 绝对不能 pm revoke 自己的运行时权限：系统会为生效而杀掉本进程，表现就是点了闪退。
+                // 用 appops 屏蔽通知效果一样，但不动权限、不重启。
+                disableCommand = "appops set $pkg POST_NOTIFICATION ignore",
                 probe = "POST_NOTIFICATIONS: granted=true",
-                probeCommand = "dumpsys package $pkg",
+                denyProbe = "POST_NOTIFICATION: ignore",
+                probeCommand = "dumpsys package $pkg | grep -m1 \"POST_NOTIFICATIONS: granted\"; appops get $pkg POST_NOTIFICATION",
             ),
             Item(
                 id = "overlay",
@@ -64,6 +68,7 @@ object PermissionWizard {
                 command = "appops set $pkg SYSTEM_ALERT_WINDOW allow",
                 disableCommand = "appops set $pkg SYSTEM_ALERT_WINDOW deny",
                 probe = "SYSTEM_ALERT_WINDOW: allow",
+                denyProbe = "SYSTEM_ALERT_WINDOW: deny",
                 probeCommand = "appops get $pkg SYSTEM_ALERT_WINDOW",
             ),
             Item(
@@ -90,6 +95,12 @@ object PermissionWizard {
     suspend fun readState(privilege: PrivilegeManager, item: Item): Boolean =
         runCatching {
             val r = privilege.exec(item.probeCommand, preferRoot = true)
-            r.ok && r.output.contains(item.probe)
+            val out = r.output
+            // 先看「已关闭」标记：appops 明确 deny/ignore 时就不算开着，
+            // 哪怕运行时权限本身还是 granted（那是权限，不等于功能能用）。
+            when {
+                item.denyProbe.isNotBlank() && out.contains(item.denyProbe) -> false
+                else -> out.contains(item.probe)
+            }
         }.getOrDefault(false)
 }
