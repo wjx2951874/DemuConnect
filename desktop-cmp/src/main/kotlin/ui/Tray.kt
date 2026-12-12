@@ -3,7 +3,6 @@ package ui
 import java.awt.Color
 import java.awt.Font
 import java.awt.Graphics2D
-import java.awt.GraphicsEnvironment
 import java.awt.MouseInfo
 import java.awt.Point
 import java.awt.RenderingHints
@@ -78,23 +77,47 @@ object TraySupport {
         icon
     }.getOrNull()
 
+    /** createFont 只加载一次，菜单每次都复用同一个字体对象。 */
+    @Volatile
+    private var chineseFont: Font? = null
+
     /**
-     * 托盘菜单用的字体。Windows 上 AWT/Swing 默认字体不一定带中文字形，
-     * 显式挑一个系统中文字体，找不到再退回逻辑字体。
+     * 托盘菜单用的字体。
+     *
+     * 这里不能按字体名取：jpackage 打出来的精简 JRE 里 AWT 的字体映射表不全，
+     * Font("Microsoft YaHei") 会解析成一个没有中文字形的替代字体，菜单就变成方块。
+     * 直接从系统字体文件加载，绕开整张映射表。
      */
     private fun uiFont(size: Int = 13): Font {
-        val families = runCatching {
-            GraphicsEnvironment.getLocalGraphicsEnvironment().availableFontFamilyNames.toSet()
-        }.getOrDefault(emptySet())
-        val name = listOf(
-            "Microsoft YaHei UI",
-            "Microsoft YaHei",
-            "PingFang SC",
-            "Noto Sans CJK SC",
-            "Source Han Sans SC",
-            "WenQuanYi Micro Hei",
-        ).firstOrNull { it in families } ?: Font.DIALOG
-        return Font(name, Font.PLAIN, size)
+        chineseFont?.let { return it.deriveFont(size.toFloat()) }
+        val loaded = loadSystemChineseFont()
+        if (loaded != null) {
+            chineseFont = loaded
+            return loaded.deriveFont(size.toFloat())
+        }
+        return Font(Font.DIALOG, Font.PLAIN, size)
+    }
+
+    private fun loadSystemChineseFont(): Font? {
+        val candidates = listOf(
+            // Windows：雅黑优先，其次黑体、宋体
+            "C:/Windows/Fonts/msyh.ttc",
+            "C:/Windows/Fonts/msyh.ttf",
+            "C:/Windows/Fonts/msyhl.ttc",
+            "C:/Windows/Fonts/simhei.ttf",
+            "C:/Windows/Fonts/simsun.ttc",
+            // 其他系统兜底，便于开发机自测
+            "/System/Library/Fonts/PingFang.ttc",
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+        )
+        for (path in candidates) {
+            val file = File(path)
+            if (!file.isFile) continue
+            val font = runCatching { Font.createFont(Font.TRUETYPE_FONT, file) }.getOrNull()
+            if (font != null) return font
+        }
+        return null
     }
 
     /** 让 Swing 菜单用系统外观，并把等宽/菜单字体换成中文字体。 */
