@@ -764,6 +764,22 @@ class ScreenMirrorManager(
             }
         }.apply { isDaemon = true; name = "demu-scrcpy-log"; start() }
         DLog.i(context, "screen source started id=${session.id} channel=${session.channel} audio=$audio")
+        // 诊断回传：观看端以前只能看到「连上了但没画面」，拿不到被控端 scrcpy 自己的话，
+        // 只能靠猜。这里在起流 6 秒后把服务端输出的尾巴回传一次，卡在哪一步一目了然。
+        scope.launch {
+            delay(6_000)
+            if (source != session) return@launch
+            val tail = session.serverLog.lines().filter { it.isNotBlank() }.takeLast(6).joinToString(" | ")
+            if (tail.isNotBlank()) {
+                runCatching {
+                    pairing.sendToPeer(
+                        session.peerId,
+                        JSONObject().put("type", "SCREEN_NOTICE").put("id", session.id)
+                            .put("message", "scrcpy服务端：" + tail.take(320)),
+                    )
+                }
+            }
+        }
         if (audio) {
             // scrcpy 抓声音失败时只在日志里吐一句，界面上什么都不说，用户只能看到“声音未接通”。
             // 这里把它的原话捞出来回给观看端，别再让人猜。
