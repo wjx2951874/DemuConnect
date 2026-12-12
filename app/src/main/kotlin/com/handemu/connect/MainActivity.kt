@@ -1481,23 +1481,6 @@ private fun SettingsPage(
             )
         }
 
-        GroupTitle("授权与安全")
-        Card(Modifier.fillMaxWidth()) {
-            ArrowPreference(
-                title = "授权管理",
-                summary = "本次会话 / 长期授权",
-                onClick = { onOpen("授权管理") },
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-        Card(Modifier.fillMaxWidth()) {
-            ArrowPreference(
-                title = "审计记录",
-                summary = "配对、授权、敏感操作",
-                onClick = { onOpen("审计记录") },
-            )
-        }
-
         GroupTitle("跨设备同步")
         Card(Modifier.fillMaxWidth()) {
             Column {
@@ -1905,7 +1888,7 @@ private fun SecondaryPage(
                             }
                         }
                     }
-                    "已配对设备", "授权管理", "审计记录" -> {
+                    "已配对设备" -> {
                         ArrowPreference(title = "当前状态", summary = "暂无数据", onClick = { Toast.makeText(ctx, "暂无数据，请先登录并配对", Toast.LENGTH_SHORT).show() })
                         Text(
                             "登录并完成设备配对后，这里会显示对应记录。",
