@@ -273,6 +273,11 @@ class PairingManager(
             "权限",
             if (allowed) "允许「${permission.title}」" else "关闭「${permission.title}」",
         )
+        com.handemu.connect.history.ConnectionLog.add(
+            peerId,
+            com.handemu.connect.history.ConnectionLog.Kind.Grant,
+            if (allowed) "允许「${permission.title}」" else "关闭「${permission.title}」",
+        )
     }
 
     private fun grantsPayload(peerId: String): JSONArray =
@@ -1175,7 +1180,23 @@ class PairingManager(
         updated.forEach { (peerId, mode) ->
             if (previous[peerId] != mode) {
                 DLog.i(context, "link mode peer=$peerId ${previous[peerId]} -> $mode")
+                val name = _peers.value.firstOrNull { it.id == peerId }?.name.orEmpty()
+                val detail = if (previous[peerId] == null) {
+                    "建立连接 · ${mode.label}"
+                } else {
+                    "链路切换 ${previous[peerId]?.label} → ${mode.label}"
+                }
+                com.handemu.connect.history.ConnectionLog.add(
+                    peerId, name, com.handemu.connect.history.ConnectionLog.Kind.Connect, detail,
+                )
                 linkModeListeners.forEach { runCatching { it(peerId, mode) } }
+            }
+        }
+        // 掉线：上一轮有、这一轮没有的设备，记一条断开。
+        previous.forEach { (peerId, mode) ->
+            if (peerId !in updated) {
+                val name = _peers.value.firstOrNull { it.id == peerId }?.name.orEmpty()
+                com.handemu.connect.history.ConnectionLog.add(peerId, name, com.handemu.connect.history.ConnectionLog.Kind.Disconnect, "断开连接 · 原链路 ${mode.label}")
             }
         }
     }

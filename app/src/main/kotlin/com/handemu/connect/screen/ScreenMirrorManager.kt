@@ -168,6 +168,12 @@ class ScreenMirrorManager(
 
     fun openViewer(peerId: String, name: String) {
         if (viewer?.peerId == peerId && _state.value.error.isBlank()) return
+        com.handemu.connect.history.ConnectionLog.add(
+            peerId,
+            name,
+            com.handemu.connect.history.ConnectionLog.Kind.Screen,
+            "开始查看对方屏幕",
+        )
         stopViewer(notify = true, keepState = false)
         val id = UUID.randomUUID().toString()
         val gen = generation.incrementAndGet()
@@ -419,6 +425,13 @@ class ScreenMirrorManager(
 
     fun stopSharing() {
         val old = source
+        if (old != null) {
+            com.handemu.connect.history.ConnectionLog.add(
+                old.peerId,
+                com.handemu.connect.history.ConnectionLog.Kind.Screen,
+                "结束屏幕共享（本机发起停止）",
+            )
+        }
         if (old == null) {
             // 会话已经不在了但界面还认为在共享：把状态清干净，按钮不能点了没反应。
             _state.update { it.copy(sharingPeerId = "", sharingActive = false, sharingMessage = "已停止共享") }
@@ -540,6 +553,11 @@ class ScreenMirrorManager(
         val id = message.optString("id")
         val newSource = SourceSession(id, peerId, (System.nanoTime() and 0x7fffffff).toInt())
         source = newSource
+        com.handemu.connect.history.ConnectionLog.add(
+            peerId,
+            com.handemu.connect.history.ConnectionLog.Kind.Screen,
+            "对方开始查看本机屏幕",
+        )
         _state.update {
             it.copy(sharingPeerId = peerId, sharingActive = true, sharingMessage = "正在启动屏幕共享…")
         }

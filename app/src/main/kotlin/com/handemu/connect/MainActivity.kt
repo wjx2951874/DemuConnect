@@ -690,6 +690,8 @@ private fun DemuConnectApp(
                             },
                         )
                     }
+                } else if (detail == "互联记录") {
+                    com.handemu.connect.ui.ConnectionLogScreen(onBack = { detail = null })
                 } else if (detail == "同步设置") {
                     com.handemu.connect.ui.SyncAdvancedPage(
                         shizukuEnabled = shizukuEnabled,
@@ -1524,6 +1526,15 @@ private fun SettingsPage(
                     onClick = { onOpen("同步设置") },
                 )
             }
+        }
+
+        GroupTitle("记录")
+        Card(Modifier.fillMaxWidth()) {
+            ArrowPreference(
+                title = "互联记录",
+                summary = "谁在什么时候连过、传过什么，只存在本机",
+                onClick = { onOpen("互联记录") },
+            )
         }
 
         GroupTitle("权限")

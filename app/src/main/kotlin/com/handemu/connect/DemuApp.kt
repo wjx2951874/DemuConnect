@@ -80,6 +80,11 @@ class DemuApp : Application() {
         pairing = PairingManager(this) {
             account.state.value.accountId.ifBlank { "local" }
         }
+        // 互联记录：落本地文件，名字从当前配对表里取，取不到就显示设备名兜底。
+        com.handemu.connect.history.ConnectionLog.init(this)
+        com.handemu.connect.history.ConnectionLog.setNameResolver { peerId ->
+            pairing.peers.value.firstOrNull { it.id == peerId }?.name.orEmpty()
+        }
         // iroh 端点不在主线程起：它在主线程做 tokio 初始化和端点 bind，
         // 一旦内核出问题就是「点开即闪退」。放后台线程，失败也只影响 iroh 测试。
         com.handemu.connect.pairing.IrohLink.startAsync(this)

@@ -784,7 +784,22 @@ class FileTransferManager(
     }
 
     private fun updateState(id: String, block: (FileTransferState) -> FileTransferState) {
-        _transfers.update { list -> list.map { if (it.id == id) block(it) else it } }
+        _transfers.update { list ->
+            list.map { old ->
+                if (old.id != id) return@map old
+                val next = block(old)
+                // 只在「第一次变成完成」时记一条，重试/进度更新不重复写。
+                if (next.status == TransferStatus.Done && old.status != TransferStatus.Done) {
+                    val action = if (next.direction == TransferDirection.Send) "发送" else "接收"
+                    com.handemu.connect.history.ConnectionLog.add(
+                        next.peerId,
+                        com.handemu.connect.history.ConnectionLog.Kind.File,
+                        "$action「${next.name}」· ${com.handemu.connect.history.ConnectionLog.sizeLabel(next.totalBytes)}",
+                    )
+                }
+                next
+            }
+        }
     }
 
     private fun queryMeta(uri: Uri): Triple<String, Long, String> {
