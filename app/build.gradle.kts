@@ -74,7 +74,7 @@ android {
 
 dependencies {
     // 共享账户 UI：JitPack 独立仓库，改一处三工程跟随
-    implementation("com.github.wjx2951874:demu-account-ui:v1.0.0")
+    implementation("com.github.wjx2951874:demu-account-ui:v1.0.1")
     implementation(platform("androidx.compose:compose-bom:2025.06.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
