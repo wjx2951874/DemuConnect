@@ -131,6 +131,7 @@ fun PermissionPage(
         com.handemu.connect.privilege.SmsProbeResult(false, 0, 0, emptyList(), "未接入")
     },
     onRequestSmsPermission: () -> Unit = {},
+    onUnlockSms: suspend () -> String = { "" },
     onRequestShizuku: () -> Unit,
     onCheckRoot: () -> Unit,
     onSelfTest: () -> Unit,
@@ -151,6 +152,8 @@ fun PermissionPage(
     var probing by remember { mutableStateOf(false) }
     var probeText by remember { mutableStateOf("") }
     var probeDetail by remember { mutableStateOf("") }
+    var unlocking by remember { mutableStateOf(false) }
+    var unlockText by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
     // 用户切到系统设置里点完再回来，页面不会重建，所以轻量轮询一次状态。
@@ -306,6 +309,24 @@ fun PermissionPage(
                         color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                     )
                 }
+                ArrowPreference(
+                    title = "一键开验证码读取",
+                    summary = when {
+                        unlocking -> "执行中…"
+                        unlockText.isNotBlank() -> unlockText
+                        else -> "用 Root 直接置位 READ_RESTRICTED_MESSAGES（通知类短信）"
+                    },
+                    onClick = {
+                        if (unlocking) return@ArrowPreference
+                        unlocking = true
+                        unlockText = ""
+                        scope.launch {
+                            unlockText = runCatching { onUnlockSms() }
+                                .getOrElse { "执行失败：${it.message?.take(60)}" }
+                            unlocking = false
+                        }
+                    },
+                )
                 ArrowPreference(
                     title = "提权读取短信（探测）",
                     summary = when {

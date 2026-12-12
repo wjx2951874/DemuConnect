@@ -36,8 +36,15 @@ object SmsProbe {
     private val codePattern = Regex("(?<!\\d)(\\d{4,8})(?!\\d)")
     private val codeWords = listOf("验证码", "校验码", "动态码", "确认码", "激活码", "code", "OTP")
 
-    /** 系统短信库。root 身份可直接读文件，provider 的过滤逻辑管不到这里。 */
-    private const val SMS_DB = "/data/data/com.android.providers.telephony/databases/mmssms.db"
+    /**
+     * SMS 库的常见落点。Android 10 起 telephony provider 的库搬到 user_de（设备加密存储），
+     * 老路径 `/data/data/...` 在新系统上根本不存在，所以必须逐条试，再兜底 find。
+     */
+    private val dbCandidates = listOf(
+        "/data/user_de/0/com.android.providers.telephony/databases/mmssms.db",
+        "/data/data/com.android.providers.telephony/databases/mmssms.db",
+        "/data/user/0/com.android.providers.telephony/databases/mmssms.db",
+    )
 
     /** 复制失败的原因，仅在本次调用内用于提示，不缓存、不上报。 */
     @Volatile
@@ -130,20 +137,46 @@ object SmsProbe {
         val shm = File(dir, "probe_mmssms.db-shm")
         listOf(base, wal, shm).forEach { runCatching { if (it.exists()) it.delete() } }
 
-        val script = buildString {
-            append("cp -f $SMS_DB ${base.absolutePath}")
-            append("; [ -f $SMS_DB-wal ] && cp -f $SMS_DB-wal ${wal.absolutePath}")
-            append("; [ -f $SMS_DB-shm ] && cp -f $SMS_DB-shm ${shm.absolutePath}")
-            append("; chmod 666 ${base.absolutePath}")
-            append("; [ -f ${wal.absolutePath} ] && chmod 666 ${wal.absolutePath}")
-            append("; [ -f ${shm.absolutePath} ] && chmod 666 ${shm.absolutePath}")
-            append("; ls -l ${base.absolutePath}")
+        // 先定位：候选路径逐个试，都不在再用 find 兜底。路径写死过一次，教训。
+        val locate = privilege.exec(
+            "for p in ${dbCandidates.joinToString(" ")}; do [ -f \"\$p\" ] && echo \"FOUND \$p\"; done; " +
+                "find /data/user_de /data/data -maxdepth 5 -name 'mmssms.db' 2>/dev/null | head -5",
+            25_000,
+            preferRoot = true,
+        )
+        val sources = locate.output.lineSequence()
+            .map { it.removePrefix("FOUND ").trim() }
+            .filter { it.startsWith("/") && it.endsWith("mmssms.db") }
+            .distinct()
+            .toList()
+
+        var copiedOutput = ""
+        var copiedFrom = ""
+        for (src in sources) {
+            val script = buildString {
+                append("cp -f '$src' '${base.absolutePath}'")
+                append("; [ -f '$src-wal' ] && cp -f '$src-wal' '${wal.absolutePath}'")
+                append("; [ -f '$src-shm' ] && cp -f '$src-shm' '${shm.absolutePath}'")
+                append("; chmod 666 '${base.absolutePath}'")
+                append("; [ -f '${wal.absolutePath}' ] && chmod 666 '${wal.absolutePath}'")
+                append("; [ -f '${shm.absolutePath}' ] && chmod 666 '${shm.absolutePath}'")
+                append("; ls -l '${base.absolutePath}'")
+            }
+            val r = privilege.exec(script, 25_000, preferRoot = true)
+            copiedOutput = r.output.trim()
+            if (base.exists() && base.length() > 0L) {
+                copiedFrom = src
+                break
+            }
         }
-        val copied = privilege.exec(script, 25_000, preferRoot = true)
 
         try {
             if (!base.exists() || base.length() <= 0L) {
-                lastDirectError = copied.output.trim().replace("\n", " ").take(140)
+                lastDirectError = when {
+                    sources.isEmpty() ->
+                        "没找到 mmssms.db（root 可进 /data，但库里没有这个文件）"
+                    else -> copiedOutput.replace("\n", " ").take(120)
+                }
                 return null
             }
             val snapshot = runCatching { readSnapshot(base, limit) }.getOrElse {
@@ -152,10 +185,11 @@ object SmsProbe {
             } ?: return null
             val (all, inbox, rows) = snapshot
             val codes = rows.count { it.hasCode() }
+            val where = if (copiedFrom.contains("/user_de/")) "user_de" else "data"
             val message = if (codes > 0) {
-                "库内 $all 条、收件 $inbox 条；最近 ${rows.size} 条里 $codes 条像验证码"
+                "库内 $all 条、收件 $inbox 条（$where）；最近 ${rows.size} 条里 $codes 条像验证码"
             } else {
-                "库内 $all 条、收件 $inbox 条；最近 ${rows.size} 条里没有验证码类"
+                "库内 $all 条、收件 $inbox 条（$where）；最近 ${rows.size} 条里没有验证码类"
             }
             return SmsProbeResult(
                 ok = true,
@@ -247,13 +281,13 @@ object SmsProbe {
 
     /** 短信通路诊断：把界面里看不到的东西读出来，并标明每条命令是谁跑的。 */
     suspend fun diagnose(privilege: PrivilegeManager, pkg: String): String {
-        val dbDir = SMS_DB.substringBeforeLast('/')
         val cmds = listOf(
             "id",
-            "ls -ld $dbDir $dbDir/* 2>&1 | head -10",
-            "cmd appops get $pkg 2>&1 | grep -iE 'sms|notice|message' | head -20",
-            "cmd package list permissions 2>&1 | grep -iE 'sms|notice' | head -20",
-            "dumpsys package $pkg 2>&1 | grep -iE 'sms|notice' | head -20",
+            "find /data/user_de /data/data -maxdepth 5 -name 'mmssms.db' 2>/dev/null | head -5",
+            "for p in ${dbCandidates.joinToString(" ")}; do echo \"-- \$p\"; " +
+                "ls -l \"\$p\"* 2>/dev/null || echo '(无)'; done",
+            "cmd appops get $pkg 2>&1 | grep -iE 'sms|notice|message|restricted' | head -20",
+            "dumpsys package $pkg 2>&1 | grep -iE 'READ_SMS|RESTRICTED' | head -10",
         )
         val out = StringBuilder()
         for (cmd in cmds) {
@@ -264,6 +298,24 @@ object SmsProbe {
             out.append(body.take(700)).append("\n\n")
         }
         return out.toString().trim()
+    }
+
+    /**
+     * 一键开闸：直接授 READ_SMS，并把「通知类短信」对应的 appop 置 allow。
+     *
+     * HyperOS 把通知类短信做成了独立的 `READ_RESTRICTED_MESSAGES`，设置界面里翻不到，
+     * 但有 root 就能用 appops 直接置位，省得在系统设置里找入口。
+     */
+    suspend fun unlock(context: Context, privilege: PrivilegeManager): String {
+        val pkg = context.packageName
+        val cmd = "pm grant $pkg android.permission.READ_SMS; " +
+            "cmd appops set $pkg READ_SMS allow; " +
+            "cmd appops set $pkg READ_RESTRICTED_MESSAGES allow; " +
+            "cmd appops get $pkg 2>&1 | grep -iE 'read_sms|restricted' | head -4"
+        val r = privilege.exec(cmd, 20_000, preferRoot = true)
+        val tag = r.channel?.label ?: "无通道"
+        val body = r.output.trim().ifBlank { "(无输出)" }.replace("\n", "；")
+        return "[$tag] $body".take(300)
     }
 
     private fun SmsProbeRow.hasCode(): Boolean {

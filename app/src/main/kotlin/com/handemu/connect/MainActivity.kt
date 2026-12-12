@@ -717,6 +717,9 @@ private fun DemuConnectApp(
                         onRequestSmsPermission = {
                             smsPermission.launch(android.Manifest.permission.READ_SMS)
                         },
+                        onUnlockSms = {
+                            com.handemu.connect.privilege.SmsProbe.unlock(app, app.privilege)
+                        },
                         onRequestShizuku = {
                             val message = when (app.privilege.requestShizuku()) {
                                 ShizukuRequestResult.Authorized -> "Shizuku 已授权"
