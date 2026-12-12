@@ -45,7 +45,6 @@ fun SyncAdvancedPage(
     onShizukuEnabledChange: (Boolean) -> Unit,
     onRequestShizukuPermission: () -> Unit,
     notifyAppCount: Int,
-    smsCount: Int,
     messageState: MessageCenterState,
     onOpen: (String) -> Unit,
 ) {
@@ -89,17 +88,6 @@ fun SyncAdvancedPage(
             }
         }
 
-        SectionTitle("短信")
-        Card(Modifier.fillMaxWidth()) {
-            Column {
-                ArrowPreference(
-                    title = "已同步短信",
-                    summary = if (smsCount > 0) "$smsCount 条" else "暂无记录",
-                    onClick = { onOpen("短信同步") },
-                )
-            }
-        }
-
         SectionTitle("同步状态")
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
@@ -134,8 +122,6 @@ fun SyncAdvancedPage(
  */
 @Composable
 fun PermissionPage(
-    smsGranted: Boolean,
-    onRequestSmsPermission: () -> Unit,
     privilege: PrivilegeState,
     onRequestShizuku: () -> Unit,
     onCheckRoot: () -> Unit,
@@ -170,13 +156,8 @@ fun PermissionPage(
         Card(Modifier.fillMaxWidth()) {
             Column {
                 ArrowPreference(
-                    title = "短信权限",
-                    summary = if (smsGranted) "已授权 · 可读取收件箱" else "未授权 · 点击去授权",
-                    onClick = { if (smsGranted) onOpen("短信同步") else onRequestSmsPermission() },
-                )
-                ArrowPreference(
                     title = "系统通知读取",
-                    summary = if (nlEnabled) "已开启 · 通知按系统实际内容同步" else "未开启 · 短信、微信等通知进不了消息中心",
+                    summary = if (nlEnabled) "已开启 · 通知按系统实际内容同步" else "未开启 · 微信、短信等通知进不了消息中心",
                     onClick = {
                         runCatching {
                             ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))

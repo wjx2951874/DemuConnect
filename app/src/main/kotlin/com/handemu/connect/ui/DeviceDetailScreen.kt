@@ -76,7 +76,6 @@ fun DeviceDetailScreen(
     transfer: FileTransferState?,
     onRequestInfo: () -> Unit,
     onSendFile: (Uri) -> Unit,
-    onOpenSms: () -> Unit,
     onOpenScreen: () -> Unit,
     onOpenSystemControl: () -> Unit,
     onOpenMore: () -> Unit,
@@ -98,7 +97,6 @@ fun DeviceDetailScreen(
     val canMirror = connected && peerGrants.contains(PeerPermission.Mirror)
     val canSystem = connected && peerGrants.contains(PeerPermission.SystemControl)
     val canFiles = connected && peerGrants.contains(PeerPermission.Files)
-    val canSms = connected && peerGrants.contains(PeerPermission.Messages)
     fun denied(what: String) {
         Toast.makeText(context, "对方未允许${what}", Toast.LENGTH_SHORT).show()
     }
@@ -212,9 +210,6 @@ fun DeviceDetailScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             GhostAction("发送文件", Icons.Filled.Send, canFiles, Modifier.weight(1f)) {
                 if (canFiles) picker.launch(arrayOf("*/*")) else denied("接收文件")
-            }
-            GhostAction("查看短信", Icons.Filled.Email, canSms, Modifier.weight(1f)) {
-                if (canSms) onOpenSms() else denied("短信同步")
             }
             GhostAction("更多", Icons.Filled.MoreHoriz, connected, Modifier.weight(1f)) {
                 onOpenMore()

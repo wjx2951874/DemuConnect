@@ -75,8 +75,8 @@ data class MessageCenterState(
     val error: String = "",
     /** 本机令牌被云端判废（改过密码/重置过密码），账户本身正常，重新登录即可。 */
     val authStale: Boolean = false,
-    /** 自检用：最后一次采集到短信/通知的时间，以及最后一次成功上传的时间。 */
-    val lastSmsAt: Long = 0,
+    /** 自检用：最后一次采集到通知的时间，以及最后一次成功上传的时间。 */
+    val lastNotifyAt: Long = 0,
     val lastNotificationAt: Long = 0,
     val lastUploadAt: Long = 0,
 )
@@ -137,7 +137,6 @@ class MessageCenter(
         requestSync()
     }
 
-    /** 短信广播直接进来的入口：自己算稳定 id，和短信库对账那条走同一份去重。 */
     /**
      * 发图片：先在本地压一张长边 1280、≤60KB 的缩略图随消息走账户通道（几十毫秒就到另一端），
      * 原图由 FileTransferManager 走 P2P 慢慢补，对方点开永远是清晰的那张。
@@ -207,23 +206,6 @@ class MessageCenter(
         scaled.recycle()
         bytes?.let { android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) }
     }.getOrNull()
-
-    fun publishSmsDirect(address: String, body: String, occurredAt: Long) {
-        val stable = Integer.toHexString("$address|$body|${occurredAt / 60_000}".hashCode())
-        publishSms(stable, address, body, occurredAt)
-    }
-
-    fun publishSms(stableId: String, address: String, body: String, occurredAt: Long) {
-        if (body.isBlank()) return
-        _state.value = _state.value.copy(lastSmsAt = System.currentTimeMillis())
-        enqueue(
-            stableEventId("sms:$stableId"), occurredAt,
-            JSONObject().put("type", FlowKind.SMS.name)
-                .put("address", address.take(80))
-                .put("body", body.take(32_000)),
-        )
-        requestSync()
-    }
 
     fun publishNotification(
         notificationKey: String,

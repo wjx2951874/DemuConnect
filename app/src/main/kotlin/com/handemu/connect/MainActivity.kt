@@ -97,8 +97,6 @@ import com.handemu.connect.account.DemuAccountState
 import com.handemu.connect.pairing.PairedPeer
 import com.handemu.connect.transfer.FileTransferState
 import com.handemu.connect.transfer.IncomingFileOffer
-import com.handemu.connect.sync.SyncedCode
-import com.handemu.connect.sync.SyncedSms
 import com.handemu.connect.pairing.PairingManager
 import com.handemu.connect.pairing.PeerPermission
 import com.handemu.connect.privilege.PrivilegeChannel
@@ -349,13 +347,6 @@ private fun DemuConnectApp(
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted -> DLog.i(context, "notification permission granted=$granted") }
-    var smsGranted by remember { mutableStateOf(app.smsSync.hasPermission()) }
-    val smsPermission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) { result ->
-        smsGranted = result[Manifest.permission.READ_SMS] == true
-        if (smsGranted) app.smsSync.refresh()
-    }
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
@@ -387,9 +378,6 @@ private fun DemuConnectApp(
     val diagnostics by pairing.diagnostics.collectAsState()
     val fileTransfers by app.transfers.transfers.collectAsState()
     val incomingFile by app.transfers.incoming.collectAsState()
-    val smsMessages by app.smsSync.messages.collectAsState()
-    val smsCodes by app.smsSync.codes.collectAsState()
-    val smsEnabled by app.smsSync.enabled.collectAsState()
     val flowMessages by app.messageCenter.messages.collectAsState()
     // 通知流转的两个独立开关：上报（本机→对方）和提醒（对方→本机通知栏）。
     var notifyForward by remember {
@@ -414,9 +402,6 @@ private fun DemuConnectApp(
             // 看起来就像“什么都没做却一直提示连接被关闭”。
             app.screen.clearSharingMessage()
         }
-    }
-    LaunchedEffect(Unit) {
-        if (app.smsSync.hasPermission()) app.smsSync.refresh()
     }
     // Android 10 起后台读剪贴板受限，监听放在前台 Activity 的组合生命周期里。
     DisposableEffect(Unit) {
@@ -605,7 +590,6 @@ private fun DemuConnectApp(
                         transfers = fileTransfers,
                         onAdd = { detail = "添加设备" },
                         onOpenDetail = { peer -> detailOrigin = "已配对设备"; detail = "设备详情:${peer.id}" },
-                        onOpenSms = { detail = "短信同步" },
                         onSendFile = { peer, uri -> app.transfers.sendFile(peer.id, uri) },
                         onOpenScreen = { peer -> detail = SCREEN_PREFIX + peer.id },
                         onPlanned = { name ->
@@ -657,7 +641,6 @@ private fun DemuConnectApp(
                             transfer = fileTransfers.lastOrNull { it.peerId == peer.id },
                             onRequestInfo = { pairing.requestDeviceInfo(peer.id) },
                             onSendFile = { uri -> app.transfers.sendFile(peer.id, uri) },
-                            onOpenSms = { detail = "短信同步" },
                             onOpenScreen = { detail = SCREEN_PREFIX + peer.id },
                             onOpenReceived = { path -> app.transfers.openSaved(path) },
                             onOpenDiagnostics = { detail = "诊断" },
@@ -709,16 +692,11 @@ private fun DemuConnectApp(
                         onShizukuEnabledChange = { app.clipboardSync.setShizukuEnabled(it) },
                         onRequestShizukuPermission = { app.clipboardSync.requestShizukuPermission() },
                         notifyAppCount = notifyAppList.size,
-                        smsCount = smsMessages.size,
                         messageState = messageState,
                         onOpen = { detail = it },
                     )
                 } else if (detail == "权限与提权") {
                     com.handemu.connect.ui.PermissionPage(
-                        smsGranted = smsGranted,
-                        onRequestSmsPermission = {
-                            smsPermission.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS))
-                        },
                         privilege = privilegeState,
                         onRequestShizuku = {
                             val message = when (app.privilege.requestShizuku()) {
@@ -740,14 +718,6 @@ private fun DemuConnectApp(
                     SecondaryPage(
                         title = detail!!,
                         onBack = { detail = null },
-                        smsMessages = smsMessages,
-                        smsCodes = smsCodes,
-                        smsEnabled = smsEnabled,
-                        smsGranted = smsGranted,
-                        onRequestSmsPermission = {
-                            smsPermission.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS))
-                        },
-                        onRefreshSms = { app.smsSync.refresh() },
                         notifyApps = notifyAppList,
                         onToggleNotifyApp = { pkg, enabled -> app.notifyApps.setEnabled(pkg, enabled) },
                         onSetAllNotifyApps = { enabled -> app.notifyApps.setAll(enabled) },
@@ -804,7 +774,6 @@ private fun DemuConnectApp(
                         transfers = fileTransfers,
                         onAdd = { detail = "添加设备" },
                         onOpenDetail = { peer -> detailOrigin = null; detail = "设备详情:${peer.id}" },
-                        onOpenSms = { detail = "短信同步" },
                         onSendFile = { peer, uri -> app.transfers.sendFile(peer.id, uri) },
                         onOpenReceived = { path -> app.transfers.openSaved(path) },
                         onOpenScreen = { peer -> detail = SCREEN_PREFIX + peer.id },
@@ -822,8 +791,6 @@ private fun DemuConnectApp(
                         themeMode = themeMode,
                         onThemeModeChange = onThemeModeChange,
                         accountState = accountState,
-                        smsEnabled = smsEnabled,
-                        onSmsEnabledChange = { app.smsSync.setEnabled(it); if (it) app.smsSync.refresh() },
                         clipboardEnabled = clipboardEnabled,
                         onClipboardEnabledChange = { app.clipboardSync.setEnabled(it) },
                         notifyForwardEnabled = notifyForward,
@@ -842,7 +809,6 @@ private fun DemuConnectApp(
                                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                             }
                         },
-                        smsGranted = smsGranted,
                         privilege = privilegeState,
                         onOpen = { detail = it },
                     )
@@ -1068,7 +1034,6 @@ private fun formatSize(bytes: Long): String = when {
 private fun HomePage(
     accountState: DemuAccountState,
     peerCount: Int,
-    smsMessages: List<SyncedSms>,
     onOpen: (String) -> Unit,
 ) {
     Column(
@@ -1077,9 +1042,7 @@ private fun HomePage(
     ) {
         Spacer(Modifier.height(4.dp))
         StatusCard(accountState, peerCount, onClick = { onOpen("账户登录") })
-        QuickActions(smsMessages.size, onOpen)
-        SectionTitle("最近转发")
-        RecentForwarding(smsMessages, onOpen)
+        QuickActions(onOpen)
         Spacer(Modifier.height(8.dp))
     }
 }
@@ -1136,16 +1099,10 @@ private fun PathChip(text: String) {
 }
 
 @Composable
-private fun QuickActions(smsCount: Int, onOpen: (String) -> Unit) {
+private fun QuickActions(onOpen: (String) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         QuickAction("添加设备", "局域网配对", Icons.Filled.Add, Modifier.weight(1f), onClick = { onOpen("添加设备") })
-        QuickAction(
-            "短信同步",
-            if (smsCount > 0) "$smsCount 条已同步" else "连接后自动同步",
-            Icons.Filled.Smartphone,
-            Modifier.weight(1f),
-            onClick = { onOpen("短信同步") },
-        )
+        QuickAction("消息", "通知流转", Icons.Filled.Home, Modifier.weight(1f), onClick = { onOpen("消息") })
         QuickAction("文件传输", "连接后可用", Icons.Filled.Devices, Modifier.weight(1f), onClick = { onOpen("文件传输") })
     }
 }
@@ -1175,137 +1132,11 @@ private fun QuickAction(
 }
 
 @Composable
-private fun RecentForwarding(smsMessages: List<SyncedSms>, onOpen: (String) -> Unit) {
-    Card(Modifier.fillMaxWidth().clickable { onOpen("短信同步") }) {
-        Column(Modifier.padding(vertical = 4.dp)) {
-            if (smsMessages.isEmpty()) {
-                EmptyRow("暂无同步记录", "连接设备并授权短信后，这里显示最近消息")
-            } else {
-                smsMessages.take(3).forEach { sms ->
-                    RecentRow(
-                        from = sms.sourceName.ifBlank { sms.address },
-                        content = sms.body.replace("\n", " "),
-                        target = sms.address,
-                        status = "已同步",
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun EmptyRow(title: String, subtitle: String) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp)) {
         Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
         Text(subtitle, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f))
-    }
-}
-
-@Composable
-private fun CodeRow(item: SyncedCode) {
-    val ctx = LocalContext.current
-    Column(
-        Modifier.fillMaxWidth()
-            .clickable {
-                runCatching {
-                    val clipboard = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Demu 验证码", item.code))
-                    Toast.makeText(ctx, "验证码已复制", Toast.LENGTH_SHORT).show()
-                }
-            }
-            .padding(horizontal = 16.dp, vertical = 10.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                item.code,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                item.sourceName.ifBlank { "本机验证码" },
-                fontSize = 11.sp,
-                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
-            )
-        }
-        Spacer(Modifier.height(3.dp))
-        Text(
-            item.source,
-            fontSize = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
-        )
-        Spacer(Modifier.height(3.dp))
-        Text(
-            java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(java.util.Date(item.date)),
-            fontSize = 11.sp,
-            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.40f),
-        )
-    }
-}
-
-@Composable
-private fun SmsRow(sms: SyncedSms) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                sms.address,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                sms.sourceName.ifBlank { "本机" },
-                fontSize = 11.sp,
-                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
-            )
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(sms.body, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(java.util.Date(sms.date)),
-            fontSize = 11.sp,
-            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.40f),
-        )
-    }
-}
-
-@Composable
-private fun RecentRow(from: String, content: String, target: String, status: String) {
-    Row(
-        Modifier.fillMaxWidth().clickable { }.padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(from, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    content,
-                    fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.height(3.dp))
-            Text(
-                "→ $target",
-                fontSize = 11.sp,
-                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
-            )
-        }
-        Text(
-            status,
-            fontSize = 11.sp,
-            color = if (status == "已送达") Color(0xFF34C759) else Color(0xFFFF9F0A),
-        )
     }
 }
 
@@ -1323,7 +1154,6 @@ private fun DevicesPage(
     transfers: List<FileTransferState>,
     onAdd: () -> Unit,
     onOpenDetail: (com.handemu.connect.pairing.PairedPeer) -> Unit,
-    onOpenSms: (com.handemu.connect.pairing.PairedPeer) -> Unit,
     onSendFile: (com.handemu.connect.pairing.PairedPeer, android.net.Uri) -> Unit,
     onOpenReceived: (String) -> Unit,
     onPlanned: (String) -> Unit,
@@ -1345,7 +1175,6 @@ private fun DevicesPage(
         transfers = transfers,
         onAdd = onAdd,
         onOpenDetail = onOpenDetail,
-        onOpenSms = onOpenSms,
         onSendFile = onSendFile,
         onOpenScreen = onOpenScreen,
         onPlanned = onPlanned,
@@ -1376,15 +1205,12 @@ private fun SettingsPage(
     themeMode: String,
     onThemeModeChange: (String) -> Unit,
     accountState: DemuAccountState,
-    smsEnabled: Boolean,
-    onSmsEnabledChange: (Boolean) -> Unit,
     clipboardEnabled: Boolean,
     onClipboardEnabledChange: (Boolean) -> Unit,
     notifyForwardEnabled: Boolean,
     onNotifyForwardChange: (Boolean) -> Unit,
     notifyBannerEnabled: Boolean,
     onNotifyBannerChange: (Boolean) -> Unit,
-    smsGranted: Boolean,
     privilege: PrivilegeState,
     onOpen: (String) -> Unit,
 ) {
@@ -1431,9 +1257,9 @@ private fun SettingsPage(
     }
 
     // 权限那一行必须自己说清缺什么，否则用户得点进去才发现哪项没点。
-    val permissionSummary = remember(smsGranted, nlEnabled, notificationsOn, ignoringBattery, privilege) {
+    val permissionSummary = remember(nlEnabled, notificationsOn, ignoringBattery, privilege) {
         val missing = buildList {
-            if (!smsGranted) add("短信")
+
             if (!nlEnabled) add("通知读取")
             if (!notificationsOn) add("通知")
             if (!ignoringBattery) add("电池白名单")
@@ -1512,12 +1338,6 @@ private fun SettingsPage(
                     onCheckedChange = onClipboardEnabledChange,
                 )
                 SwitchPreference(
-                    title = "短信同步",
-                    summary = "收到短信后本机入库，并对账补传到同账户设备",
-                    checked = smsEnabled,
-                    onCheckedChange = onSmsEnabledChange,
-                )
-                SwitchPreference(
                     title = "通知流转",
                     summary = "把本机的应用通知加密发给同账户设备；关掉后对方收不到新通知",
                     checked = notifyForwardEnabled,
@@ -1531,7 +1351,7 @@ private fun SettingsPage(
                 )
                 ArrowPreference(
                     title = "同步与自检",
-                    summary = "后台剪贴板、应用白名单、已同步短信、同步状态",
+                    summary = "后台剪贴板、应用白名单、同步状态",
                     onClick = { onOpen("同步设置") },
                 )
             }
@@ -1825,20 +1645,11 @@ private const val DEVICE_DETAIL_PREFIX = "设备详情:"
 private fun SecondaryPage(
     title: String,
     onBack: () -> Unit,
-    smsMessages: List<SyncedSms>,
-    smsCodes: List<SyncedCode>,
-    smsEnabled: Boolean,
-    smsGranted: Boolean,
-    onRequestSmsPermission: () -> Unit,
-    onRefreshSms: () -> Unit,
     notifyApps: List<com.handemu.connect.messages.NotifyApp> = emptyList(),
     onToggleNotifyApp: (String, Boolean) -> Unit = { _, _ -> },
     onSetAllNotifyApps: (Boolean) -> Unit = {},
 ) {
     val ctx = LocalContext.current
-    LaunchedEffect(title, smsGranted) {
-        if (title == "短信同步" && !smsGranted) onRequestSmsPermission()
-    }
     Column(
         Modifier
             .fillMaxSize()
@@ -1850,47 +1661,6 @@ private fun SecondaryPage(
         Card(Modifier.fillMaxWidth()) {
             Column {
                 when (title) {
-                    "短信同步" -> {
-                        if (smsCodes.isNotEmpty()) {
-                            Text(
-                                "最近验证码",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 4.dp),
-                            )
-                            smsCodes.take(5).forEach { CodeRow(it) }
-                        }
-                        if (!smsGranted) {
-                            Text(
-                                "需要短信读取权限，才能把本机收件箱同步到已配对设备。",
-                                fontSize = 13.sp,
-                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
-                                modifier = Modifier.padding(16.dp),
-                            )
-                            Button(
-                                onClick = onRequestSmsPermission,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                            ) { Text("授权短信权限") }
-                            Spacer(Modifier.height(14.dp))
-                        } else {
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    if (smsMessages.isEmpty()) "暂无短信记录" else "已同步 ${smsMessages.size} 条",
-                                    fontSize = 13.sp,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(text = "刷新", onClick = onRefreshSms)
-                            }
-                            if (smsMessages.isEmpty()) {
-                                EmptyRow("还没有短信", if (smsEnabled) "连接设备后会自动同步最近短信" else "先打开短信同步总开关")
-                            } else {
-                                smsMessages.take(100).forEach { SmsRow(it) }
-                            }
-                        }
-                    }
                     "通知流转应用" -> {
                         if (notifyApps.isEmpty()) {
                             EmptyRow("还没有应用发过通知", "收到通知后应用会自动出现在这里，再逐个开关")
@@ -1928,9 +1698,6 @@ private fun SecondaryPage(
                         )
                     }
                     "权限" -> {
-                        ArrowPreference(title = "短信权限", summary = "未授权", onClick = {
-                            Toast.makeText(ctx, "请在系统设置中授予短信权限", Toast.LENGTH_SHORT).show()
-                        })
                         ArrowPreference(title = "通知权限", summary = "未授权", onClick = {
                             Toast.makeText(ctx, "请在系统设置中授予通知权限", Toast.LENGTH_SHORT).show()
                         })

@@ -18,7 +18,7 @@ enum class PeerPermission(
     val dependsOn: PeerPermission? = null,
 ) {
     Clipboard("clipboard", "剪贴板同步", "对方复制的内容会写入本机剪贴板", true),
-    Messages("messages", "短信同步", "对方可以读取本机的短信与验证码", true),
+    Messages("messages", "消息", "对方可以读取本机的消息与验证码", true),
     Files("files", "文件接收", "对方可以把文件传到本机", true),
     Mirror("mirror", "屏幕共享", "对方可以查看本机屏幕画面", true),
     // 不让他看，却允许他控制是没有意义的：控制必须先能看。

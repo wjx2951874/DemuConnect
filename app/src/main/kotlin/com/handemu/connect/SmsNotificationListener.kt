@@ -4,9 +4,13 @@ import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 
-/** 手环式通知采集：读取系统实际提供的通知内容，不绕过应用的隐藏正文设置。 */
+/**
+ * 通知采集：读取系统实际提供的通知内容，不绕过应用的隐藏正文设置。
+ * 只做通知转发，不读短信、不申请短信权限；短信 App 的通知和其它通知同等对待。
+ */
 class SmsNotificationListener : NotificationListenerService() {
-    private val smsPackages = setOf(
+    /** 短信、信息类应用：只用于识别「这是消息而不是状态」，不读取短信数据库。 */
+    private val KNOWN_SMS_PACKAGES = setOf(
         "com.android.mms", "com.miui.smsextra", "com.google.android.apps.messaging",
         "com.samsung.android.messaging",
     )
@@ -89,25 +93,23 @@ class SmsNotificationListener : NotificationListenerService() {
         }
         if (text.isBlank() && title.isBlank()) return
         val app = applicationContext as? DemuApp ?: return
-        // 只有短信应用的通知才进短信通道。以前只要正文带“验证码”就抢走，
-        // 结果微信、支付宝、淘宝的验证码通知全被吞进「短信」页签，通知流里看不到。
-        val looksLikeSms = current.packageName in smsPackages || title == "短信" || title == "信息"
-        if (looksLikeSms) {
-            val address = title.ifBlank { "短信" }
-            app.smsSync.onSmsReceived(address, text.ifBlank { title }, current.postTime)
-            val combined = "$title $text"
-            val code = Regex("(?<!\\d)(\\d{4,8})(?!\\d)").find(combined)?.groupValues?.get(1)
-            if (code != null) app.smsSync.onVerificationCode(address, text.ifBlank { title }, code, current.postTime)
-            return
-        }
+        // 短信不再单独走「短信通道」：本应用不读取短信、不申请短信权限，
+        // 短信 App 的通知和其它通知一样走下面的通知流转。
         val appName = runCatching {
             packageManager.getApplicationLabel(
                 packageManager.getApplicationInfo(current.packageName, 0),
             ).toString()
         }.getOrDefault(current.packageName)
-        // 只有标题没有正文的通知不流转：多半是「正在运行」「已连接」这类状态提示，
-        // 对方收到也没法据此做任何事，只会把通知栏刷满。
-        if (text.isBlank()) return
+        // 只有标题没有正文的通知，多半是「正在运行」「已连接」这类状态提示，不流转。
+        // 但短信类通知在部分系统上正文不对通知监听开放，正文为空却有标题，
+        // 这类必须放过：否则验证码短信永远到不了对方，看起来像被系统拦了。
+        val looksLikeMessaging = current.packageName in KNOWN_SMS_PACKAGES ||
+            title.contains("短信") || title.contains("信息") || title.contains("Messages")
+        val body = when {
+            text.isNotBlank() -> text
+            looksLikeMessaging && title.isNotBlank() -> "（正文未向通知监听开放，请在手机查看）"
+            else -> return
+        }
         // 通知流转总开关：关掉后本机通知不再上报给同账户设备，短信通道不受影响。
         if (!com.handemu.connect.messages.FlowNotifier.forwardEnabled(applicationContext)) return
         // 先登记再判断开关：被用户关掉的应用也要留在列表里，否则关一次就再也找不回来了。
@@ -124,7 +126,7 @@ class SmsNotificationListener : NotificationListenerService() {
             packageName = current.packageName,
             appName = appName,
             title = title.ifBlank { appName },
-            text = text,
+            text = body,
             occurredAt = current.postTime,
             icon = com.handemu.connect.messages.AppIcons.transferable(applicationContext, current.packageName),
         )

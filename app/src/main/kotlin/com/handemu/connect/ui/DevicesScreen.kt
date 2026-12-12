@@ -67,7 +67,6 @@ fun DevicesScreen(
     transfers: List<FileTransferState>,
     onAdd: () -> Unit,
     onOpenDetail: (PairedPeer) -> Unit,
-    onOpenSms: (PairedPeer) -> Unit,
     onSendFile: (PairedPeer, Uri) -> Unit,
     onOpenScreen: (PairedPeer) -> Unit,
     onPlanned: (String) -> Unit,
@@ -179,7 +178,6 @@ fun DevicesScreen(
                         pickFor = peer
                         picker.launch(arrayOf("*/*"))
                     },
-                    onSms = { onOpenSms(peer) },
                     onScreen = { onOpenScreen(peer) },
                 )
                 Spacer(Modifier.height(10.dp))
@@ -253,7 +251,6 @@ private fun DeviceCard(
     transfer: FileTransferState?,
     onOpen: () -> Unit,
     onSendFile: () -> Unit,
-    onSms: () -> Unit,
     onScreen: () -> Unit,
 ) {
     Card(Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
@@ -339,7 +336,6 @@ private fun DeviceCard(
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ActionChip("发送文件", Icons.Filled.Send, enabled = online, onClick = onSendFile)
-                ActionChip("查看短信", Icons.Filled.Email, enabled = online, onClick = onSms)
                 ActionChip("屏幕控制", Icons.Filled.Smartphone, enabled = online, onClick = onScreen)
             }
         }

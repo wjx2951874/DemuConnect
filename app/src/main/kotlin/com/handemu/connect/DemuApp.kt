@@ -8,7 +8,6 @@ import com.handemu.connect.privilege.PrivilegeManager
 import com.handemu.connect.screen.ScreenMirrorManager
 import com.handemu.connect.transfer.FileTransferManager
 import com.handemu.connect.sync.ClipboardSyncManager
-import com.handemu.connect.sync.SmsSyncManager
 import com.handemu.connect.system.SystemControlManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,7 +29,6 @@ class DemuApp : Application() {
         private set
     lateinit var clipboardSync: ClipboardSyncManager
         private set
-    lateinit var smsSync: SmsSyncManager
         private set
     lateinit var messageCenter: com.handemu.connect.messages.MessageCenter
         private set
@@ -97,8 +95,6 @@ class DemuApp : Application() {
         messageCenter.onClipboard = { text, eventId ->
             clipboardSync.applyRemoteClipboard(text, eventId)
         }
-        smsSync = SmsSyncManager(this, pairing, messageCenter::publishSms)
-        smsSync.start()
         privilege = PrivilegeManager(this)
         screen = ScreenMirrorManager(this, pairing, privilege)
         system = SystemControlManager(this, pairing, privilege)

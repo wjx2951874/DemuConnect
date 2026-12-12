@@ -40,7 +40,7 @@ object PermissionWizard {
             Item(
                 id = "notification_listener",
                 title = "通知使用权",
-                desc = "读取通知内容后转发到另一台设备，短信、来电、App 通知都靠它",
+                desc = "读取通知内容后转发到另一台设备，短信、微信、来电等通知都靠它",
                 manualHint = "手动：设置 → 通知与控制中心 → 通知使用权 → 打开「Demu 互联」",
                 command = "cmd notification allow_listener $pkg/.SmsNotificationListener",
                 disableCommand = "cmd notification disallow_listener $pkg/.SmsNotificationListener",
