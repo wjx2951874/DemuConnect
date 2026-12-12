@@ -163,6 +163,8 @@ class WebConsole(
     fun stop() {
         stopped = true
         retryJob?.cancel()
+        flowPump?.cancel()
+        flowPump = null
         sessionActive = false
         runCatching { socket?.close(1000, "bye") }
         socket = null
@@ -227,7 +229,7 @@ class WebConsole(
                 if (socket !== webSocket) return
                 val type = runCatching { JSONObject(text).optString("t") }.getOrDefault("")
                 when (type) {
-                    "ready" -> beginSession()
+                    "ready" -> { pushFlows(); pushConnLog(); beginSession(); startFlowPump() }
                     "sig" -> onSignal(JSONObject(text))
                     "frames" -> lastAck = System.currentTimeMillis()
                     "browser-log" -> trace("网页: " + JSONObject(text).optString("msg"))
@@ -521,6 +523,77 @@ class WebConsole(
     private fun trace(step: String) {
         DLog.i(context, "web trace: $step")
         sendJson(JSONObject().put("t", "log").put("msg", step))
+    }
+
+    /* ================= 消息 / 互联记录 推给网页 =================
+     * 网页和手机共用一套账号，但消息正文只在本机解密，所以由手机推过去：
+     * 浏览器一连上先整批 200 条，之后按 id 只推新增。
+     */
+
+    private var flowPump: Job? = null
+    private val sentFlows = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    private fun demuApp(): com.handemu.connect.DemuApp? =
+        context.applicationContext as? com.handemu.connect.DemuApp
+
+    private fun flowJson(m: com.handemu.connect.messages.FlowMessage): JSONObject = JSONObject()
+        .put("id", m.id)
+        .put("kind", m.kind.name)
+        .put("title", m.title)
+        .put("body", m.body)
+        .put("address", m.address)
+        .put("pkg", m.appPackage)
+        .put("at", m.occurredAt)
+        .put("own", m.own)
+        .put("src", m.sourceName)
+
+    private fun pushFlows() {
+        val app = demuApp() ?: return
+        val arr = org.json.JSONArray()
+        app.messageCenter.messages.value.takeLast(200).forEach { m ->
+            sentFlows.add(m.id)
+            arr.put(flowJson(m))
+        }
+        sendJson(JSONObject().put("t", "flows").put("items", arr).put("reset", true))
+    }
+
+    private fun pushConnLog() {
+        val arr = org.json.JSONArray()
+        com.handemu.connect.history.ConnectionLog.all().takeLast(300).forEach { e ->
+            arr.put(
+                JSONObject()
+                    .put("at", e.at)
+                    .put("peer", e.peerId)
+                    .put("name", e.peerName)
+                    .put("kind", e.kind.name)
+                    .put("detail", e.detail),
+            )
+        }
+        sendJson(JSONObject().put("t", "connlog").put("items", arr))
+    }
+
+    private fun startFlowPump() {
+        if (flowPump?.isActive == true) return
+        val app = demuApp() ?: return
+        flowPump = scope.launch {
+            app.messageCenter.messages.collect { list ->
+                val fresh = list.filter { it.id !in sentFlows }
+                if (fresh.isEmpty()) return@collect
+                val arr = org.json.JSONArray()
+                fresh.forEach { m ->
+                    sentFlows.add(m.id)
+                    arr.put(flowJson(m))
+                }
+                sendJson(JSONObject().put("t", "flows").put("items", arr))
+            }
+        }
+        scope.launch {
+            while (isActive) {
+                delay(30_000)
+                if (socket == null) continue
+                pushConnLog()
+            }
+        }
     }
 
     // ---------------------------------------------------------------- 收包
