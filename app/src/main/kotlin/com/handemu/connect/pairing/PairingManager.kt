@@ -756,8 +756,10 @@ class PairingManager(
                     }
                 }
 
-                // 第三级：iroh。QUIC 走 UDP，能打洞就是真点对点；打不通时 iroh 自带 relay 兜底。
-                // 只在「确实打洞成功」时用：如果它也只能走 relay，自建 TCP 中继更省一层。
+                // 第三级：iroh。QUIC 走 UDP，能打洞就是真点对点；打不通时落到 iroh relay，
+                // 而那个 relay 也是我们自己的机器（122.51.16.195:21180），和 TCP 中继同一台。
+                // 既然是同一台服务器，就没有「绕远」的问题：QUIC 多流、无队头阻塞，比 TCP 拼接更好，
+                // 所以 relay 也能用，不必非要打洞成功。
                 if (peer.node.isBlank()) {
                     trace(peer.id, "iroh", "跳过", "对方没有 iroh node id")
                 } else if (!IrohLink.isReady()) {
@@ -765,7 +767,7 @@ class PairingManager(
                 } else {
                     val began = System.currentTimeMillis()
                     val path = runCatching { IrohLink.probe(context, peer.node, 8_000) }.getOrNull()
-                    if (path != null && path.startsWith("direct")) {
+                    if (path != null) {
                         val socket = runCatching { IrohLink.dialSocket(peer.node) }.getOrNull()
                         val stored = runCatching {
                             store.load().firstOrNull { it.id == peer.id }
