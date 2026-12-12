@@ -575,9 +575,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.transfersPage(state: 
 private fun DropZoneCard(state: AppUiState) {
     val target = state.engine.peers.firstOrNull { it.online && it.id == state.selectedPeerId }
         ?: state.engine.peers.firstOrNull { it.online }
-    Card(insideMargin = PaddingValues(28.dp), modifier = Modifier.clickable {
-        state.sendFiles(state.pickFiles())
-    }) {
+    Card(insideMargin = PaddingValues(28.dp)) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -589,7 +587,7 @@ private fun DropZoneCard(state: AppUiState) {
                 tint = MiuixTheme.colorScheme.primary,
             )
             Spacer(Modifier.height(10.dp))
-            Text("把文件拖到这里，或点一下选文件", style = MiuixTheme.textStyles.title4)
+            Text("把文件或文件夹拖到这里", style = MiuixTheme.textStyles.title4)
             Spacer(Modifier.height(4.dp))
             Text(
                 if (target != null) "发给 ${target.name} · 局域网/打洞直连，不经过服务器"
@@ -597,6 +595,17 @@ private fun DropZoneCard(state: AppUiState) {
                 style = MiuixTheme.textStyles.footnote2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TextButton(
+                    text = "选文件",
+                    onClick = { state.sendFiles(state.pickFiles()) },
+                )
+                TextButton(
+                    text = "选文件夹",
+                    onClick = { state.pickFolder()?.let { dir -> state.sendFiles(listOf(dir)) } },
+                )
+            }
         }
     }
 }
@@ -654,22 +663,38 @@ private fun TransferRow(item: LocalTransfer, state: AppUiState) {
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
+                    item.status == LocalTransfer.Status.PAUSED -> Text(
+                        "已暂停",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
                 }
             }
-            if (running || item.status == LocalTransfer.Status.WAITING) {
+            if (running || item.status == LocalTransfer.Status.WAITING || item.status == LocalTransfer.Status.PAUSED) {
                 Spacer(Modifier.height(10.dp))
                 ProgressBar(item.progress)
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "来自 ${item.peerName.ifBlank { "未知设备" }} · ${clock(item.startedAt)}",
+                    buildString {
+                        append("来自 ${item.peerName.ifBlank { "未知设备" }} · ${clock(item.startedAt)}")
+                        item.folder?.let { append(" · 文件夹 $it") }
+                    },
                     style = MiuixTheme.textStyles.footnote2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     modifier = Modifier.weight(1f),
                 )
-                if (running || item.status == LocalTransfer.Status.WAITING) {
+                if ((running || item.status == LocalTransfer.Status.WAITING) &&
+                    item.direction == LocalTransfer.Direction.SEND
+                ) {
+                    TextButton(text = "暂停", onClick = { state.engine.files.pause(item.id) })
+                }
+                if (running || item.status == LocalTransfer.Status.WAITING || item.status == LocalTransfer.Status.PAUSED) {
                     TextButton(text = "取消", onClick = { state.engine.files.cancel(item.id) })
+                }
+                if (item.status == LocalTransfer.Status.PAUSED) {
+                    TextButton(text = "继续", onClick = { state.engine.files.resume(item.id) })
                 }
                 if (item.status == LocalTransfer.Status.FAILED && item.source != null) {
                     TextButton(text = "重试", onClick = { state.engine.files.retry(item.id) })

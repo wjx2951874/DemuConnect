@@ -11,6 +11,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
@@ -59,6 +60,14 @@ class FileTransferCenter(
     private val sockets = ConcurrentHashMap<String, MutableList<Socket>>()
     private val cancelled = ConcurrentHashMap.newKeySet<String>()
 
+    /** 被用户按暂停的传输。暂停不强杀协议，只是把数据流断掉并记住别自动重试。 */
+    private val paused = ConcurrentHashMap.newKeySet<String>()
+
+    /** 文件夹里逐个文件串行发，一次只跑一个，避免几十个文件同时开流把链路挤死。 */
+    private val sendQueue = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "demu-send-queue").apply { isDaemon = true }
+    }
+
     /** 每个传输最后一次有字节的时间；跨网读没有 socket 超时，只能靠这个兜住卡死。 */
     private val lastActivity = ConcurrentHashMap<String, Long>()
 
@@ -94,6 +103,8 @@ class FileTransferCenter(
         val name: String,
         val size: Long,
         val part: File,
+        /** 发目录时带过来的相对路径，形如 `照片/2026/a.jpg`；单文件为空。 */
+        val relPath: String = "",
     ) {
         @Volatile var token: String = ""
         val received = AtomicLong(0)
@@ -123,10 +134,23 @@ class FileTransferCenter(
     // ---------------- 发送 ----------------
 
     /** 拖一个文件进来。先报尺寸，对方接了才真正开传。 */
-    fun offer(peerId: String, file: File, forcedId: String? = null) {
+    /**
+     * 发一个文件。
+     *
+     * [relPath] 只在发目录时用，对端据此还原目录结构；单文件传 null。
+     * [serial] 为 true 时排进单线程队列，文件夹里几十个文件不会一起抢带宽。
+     */
+    fun offer(
+        peerId: String,
+        file: File,
+        forcedId: String? = null,
+        relPath: String? = null,
+        serial: Boolean = false,
+    ) {
         if (!file.isFile) return
         val size = file.length()
         val id = forcedId ?: UUID.randomUUID().toString()
+        val root = relPath?.substringBefore('/')?.takeIf { it.isNotBlank() }
         publish(
             LocalTransfer(
                 id = id,
@@ -137,8 +161,18 @@ class FileTransferCenter(
                 totalBytes = size,
                 message = "等待对方接收",
                 source = file,
+                relPath = relPath,
+                folder = root,
             ),
         )
+        val task = Runnable { runSend(id, peerId, file, relPath) }
+        if (serial) sendQueue.execute(task)
+        else thread(isDaemon = true, name = "demu-send-$id") { task.run() }
+    }
+
+    /** 等对端接收 + 真正搬字节 + 断了重试，发送侧的全部流程。 */
+    private fun runSend(id: String, peerId: String, file: File, relPath: String?) {
+        val size = file.length()
         val gate = java.util.concurrent.CompletableFuture<Boolean>()
         pendingAccept[id] = gate
         val sent = sendControl(
@@ -148,39 +182,66 @@ class FileTransferCenter(
                 .put("id", id)
                 .put("name", file.name)
                 .put("size", size)
-                .put("mime", mimeOf(file)),
+                .put("mime", mimeOf(file))
+                .put("path", relPath.orEmpty()),
         )
         if (!sent) {
             pendingAccept.remove(id)
             update(id) { it.copy(status = LocalTransfer.Status.FAILED, message = "对方不在线") }
             return
         }
-        thread(isDaemon = true, name = "demu-send-$id") {
-            val accepted = runCatching { gate.get(60, TimeUnit.SECONDS) }.getOrDefault(false)
-            pendingAccept.remove(id)
-            if (!accepted) {
-                update(id) {
-                    if (it.status == LocalTransfer.Status.REJECTED) it
-                    else it.copy(status = LocalTransfer.Status.FAILED, message = "对方未接收或超时")
-                }
-                return@thread
+        val accepted = runCatching { gate.get(60, TimeUnit.SECONDS) }.getOrDefault(false)
+        pendingAccept.remove(id)
+        if (!accepted) {
+            // 暂停时对端根本不会回应，别把它记成失败。
+            if (paused.contains(id)) return
+            update(id) {
+                if (it.status == LocalTransfer.Status.REJECTED) it
+                else it.copy(status = LocalTransfer.Status.FAILED, message = "对方未接收或超时")
             }
-            var attempt = 0
-            while (attempt < 3) {
-                if (cancelled.contains(id)) return@thread
-                val ok = runCatching { transfer(id, peerId, file) }.getOrElse { error ->
-                    update(id) { it.copy(status = LocalTransfer.Status.FAILED, message = error.message ?: "发送失败") }
-                    false
-                }
-                if (ok || cancelled.contains(id)) return@thread
-                attempt++
-                if (attempt >= 3) return@thread
-                update(id) {
-                    it.copy(message = "连接断了，${attempt}/3 次重试中（会从断点续传）", speedBps = 0)
-                }
-                Thread.sleep(2_500L * attempt)
-            }
+            return
         }
+        var attempt = 0
+        while (attempt < 3) {
+            if (cancelled.contains(id) || paused.contains(id)) return
+            val ok = runCatching { transfer(id, peerId, file) }.getOrElse { error ->
+                update(id) { it.copy(status = LocalTransfer.Status.FAILED, message = error.message ?: "发送失败") }
+                false
+            }
+            if (ok || cancelled.contains(id) || paused.contains(id)) return
+            attempt++
+            if (attempt >= 3) return
+            update(id) {
+                it.copy(message = "连接断了，${attempt}/3 次重试中（会从断点续传）", speedBps = 0)
+            }
+            Thread.sleep(2_500L * attempt)
+        }
+    }
+
+    /**
+     * 把一个文件夹整个发过去：先递归列出文件，再逐个串行发。
+     * 对端按 `path` 字段还原目录；对端旧版本忽略这个字段，就退化成平铺落盘。
+     *
+     * @return 实际排进队列的文件数，0 表示目录是空的或没有可读文件。
+     */
+    fun offerTree(peerId: String, root: File): Int {
+        if (!root.isDirectory) return 0
+        val picked = ArrayList<Pair<File, String>>()
+        var total = 0L
+        for (entry in root.walkTopDown().onEnter { dir ->
+                dir.canRead() && !dir.name.startsWith(".") &&
+                    dir.name !in SKIP_DIRS
+            }) {
+            if (!entry.isFile) continue
+            val rel = entry.relativeTo(root).path.replace(File.separatorChar, '/')
+            total += entry.length()
+            picked.add(entry to "${root.name}/$rel")
+            if (picked.size >= MAX_TREE_FILES) break
+        }
+        if (picked.isEmpty()) return 0
+        picked.sortBy { it.second }
+        picked.forEach { (file, rel) -> offer(peerId, file, relPath = rel, serial = true) }
+        return picked.size
     }
 
     /** 真正搬字节：申请流 → 问对端已有多少 → 从那儿分段并行。 */
@@ -311,10 +372,16 @@ class FileTransferCenter(
             return false
         }
         // 字节已经全过去了，剩下只等对方落盘回执；等不到也不能算失败，标成待确认更诚实。
-        val confirmed = pendingComplete.get(id)?.get(60, TimeUnit.SECONDS) ?: false
+        // 注意这里拿走 future 自己清理：FILE_COMPLETE 分支只 complete 不 remove，
+        // 否则回执先到、future 已被移除，这边读不到就又把它写回"等待确认"。
+        val gate = pendingComplete.remove(id)
+        val confirmed = runCatching { gate?.get(60, TimeUnit.SECONDS) }.getOrNull() == true
         update(id) {
-            if (confirmed) it.copy(status = LocalTransfer.Status.DONE, sentBytes = it.totalBytes, message = "已送达", speedBps = 0)
-            else it.copy(sentBytes = it.totalBytes, message = "已发完，等待对方确认落盘", speedBps = 0)
+            if (confirmed || it.status == LocalTransfer.Status.DONE) {
+                it.copy(status = LocalTransfer.Status.DONE, sentBytes = it.totalBytes, message = "已送达", speedBps = 0)
+            } else {
+                it.copy(sentBytes = it.totalBytes, message = "已发完，等待对方确认落盘", speedBps = 0)
+            }
         }
         return true
     }
@@ -383,12 +450,13 @@ class FileTransferCenter(
         val id = offer.optString("id")
         if (id.isBlank()) return false
         val name = offer.optString("name").ifBlank { "未命名文件" }
+        val relPath = offer.optString("path").ifBlank { "" }
         val size = offer.optLong("size")
         val part = File(partDir, "$id.part")
         // 同一个 id 重发（断电重连）时 .part 还在，长度就是断点。
         val already = part.takeIf { it.exists() }?.length() ?: 0L
         if (size > 0 && already > size) runCatching { part.delete() }
-        val session = Incoming(id, peerId, name, size, part)
+        val session = Incoming(id, peerId, name, size, part, relPath)
         incoming[id] = session
         publish(
             LocalTransfer(
@@ -401,6 +469,8 @@ class FileTransferCenter(
                 sentBytes = if (already in 1 until size) already else 0,
                 status = LocalTransfer.Status.TRANSFERRING,
                 message = if (already in 1 until size) "从断点续传" else "正在接收",
+                relPath = relPath.takeIf { it.isNotBlank() },
+                folder = relPath.substringBefore('/').takeIf { it.isNotBlank() && relPath.contains('/') },
             ),
         )
         val ok = sendControl(peerId, JSONObject().put("type", "FILE_ACCEPT").put("id", id))
@@ -501,9 +571,9 @@ class FileTransferCenter(
                     return@thread
                 }
             }
-            val target = uniqueFile(downloadDir, sanitize(session.name))
+            val target = targetPathFor(session)
             runCatching {
-                downloadDir.mkdirs()
+                target.parentFile?.mkdirs()
                 if (target.exists()) target.delete()
                 if (!session.part.renameTo(target)) {
                     session.part.copyTo(target, overwrite = true)
@@ -578,9 +648,21 @@ class FileTransferCenter(
                 return true
             }
             "FILE_COMPLETE" -> {
-                pendingComplete.remove(message.optString("id"))?.complete(true)
+                // 只 complete，不 remove：finishSend 那边要自己拿走并清理，
+                // 提前移除会让它以为没收到回执。
+                pendingComplete[message.optString("id")]?.complete(true)
                 update(message.optString("id")) {
                     it.copy(status = LocalTransfer.Status.DONE, sentBytes = it.totalBytes, message = "已送达", speedBps = 0)
+                }
+                return true
+            }
+            "FILE_PAUSED" -> {
+                // 对端按了暂停，这边的数据流会自己断。别当成失败，.part 留着等它继续。
+                val id = message.optString("id")
+                incoming[id]?.broken = true
+                update(id) {
+                    if (it.status == LocalTransfer.Status.DONE) it
+                    else it.copy(status = LocalTransfer.Status.PAUSED, speedBps = 0, message = "对方已暂停，等它继续")
                 }
                 return true
             }
@@ -600,6 +682,7 @@ class FileTransferCenter(
 
     fun cancel(id: String) {
         cancelled.add(id)
+        paused.remove(id)
         sockets.remove(id)?.forEach { runCatching { it.close() } }
         pendingAccept.remove(id)?.complete(false)
         pendingResume.remove(id)?.complete(0L)
@@ -614,13 +697,49 @@ class FileTransferCenter(
         cancelled.remove(id)
     }
 
+    /**
+     * 暂停。不去发明"暂停协议"，就是主动把数据连接断掉，同时记住别自动重试。
+     *
+     * 接收端已经把字节写进了 `.part`，那个文件的长度就是断点，所以继续时天然续传，
+     * 代价只是断开时那几秒没传的字节要重发。
+     */
+    fun pause(id: String) {
+        val item = transfers.firstOrNull { it.id == id } ?: return
+        if (item.status != LocalTransfer.Status.TRANSFERRING && item.status != LocalTransfer.Status.WAITING) return
+        paused.add(id)
+        sockets.remove(id)?.forEach { runCatching { it.close() } }
+        pendingAccept.remove(id)?.complete(false)
+        update(id) {
+            it.copy(
+                status = LocalTransfer.Status.PAUSED,
+                speedBps = 0,
+                message = "已暂停，已传 ${it.sentBytes} 字节，继续时从断点接",
+            )
+        }
+        sendControl(item.peerId, JSONObject().put("type", "FILE_PAUSED").put("id", id))
+    }
+
+    /** 继续。沿用同一个 id 重新 offer，对端把 `.part` 的长度当断点回过来。 */
+    fun resume(id: String) {
+        val item = transfers.firstOrNull { it.id == id } ?: return
+        if (item.status != LocalTransfer.Status.PAUSED) return
+        paused.remove(id)
+        val source = item.source
+        if (item.direction == LocalTransfer.Direction.SEND && source != null) {
+            offer(item.peerId, source, forcedId = id, relPath = item.relPath)
+        } else {
+            update(id) { it.copy(message = "等对方那边继续发送") }
+        }
+    }
+
     /** 失败/取消后重来一次，发送侧会重新问断点。 */
     fun retry(id: String) {
         val item = transfers.firstOrNull { it.id == id } ?: return
         val source = item.source ?: return
         cancelled.remove(id)
+        paused.remove(id)
         remove(id)
-        offer(item.peerId, source)
+        offer(item.peerId, source, relPath = item.relPath)
     }
 
     fun openFolder(savedPath: String?) {
@@ -710,6 +829,21 @@ class FileTransferCenter(
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
+    /**
+     * 收到的东西落在哪。
+     *
+     * 单文件直接进下载目录；来自文件夹的按 `relPath` 逐级还原，第一段就是那个文件夹的名字。
+     * 每一段都过一遍 [sanitize]，`..` 这类空段被丢掉——对端构造出 `../../Windows` 也写不出去。
+     */
+    private fun targetPathFor(session: Incoming): File {
+        val segments = session.relPath.split('/', '\\')
+            .filter { it.isNotBlank() && it != "." && it != ".." }
+            .map { sanitize(it) }
+        if (segments.size < 2) return uniqueFile(downloadDir, sanitize(session.name))
+        val parent = segments.dropLast(1).fold(downloadDir) { acc, seg -> File(acc, seg) }
+        return uniqueFile(parent, segments.last())
+    }
+
     private fun uniqueFile(dir: File, name: String): File {
         var target = File(dir, name)
         if (!target.exists()) return target
@@ -737,6 +871,17 @@ class FileTransferCenter(
         const val IO_BUFFER = 1 shl 20
         const val PARALLEL_STREAMS = 4
         const val PARALLEL_MIN_BYTES = 8L * 1024 * 1024
+
+        /** 发文件夹时单个目录里最多带多少个文件，再多就分批传，免得一个手滑把整个盘发出去。 */
+        const val MAX_TREE_FILES = 3000
+
+        /** 目录递归时直接跳过的东西：隐藏目录在 onEnter 里另判，这里只放系统垃圾。 */
+        val SKIP_DIRS = setOf(
+            "System Volume Information",
+            "\$RECYCLE.BIN",
+            "\$WinREAgent",
+            "node_modules",
+        )
     }
 }
 
@@ -755,9 +900,13 @@ data class LocalTransfer(
     val savedPath: String? = null,
     val startedAt: Long = System.currentTimeMillis(),
     val source: File? = null,
+    /** 收/发文件夹时的相对路径，单文件为 null。 */
+    val relPath: String? = null,
+    /** 属于哪个文件夹（相对路径的第一段），列表里用来标出处。 */
+    val folder: String? = null,
 ) {
     enum class Direction { SEND, RECEIVE }
-    enum class Status { WAITING, TRANSFERRING, DONE, FAILED, REJECTED, CANCELED }
+    enum class Status { WAITING, TRANSFERRING, PAUSED, DONE, FAILED, REJECTED, CANCELED }
 
     val progress: Float
         get() = if (totalBytes <= 0) 0f else (sentBytes.toFloat() / totalBytes).coerceIn(0f, 1f)

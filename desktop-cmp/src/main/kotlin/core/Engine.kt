@@ -950,6 +950,13 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
 
     fun screenshot(peerId: String) = setSys(peerId, SysKeys.SCREENSHOT, 1)
 
+    /** 媒体键。安卓端是 key=media + arg（play/pause/next/prev），不是一个独立 key。 */
+    fun media(peerId: String, action: String): Boolean =
+        sendSysArg(peerId, SysKeys.MEDIA, action)
+
+    /** 手机上的三个导航键：返回 / 主页 / 最近任务。 */
+    fun nav(peerId: String, key: String) = setSys(peerId, key, 1)
+
     /** 开关类统一下发，value 用 0/1，和手机端的布尔约定一致。 */
     fun setSwitch(peerId: String, key: String, on: Boolean) =
         setSys(peerId, key, if (on) 1 else 0)

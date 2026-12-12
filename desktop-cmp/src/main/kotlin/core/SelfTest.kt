@@ -264,6 +264,66 @@ fun main() {
         resumed?.message.orEmpty(),
     )
 
+    // ---- 文件夹：A 发一个两层目录，B 必须还原出同样的相对结构 ----
+    val treeRoot = File(dirA, "photo-set").apply { mkdirs() }
+    File(treeRoot, "2026/07").mkdirs()
+    File(treeRoot, "cover.txt").writeText("cover")
+    File(treeRoot, "2026/07/summer.txt").writeText("summer")
+
+    val queued = engineA.files.offerTree(storeB.id, treeRoot)
+    check("文件夹递归列出全部文件", queued == 2, "count=$queued")
+    val treeDeadline = System.currentTimeMillis() + 90_000
+    while (System.currentTimeMillis() < treeDeadline) {
+        val doneInTree = engineB.files.transfers
+            .count { it.status == LocalTransfer.Status.DONE && it.folder == "photo-set" }
+        if (doneInTree >= 2) break
+        Thread.sleep(120)
+    }
+    val treeItems = engineB.files.transfers
+        .filter { it.folder == "photo-set" && it.status == LocalTransfer.Status.DONE }
+    val treePaths = treeItems.mapNotNull { it.savedPath }
+    val norm = treePaths.map { it.replace('\\', '/') }
+    check(
+        "文件夹在接收端还原出原目录结构",
+        norm.any { it.contains("/photo-set/cover") } &&
+            norm.any { it.contains("/photo-set/2026/07/summer") },
+        norm.joinToString(" | "),
+    )
+    check(
+        "目录里的文件内容一致",
+        norm.firstOrNull { it.contains("/summer") }?.let { File(it).readText() } == "summer",
+        treePaths.joinToString(" | "),
+    )
+
+    // ---- 暂停/继续：暂停不能算失败，继续后必须仍然完整 ----
+    val pausePayload = File(dirA, "pause-12mb.bin")
+    payload.copyTo(pausePayload, overwrite = true)
+    val pauseId = "pause-${System.currentTimeMillis()}"
+    engineA.files.offer(storeB.id, pausePayload, pauseId)
+    Thread.sleep(60)
+    engineA.files.pause(pauseId)
+    val afterPause = engineA.files.transfers.firstOrNull { it.id == pauseId }
+    if (afterPause?.status == LocalTransfer.Status.DONE) {
+        // 本地环回可能几十毫秒就传完，来不及暂停；这种情况不算失败，说明链路真快。
+        check("暂停用例跳过（本地环回已传完）", true)
+    } else {
+        check(
+            "暂停后状态是 PAUSED 而不是失败",
+            afterPause?.status == LocalTransfer.Status.PAUSED,
+            afterPause?.status?.name.orEmpty(),
+        )
+        engineA.files.resume(pauseId)
+        val resumedAgain = waitTransfer(engineA.files, pauseId, 120_000)
+        val pausedOnReceiver = engineB.files.transfers.firstOrNull { it.id == pauseId }
+        check(
+            "继续后仍能传完整并校验通过",
+            resumedAgain?.status == LocalTransfer.Status.DONE &&
+                pausedOnReceiver?.savedPath?.let { hashOf(File(it)) } == expectedHash,
+            "${resumedAgain?.status}/${resumedAgain?.message} | 接收端=" +
+                pausedOnReceiver?.let { "${it.status}/${it.message}" },
+        )
+    }
+
     engineD.stop()
     engineA.stop()
     engineB.stop()

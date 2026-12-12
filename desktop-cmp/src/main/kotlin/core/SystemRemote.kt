@@ -5,9 +5,9 @@ import org.json.JSONObject
 /**
  * 桌面端的系统控制总线。
  *
- * 手机端本来就有这套（`SystemControlManager`），消息类型是 SYS_REQ / SYS_SET / SYS_SCAN / SYS_APPS，
- * 桌面端以前根本没发过。这里不发明新协议，只是照着同样的 key 发过去——
- * 所以音量、亮度、截图、锁屏、Wi-Fi、应用管理全都复用同一条控制流，一条新流都不开。
+ * 键名不是自己定的，是照着安卓 `SystemControlManager` 的 when 分支一条条核过来的——
+ * 之前这里写过 `vol_mute`、`media_play`、`screen_off` 这类"看起来对"的名字，
+ * 手机上根本没有对应分支，发了也没反应，等于死代码。以手机端为准。
  */
 object SysKeys {
     const val DND = "dnd"
@@ -21,18 +21,25 @@ object SysKeys {
     const val AIRPLANE = "airplane"
     const val LOCATION = "location"
     const val REFRESH_RATE = "rr"
-    const val VOLUME = "volume"
+
+    /** 音量：设置绝对值用 vol_set，相对调整用 vol_up / vol_down，静音键叫 mute。 */
+    const val VOLUME = "vol_set"
     const val VOLUME_UP = "vol_up"
     const val VOLUME_DOWN = "vol_down"
-    const val VOLUME_MUTE = "vol_mute"
+    const val VOLUME_MUTE = "mute"
+
     const val LOCK = "lock"
+    const val WAKE = "wake"
     const val SCREENSHOT = "screenshot"
-    const val DENSITY = "density"
-    const val SCREEN_OFF = "screen_off"
-    const val SCREEN_ON = "screen_on"
-    const val MEDIA_PLAY = "media_play"
-    const val MEDIA_NEXT = "media_next"
-    const val MEDIA_PREV = "media_prev"
+    const val DENSITY = "dpi"
+    const val RESET_DISPLAY = "display_reset"
+
+    /** 媒体键不是独立 key：key 固定是 media，动作放 arg（play/pause/next/prev）。 */
+    const val MEDIA = "media"
+
+    const val NAV_BACK = "nav_back"
+    const val NAV_HOME = "nav_home"
+    const val NAV_RECENTS = "nav_recents"
 }
 
 /** 手机扫到的一个 Wi-Fi。 */

@@ -159,11 +159,15 @@ class AppUiState(
         engine.peers.firstOrNull { it.id == selectedPeerId && it.online }?.id
             ?: engine.peers.firstOrNull { it.online }?.id
 
-    /** 文件真正落地：直连优先（局域网 → iroh 打洞），中继只是打不通时的兜底。 */
+    /**
+     * 文件真正落地：直连优先（局域网 → iroh 打洞），中继只是打不通时的兜底。
+     *
+     * 混着拖进来也行：文件夹会递归展开成一个个文件串行发，对端按原结构还原目录。
+     */
     fun sendFiles(files: List<File>) {
-        val usable = files.filter { it.isFile && !it.isDirectory }
+        val usable = files.filter { it.exists() }
         if (usable.isEmpty()) {
-            flowNotice = "只支持文件，暂不支持整个文件夹"
+            flowNotice = "没有可发送的内容"
             return
         }
         val peerId = targetPeerId()
@@ -171,8 +175,25 @@ class AppUiState(
             flowNotice = "没有在线的设备，先把手机连上"
             return
         }
-        flowNotice = ""
-        usable.forEach { engine.files.offer(peerId, it) }
+        var count = 0
+        var folders = 0
+        usable.forEach { file ->
+            if (file.isDirectory) {
+                val queued = engine.files.offerTree(peerId, file)
+                if (queued > 0) {
+                    count += queued
+                    folders++
+                }
+            } else if (file.isFile) {
+                engine.files.offer(peerId, file)
+                count++
+            }
+        }
+        flowNotice = when {
+            count == 0 -> "这些内容读不到，或者文件夹是空的"
+            folders > 0 -> "已排入 $count 个文件（含 $folders 个文件夹），按顺序一个个发"
+            else -> ""
+        }
         page = 1
         flowTab = 0
     }
@@ -187,6 +208,19 @@ class AppUiState(
             chooser.selectedFiles?.toList().orEmpty()
         } else {
             emptyList()
+        }
+    }
+
+    /** 挑文件夹：整个目录发过去，手机上会得到一个同名文件夹。 */
+    fun pickFolder(): File? {
+        val chooser = javax.swing.JFileChooser().apply {
+            fileSelectionMode = javax.swing.JFileChooser.DIRECTORIES_ONLY
+            dialogTitle = "选择要发送的文件夹"
+        }
+        return if (chooser.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) {
+            chooser.selectedFile
+        } else {
+            null
         }
     }
 }

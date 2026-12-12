@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import core.SysKeys
 import top.yukonga.miuix.kmp.basic.Card
@@ -121,6 +122,50 @@ private fun ControlConsole(
                     style = MiuixTheme.textStyles.footnote2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Card(insideMargin = androidx.compose.foundation.layout.PaddingValues(14.dp)) {
+                Column {
+                    StepRow("亮度", sys?.brightness) { delta -> engine.brightnessStep(peerId, delta) }
+                    Spacer(Modifier.height(6.dp))
+                    StepRow("音量", sys?.volume) { delta -> engine.volumeStep(peerId, delta > 0) }
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(text = "静音", onClick = { engine.setSys(peerId, SysKeys.VOLUME_MUTE, 1) })
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "点一次走一格，数值是手机回报的实时值",
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Card(insideMargin = androidx.compose.foundation.layout.PaddingValues(14.dp)) {
+                Column {
+                    Text("媒体与快捷", style = MiuixTheme.textStyles.body1)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(text = "上一首", onClick = { engine.media(peerId, "prev") })
+                        TextButton(text = "播放/暂停", onClick = { engine.media(peerId, "play") })
+                        TextButton(text = "下一首", onClick = { engine.media(peerId, "next") })
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(text = "返回", onClick = { engine.nav(peerId, SysKeys.NAV_BACK) })
+                        TextButton(text = "主页", onClick = { engine.nav(peerId, SysKeys.NAV_HOME) })
+                        TextButton(text = "最近", onClick = { engine.nav(peerId, SysKeys.NAV_RECENTS) })
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(text = "锁屏", onClick = { engine.setSys(peerId, SysKeys.LOCK, 1) })
+                        TextButton(text = "手机截屏", onClick = { engine.screenshot(peerId) })
+                        TextButton(text = "亮屏", onClick = { engine.setSys(peerId, SysKeys.WAKE, 1) })
+                    }
+                }
             }
 
             Spacer(Modifier.height(10.dp))
@@ -249,6 +294,26 @@ private fun ControlConsole(
                     }
                 }
             }
+    }
+}
+
+/** 亮度/音量这种一格一格调的行：－ 数值 ＋。数值读不到就显示 --，不假装是 0。 */
+@Composable
+private fun StepRow(label: String, value: Int?, onStep: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            label,
+            style = MiuixTheme.textStyles.body1,
+            modifier = Modifier.width(40.dp),
+        )
+        TextButton(text = "－", onClick = { onStep(-1) })
+        Text(
+            if (value == null) "--" else "$value",
+            style = MiuixTheme.textStyles.body1,
+            modifier = Modifier.width(52.dp),
+            textAlign = TextAlign.Center,
+        )
+        TextButton(text = "＋", onClick = { onStep(1) })
     }
 }
 

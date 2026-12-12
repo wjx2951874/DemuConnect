@@ -944,6 +944,7 @@ private fun TransferRow(transfer: FileTransferState, peerName: String, onOpen: (
             append(formatBytes(transfer.sentBytes)).append(" / ").append(formatBytes(transfer.totalBytes))
             if (transfer.speedBps > 0) append(" · ").append(formatBytes(transfer.speedBps)).append("/s")
         }
+        TransferStatus.Paused -> transfer.message.ifBlank { "已暂停" }
         TransferStatus.Done -> "已完成 · ${formatBytes(transfer.totalBytes)}"
         TransferStatus.Failed -> transfer.message.ifBlank { "传输失败" }
         TransferStatus.Rejected -> transfer.message.ifBlank { "已拒绝" }

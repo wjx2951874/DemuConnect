@@ -48,7 +48,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 enum class TransferDirection { Send, Receive }
-enum class TransferStatus { Waiting, Transferring, Done, Failed, Rejected }
+enum class TransferStatus { Waiting, Transferring, Paused, Done, Failed, Rejected }
 
 data class FileTransferState(
     val id: String,
@@ -75,6 +75,8 @@ data class IncomingFileOffer(
     val name: String,
     val mime: String,
     val size: Long,
+    /** 对方发的是文件夹时带过来的相对路径，形如 `照片/2026/a.jpg`；单文件为空。 */
+    val relPath: String = "",
 )
 
 /**
@@ -226,6 +228,7 @@ class FileTransferManager(
                     name = message.optString("name", "文件"),
                     mime = message.optString("mime", "application/octet-stream"),
                     size = message.optLong("size"),
+                    relPath = message.optString("path").orEmpty(),
                 )
                 // 没授权就别弹「是否接收」了，直接回绝并把原因带回去：
                 // 发送端显示的是「对方未允许接收文件」，而不是一个没有解释的失败。
@@ -271,6 +274,15 @@ class FileTransferManager(
             "FILE_ACK" -> pendingAcks.remove(message.optString("id"))?.complete(message.optInt("seq"))
             "FILE_RESUME" -> pendingResume.remove(message.optString("id"))
                 ?.complete(message.optLong("received", 0L))
+            "FILE_PAUSED" -> {
+                // 对端按了暂停：数据流会自己断，这不是失败，.part 留着等它继续。
+                val id = message.optString("id")
+                streamSessions[id]?.broken = true
+                updateState(id) {
+                    if (it.status == TransferStatus.Done) it
+                    else it.copy(status = TransferStatus.Paused, speedBps = 0, message = "对方已暂停，等它继续")
+                }
+            }
             "FILE_DONE" -> finishIncoming(message)
             "FILE_COMPLETE" -> updateState(message.optString("id")) {
                 it.copy(status = TransferStatus.Done, sentBytes = it.totalBytes, message = "已送达")
@@ -736,7 +748,7 @@ class FileTransferManager(
             if (!expectedHash.isNullOrBlank() && digest != null && expectedHash != digest) error("文件校验失败")
             val dir = context.getExternalFilesDir("received") ?: File(context.filesDir, "received")
             dir.mkdirs()
-            val target = uniqueFile(dir, sanitize(incoming.offer.name))
+            val target = targetFor(dir, incoming.offer)
             if (!incoming.part.renameTo(target)) {
                 incoming.part.copyTo(target, overwrite = true)
                 incoming.part.delete()
@@ -820,6 +832,22 @@ class FileTransferManager(
     private fun sanitize(name: String): String {
         val clean = name.replace(Regex("[/\\\\:*?\"<>|]"), "_").trim()
         return clean.ifBlank { "file_${System.currentTimeMillis()}" }.take(120)
+    }
+
+    /**
+     * 收到的东西落在哪。
+     *
+     * 单文件直接进接收目录；来自文件夹的按 [IncomingFileOffer.relPath] 逐级还原，第一段是文件夹名。
+     * 每一段都过 sanitize，`..` 这类段直接丢掉——对方构造 `../../` 也写不出接收目录。
+     */
+    private fun targetFor(dir: File, offer: IncomingFileOffer): File {
+        val segments = offer.relPath.split('/', '\\')
+            .filter { it.isNotBlank() && it != "." && it != ".." }
+            .map { sanitize(it) }
+        if (segments.size < 2) return uniqueFile(dir, sanitize(offer.name))
+        val parent = segments.dropLast(1).fold(dir) { acc, seg -> File(acc, seg) }
+        parent.mkdirs()
+        return uniqueFile(parent, segments.last())
     }
 
     private fun uniqueFile(dir: File, name: String): File {
