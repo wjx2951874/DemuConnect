@@ -1290,7 +1290,7 @@
     }
     else if (msg.t === "timeout"){
       setConn("配对超时", "err");
-      logEvent("err", "配对码过期或设备未连上");
+      logEvent("err", "登录状态已过期，请重新登录");
     }
   }
 
@@ -1631,7 +1631,7 @@
       ? "<b>" + esc(current ? current.name : "设备") + "</b>"
       : name === "settings" ? "<b>设置</b>"
       : name === "devices" ? "<b>设备</b>"
-      : name === "flows" ? "<b>消息</b>" : "<b>概览</b>";
+      : name === "flows" ? "<b>消息</b>" : "<b>设备</b>";
     if (name === "device") {
       Array.prototype.forEach.call(document.querySelectorAll(".nav a"), function(a){
         a.classList.toggle("active", a.getAttribute("data-view") === "devices");
