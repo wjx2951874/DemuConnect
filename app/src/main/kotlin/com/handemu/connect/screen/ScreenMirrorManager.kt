@@ -593,8 +593,11 @@ class ScreenMirrorManager(
                 .put("version", SERVER_VERSION).put("audio", newSource.audioEnabled)
                 .put("audioNote", newSource.audioNote)
                 .put("control", pairing.isAllowed(peerId, PeerPermission.Control)))
-            _state.update { it.copy(sharingMessage = "对方正在查看和控制本机屏幕") }
-            val peerLabel = pairing.peers.value.firstOrNull { it.id == peerId }?.name.orEmpty()
+            // 被控的人第一时间要知道「是谁」在看：名字写进卡片副标题和通知标题，
+            // 名字还没同步过来时用 id 前 8 位兜底，总比一个「对方」有用。
+            val peerLabel = pairing.peers.value.firstOrNull { it.id == peerId }
+                ?.name?.takeIf { it.isNotBlank() } ?: peerId.take(8)
+            _state.update { it.copy(sharingMessage = "$peerLabel 正在查看和控制本机屏幕") }
             com.handemu.connect.messages.FlowNotifier.showSharing(context, peerLabel)
         } catch (t: Throwable) {
             val exception = "${t.javaClass.simpleName}: ${t.message ?: "无异常消息"}"
