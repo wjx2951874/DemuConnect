@@ -492,23 +492,38 @@ private fun MessageRow(
     onCopy: (String) -> Unit,
     highlighted: Boolean = false,
 ) {
+    // 和文字消息同一套规则：本机发出的靠右，别的设备发来的靠左。
+    // 以前短信、通知是整行左对齐，来源设备那头和“自己发的”看不出区别。
+    val mine = item.own
     Row(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                if (highlighted) MiuixTheme.colorScheme.primary.copy(alpha = 0.09f)
-                else androidx.compose.ui.graphics.Color.Transparent,
-            )
-            .combinedClickable(
-                onClick = { if (needsExpand(item)) onToggleExpand() },
-                onLongClick = { if (item.body.isNotBlank()) onCopy(item.body) },
-            )
-            .padding(vertical = 6.dp),
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
         verticalAlignment = Alignment.Top,
     ) {
-        SourceIcon(item)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
+        if (!mine) {
+            SourceIcon(item)
+            Spacer(Modifier.width(10.dp))
+        }
+        Column(
+            Modifier.widthIn(max = 292.dp)
+                .clip(
+                    if (mine) RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp)
+                    else RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp),
+                )
+                .background(
+                    when {
+                        highlighted -> MiuixTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        mine -> MiuixTheme.colorScheme.primary.copy(alpha = 0.10f)
+                        else -> MiuixTheme.colorScheme.surfaceContainer
+                    },
+                )
+                .combinedClickable(
+                    onClick = { if (needsExpand(item)) onToggleExpand() },
+                    onLongClick = { if (item.body.isNotBlank()) onCopy(item.body) },
+                )
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (item.kind == FlowKind.SMS) {
                     Text(
@@ -523,14 +538,13 @@ private fun MessageRow(
                 }
                 Text(
                     appLabel(item), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                    overflow = TextOverflow.Ellipsis,
                     color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.88f),
                 )
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(6.dp))
                 Text(
                     metaText(item), fontSize = 10.sp, maxLines = 1,
                     color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.3f),
-                    modifier = Modifier.padding(start = 8.dp),
                 )
             }
             Spacer(Modifier.height(3.dp))
@@ -583,6 +597,10 @@ private fun MessageRow(
                 Spacer(Modifier.height(9.dp))
                 CodeCard(it, onCopy)
             }
+        }
+        if (mine) {
+            Spacer(Modifier.width(10.dp))
+            SourceIcon(item)
         }
     }
 }
