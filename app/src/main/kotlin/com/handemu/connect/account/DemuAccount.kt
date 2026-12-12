@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.demu.account.ui.DemuAuthSession
+import com.demu.account.ui.DemuSession
 import com.demu.account.ui.DemuProfile
 import org.json.JSONArray
 import org.json.JSONObject
@@ -64,6 +64,8 @@ class DemuAccount(private val context: Context) {
     private val cookieManager = CookieManager(null, CookiePolicy.ACCEPT_ALL).also {
         CookieHandler.setDefault(it)
     }
+    /** 上一次头像（`avatar_previous`），只在内存里留一份，供账户页判断「恢复上次头像」是否可用。 */
+    private var avatarPrevious: String? = null
     private val _state = MutableStateFlow(loadState())
     val state = _state.asStateFlow()
 
@@ -81,7 +83,7 @@ class DemuAccount(private val context: Context) {
      * 给统一 DemuAccountScreen 用的挂起登录：成功返回 session，并把本地登录态更新好。
      * 失败直接抛异常，UI 在表单内显示，不再靠全局 message 猜。
      */
-    suspend fun loginSession(account: String, password: String): DemuAuthSession = withContext(Dispatchers.IO) {
+    suspend fun loginSession(account: String, password: String): DemuSession = withContext(Dispatchers.IO) {
         if (account.isBlank() || password.isBlank()) error("请输入账号和密码")
         val loginBody = JSONObject()
             .put("identifier", account.trim())
@@ -106,7 +108,7 @@ class DemuAccount(private val context: Context) {
             .ifBlank { user.optString("uid") }
             .ifBlank { user.optString("demuUserId") }
         if (accountId.isBlank()) error("账户信息缺少 id，无法归组设备")
-        val session = DemuAuthSession(
+        val session = DemuSession(
             token = token,
             email = user.optString("email"),
             username = resolvedName,
@@ -128,7 +130,7 @@ class DemuAccount(private val context: Context) {
     }
 
     /** 注册/重置接口返回的 token 也走同一套登录态落库。 */
-    private suspend fun sessionFromAuth(response: Response, fallbackIdentifier: String, failMessage: String): DemuAuthSession {
+    private suspend fun sessionFromAuth(response: Response, fallbackIdentifier: String, failMessage: String): DemuSession {
         val body = runCatching { JSONObject(response.body) }.getOrDefault(JSONObject())
         if (response.code !in 200..299) {
             throw IllegalMessage(body.optString("detail").ifBlank { body.optString("message", failMessage) })
@@ -144,7 +146,7 @@ class DemuAccount(private val context: Context) {
             .ifBlank { user.optString("uid") }
             .ifBlank { user.optString("demuUserId") }
         if (accountId.isBlank()) error("账户信息缺少 id，无法归组设备")
-        val session = DemuAuthSession(
+        val session = DemuSession(
             token = token,
             email = user.optString("email"),
             username = resolvedName,
@@ -184,7 +186,7 @@ class DemuAccount(private val context: Context) {
         username: String,
         code: String,
         nickname: String = "",
-    ): DemuAuthSession = withContext(Dispatchers.IO) {
+    ): DemuSession = withContext(Dispatchers.IO) {
         val body = JSONObject()
             .put("email", email.trim())
             .put("password", password)
@@ -258,7 +260,7 @@ class DemuAccount(private val context: Context) {
     }
 
     /** 验证码重置密码并直接登录。 */
-    suspend fun resetPassword(identifier: String, code: String, password: String): DemuAuthSession =
+    suspend fun resetPassword(identifier: String, code: String, password: String): DemuSession =
         withContext(Dispatchers.IO) {
             val body = JSONObject()
                 .put("identifier", identifier.trim())
@@ -276,9 +278,101 @@ class DemuAccount(private val context: Context) {
             nickname = s.nickname,
             email = s.email,
             avatarUrl = s.avatarUrl,
+            avatarPrevious = avatarPrevious,
             createdAt = s.createdAt,
         )
     }
+
+    /** 拉一次 `/api/auth/me` 并回写本地资料，供账户页进来时对齐服务端。 */
+    suspend fun fetchProfile(): DemuProfile = withContext(Dispatchers.IO) {
+        val response = authorizedRequest("/api/auth/me", "GET", null)
+        val json = okJson(response, "读取账户资料失败")
+        val user = json.optJSONObject("data") ?: json.optJSONObject("user") ?: json
+        avatarPrevious = user.optString("avatar_previous").takeIf { it.isNotBlank() }
+        applyUser(user, null)
+    }
+
+    /** 清空头像：当前图移入历史，之后可以恢复。 */
+    suspend fun clearAvatar(): DemuProfile = withContext(Dispatchers.IO) {
+        val response = authorizedRequest(
+            "/api/auth/profile",
+            "PATCH",
+            JSONObject().put("avatar", JSONObject.NULL).toString(),
+        )
+        val json = okJson(response, "清除头像失败")
+        val user = json.optJSONObject("data") ?: json.optJSONObject("user") ?: json
+        avatarPrevious = user.optString("avatar_previous").takeIf { it.isNotBlank() }
+        applyUser(user, null)
+    }
+
+    /** 恢复上一次头像：服务端把 avatar_previous 回填成当前头像。 */
+    suspend fun restoreAvatar(): DemuProfile = withContext(Dispatchers.IO) {
+        val response = authorizedRequest(
+            "/api/auth/profile",
+            "PATCH",
+            JSONObject().put("avatar", "__restore__").toString(),
+        )
+        val json = okJson(response, "恢复头像失败")
+        val user = json.optJSONObject("data") ?: json.optJSONObject("user") ?: json
+        avatarPrevious = user.optString("avatar_previous").takeIf { it.isNotBlank() }
+        applyUser(user, null)
+    }
+
+    /** 注册第一步用：用户名是否还能注册。占用或格式不符都抛带原因异常。 */
+    suspend fun checkUsername(username: String): Boolean = withContext(Dispatchers.IO) {
+        val response = request(
+            "/api/auth/check-username",
+            "POST",
+            JSONObject().put("username", username.trim()).toString(),
+        )
+        val json = runCatching { JSONObject(response.body) }.getOrDefault(JSONObject())
+        if (response.code in 200..299 && json.optBoolean("available")) return@withContext true
+        throw IllegalMessage(json.optString("detail").ifBlank { "用户名不可用，请更换" })
+    }
+
+    /** 已登录时给当前绑定邮箱发重置码。 */
+    suspend fun sendResetCodeAuthed(): String = withContext(Dispatchers.IO) {
+        val response = authorizedRequest("/api/auth/send-reset-code", "POST", "{}")
+        val json = okJson(response, "验证码发送失败")
+        json.optString("message").ifBlank { "验证码已发送到当前邮箱" }
+    }
+
+    /** 已登录时用邮箱验证码重置密码，返回新登录态。 */
+    suspend fun resetPasswordByCode(code: String, newPassword: String): DemuSession = withContext(Dispatchers.IO) {
+        val response = authorizedRequest(
+            "/api/auth/reset-password-by-code",
+            "POST",
+            JSONObject().put("code", code.trim()).put("password", newPassword).toString(),
+        )
+        val json = okJson(response, "重置密码失败")
+        val newToken = extractToken(json)
+        if (newToken.isNotBlank()) saveSession(newToken, prefs.getString("cookie", null), _state.value)
+        DemuSession(
+            token = newToken.ifBlank { token() },
+            email = _state.value.email,
+            username = _state.value.username,
+            nickname = _state.value.nickname,
+        )
+    }
+
+    /** 改密并返回新登录态（服务端会让旧 token 全部失效）。 */
+    suspend fun changePasswordSession(oldPassword: String, newPassword: String): DemuSession =
+        withContext(Dispatchers.IO) {
+            val response = authorizedRequest(
+                "/api/auth/change-password",
+                "POST",
+                JSONObject().put("oldPassword", oldPassword).put("newPassword", newPassword).toString(),
+            )
+            val json = okJson(response, "修改密码失败")
+            val newToken = extractToken(json)
+            if (newToken.isNotBlank()) saveSession(newToken, prefs.getString("cookie", null), _state.value)
+            DemuSession(
+                token = newToken.ifBlank { token() },
+                email = _state.value.email,
+                username = _state.value.username,
+                nickname = _state.value.nickname,
+            )
+        }
 
     /** 拉取账户下已配对设备（只含元数据和公钥，不含私钥）。 */
     /** 当前登录令牌；未登录返回空串。给网页控制台这类「同账号互认」的模块用。 */

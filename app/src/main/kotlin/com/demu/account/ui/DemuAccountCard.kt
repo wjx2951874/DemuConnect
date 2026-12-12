@@ -1,10 +1,9 @@
 package com.demu.account.ui
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.util.Base64
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,12 +16,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
@@ -35,30 +33,15 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
+import top.yukonga.miuix.kmp.icon.extended.Contacts
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/** 共享账户数据模型；各项目从自己的 session / `/api/auth/me` 映射过来。 */
-data class DemuProfile(
-    val username: String = "",
-    val nickname: String = "",
-    val email: String = "",
-    /** users.avatar：账号 Worker 存 data URL（base64），为空时回退首字母头像 */
-    val avatarUrl: String = "",
-    val createdAt: String = "",
-    val vip: Boolean = false,
-    val vipExpire: Long = 0L,
-) {
-    val displayName: String get() = nickname.ifBlank { username.ifBlank { email.ifBlank { "Demu 账户" } } }
-}
-
 /**
- * Steps 当前设置页/账户信息页同款账户卡。
- *
+ * 账户卡：
  * - 未登录：文字入口 + 右侧箭头，不放大头像；
  * - 已登录：头像 + 昵称 + 用户名，整卡可点；
- * - `large=true` 用于账户信息二级页：80dp 头像、24dp 内边距、24dp 圆角，
- *   昵称 22sp Bold，用户名/邮箱 14sp 55% 透明度；
- * - 头像走 `avatar` 插槽，Steps 传 `DemuAvatar`，没传的项目自动用主题色首字母头像。
+ * - `large=true` 用于账户信息二级页：80dp 头像、24dp 内边距、24dp 圆角。
+ * - 头像走 `avatar` 插槽，没传则自动用主题色首字母兜底。
  */
 @Composable
 fun DemuAccountCard(
@@ -67,7 +50,7 @@ fun DemuAccountCard(
     modifier: Modifier = Modifier,
     large: Boolean = false,
     loginTitle: String = "登录 / 注册 Demu 账户",
-    loginSubtitle: String = "登录后可跨设备同步账户与刷步配置",
+    loginSubtitle: String = "登录后可跨设备同步账户配置",
     avatar: (@Composable (Dp) -> Unit)? = null,
 ) {
     val cardModifier = modifier.fillMaxWidth()
@@ -128,15 +111,6 @@ private fun LoginRow(title: String, subtitle: String) {
     }
 }
 
-/** users.avatar 是 data URL（base64 PNG/JPEG），解码成 Bitmap；失败返回 null 走首字母兜底 */
-private fun demuDecodeAvatar(url: String): Bitmap? = runCatching {
-    if (url.isBlank()) return null
-    val base64 = if (url.startsWith("data:")) url.substringAfter("base64,", "") else ""
-    if (base64.isBlank()) return null
-    val bytes = Base64.decode(base64, Base64.DEFAULT)
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-}.getOrNull()
-
 @Composable
 private fun ProfileRow(
     profile: DemuProfile,
@@ -154,7 +128,7 @@ private fun ProfileRow(
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val bitmap = remember(profile.avatarUrl) { demuDecodeAvatar(profile.avatarUrl) }
+        val bitmap = remember(profile.avatarUrl) { DemuAvatarDecoder.decode(profile.avatarUrl) }
         Box(
             modifier = Modifier
                 .size(avatarSize)
@@ -166,7 +140,7 @@ private fun ProfileRow(
                 avatar(avatarSize)
             } else if (bitmap != null) {
                 Image(
-                    bitmap = bitmap.asImageBitmap(),
+                    bitmap = bitmap,
                     contentDescription = profile.displayName,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -214,6 +188,51 @@ private fun ProfileRow(
                 contentDescription = null,
                 tint = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.4f),
                 modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+/**
+ * 头像：有 avatar（data URL）就画图，没有就画 Miuix 默认人形图标。
+ * [onClick] 传入时点击只触发它（由调用方弹菜单），不再直接打开相册。
+ */
+@Composable
+fun DemuAccountAvatar(
+    avatarUrl: String,
+    name: String,
+    size: Int,
+    onClick: (() -> Unit)? = null,
+) {
+    val bitmap = remember(avatarUrl) { DemuAvatarDecoder.decode(avatarUrl) }
+    Box(
+        modifier = Modifier
+            .size(size.dp)
+            .clip(CircleShape)
+            .background(MiuixTheme.colorScheme.primary)
+            .then(
+                if (onClick == null) Modifier else Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) { onClick.invoke() }
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(size.dp)
+                    .clip(CircleShape),
+            )
+        } else {
+            Icon(
+                imageVector = MiuixIcons.Contacts,
+                contentDescription = null,
+                tint = androidx.compose.ui.graphics.Color.White,
+                modifier = Modifier.size((size * 0.55f).dp),
             )
         }
     }

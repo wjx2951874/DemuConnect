@@ -448,7 +448,7 @@ fun OnboardingScreen(
                     }
 
                     STEP_LOGIN -> DemuAccountScreen(
-                        api = ConnectAuthApi(account),
+                        api = ConnectAccountApi(account),
                         embedded = true,
                         showRegister = true,
                         showReset = true,
