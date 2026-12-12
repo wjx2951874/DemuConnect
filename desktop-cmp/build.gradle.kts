@@ -100,6 +100,15 @@ tasks.register<JavaExec>("diagnose") {
         jvmArgs("-Djavax.net.ssl.trustStore=$it", "-Djavax.net.ssl.trustStorePassword=changeit")
     }
 }
+// 端到端功能验证：连上后真的抓画面、下发控制指令，确认不是只有"在线"两个字
+tasks.register<JavaExec>("e2e") {
+    group = "verification"
+    mainClass.set("tools.E2EKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    System.getenv("DEMU_TRUSTSTORE")?.let {
+        jvmArgs("-Djavax.net.ssl.trustStore=$it", "-Djavax.net.ssl.trustStorePassword=changeit")
+    }
+}
 tasks.register<JavaExec>("irohProbe") {
     group = "verification"
     mainClass.set("core.IrohProbeKt")
