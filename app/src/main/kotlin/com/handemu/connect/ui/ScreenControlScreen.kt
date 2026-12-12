@@ -87,19 +87,36 @@ fun ScreenControlScreen(
     linkMode: LinkMode? = null,
 ) {
     val currentState by rememberUpdatedState(state)
-    // 远控页要占满整块屏幕：本机状态栏和导航条一露出来就是一圈黑边，
-    // 而且会吃掉顶部 40dp 左右的画面。进页面隐藏，退出还原。
+    // 远控页要吃掉整块屏幕：本机状态栏/导航条一露头就是一圈黑边，还会压住画面顶部。
+    // 关键是要拿到真正的 Activity —— Compose 里 LocalView.context 经常被 Miuix 包了
+    // 一层 ContextThemeWrapper，直接 `as? Activity` 会拿到 null，于是静默什么也没做
+    // （0.1.205 就是这么"改了但看着没改"的）。这里一路拆到 Activity 再取 window。
     val view = androidx.compose.ui.platform.LocalView.current
-    androidx.compose.runtime.DisposableEffect(Unit) {
-        val window = (view.context as? android.app.Activity)?.window
-        val controller = window?.let {
-            androidx.core.view.WindowCompat.getInsetsController(it, view)
+    val hostActivity = remember(view) {
+        var ctx = view.context
+        while (ctx is android.content.ContextWrapper && ctx !is android.app.Activity) {
+            ctx = ctx.baseContext
         }
-        controller?.systemBarsBehavior =
-            androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller?.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        ctx as? android.app.Activity
+    }
+    androidx.compose.runtime.DisposableEffect(hostActivity) {
+        val window = hostActivity?.window
+        val controller = window?.let {
+            androidx.core.view.WindowCompat.getInsetsController(it, it.decorView)
+        }
+        val bars = androidx.core.view.WindowInsetsCompat.Type.systemBars()
+        if (controller != null && window != null) {
+            controller.systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(bars)
+            // 有些 ROM 在首帧 attach 时会重新摊一次系统栏，补一次。
+            window.decorView.post {
+                controller.hide(bars)
+                window.decorView.requestApplyInsets()
+            }
+        }
         onDispose {
-            controller?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            controller?.show(bars)
         }
     }
     var showMenu by remember { mutableStateOf(false) }
