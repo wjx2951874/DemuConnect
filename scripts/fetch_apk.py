@@ -11,6 +11,16 @@ REPO = os.environ.get("GH_REPO", "wjx2951874/DemuConnect")
 HDR = {"Authorization": "token " + PAT, "Accept": "application/vnd.github+json"}
 
 
+class NoRedir(urllib.request.HTTPRedirectHandler):
+    """默认 opener 会自动跟随 302 把 42MB 拉进内存，这里必须拦下来自己取 Location。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedir)
+
+
 def api(path):
     req = urllib.request.Request("https://api.github.com" + path, headers=HDR)
     return json.loads(urllib.request.urlopen(req, timeout=30).read())
@@ -43,7 +53,7 @@ def main():
     data = None
     for _ in range(5):
         try:
-            urllib.request.urlopen(urllib.request.Request(url, headers=HDR), timeout=30)
+            OPENER.open(urllib.request.Request(url, headers=HDR), timeout=30)
         except urllib.error.HTTPError as e:
             if e.code == 302:
                 data = urllib.request.urlopen(e.headers["Location"], timeout=600).read()
