@@ -125,7 +125,17 @@ class Updater(
         onChange()
         thread(name = "updater-check", isDaemon = true) {
             try {
-                val body = fetch(feedUrl(), 0, 20_000L).first
+                var body: String? = null
+                var lastErr: Throwable? = null
+                for (url in listOf(feedUrl(), FALLBACK_FEED).distinct()) {
+                    try {
+                        val text = fetch(url, 0, 20_000L).first
+                        if (text.isNotBlank()) { body = text; break }
+                    } catch (t: Throwable) {
+                        lastErr = t
+                    }
+                }
+                if (body.isNullOrBlank()) throw (lastErr ?: IllegalStateException("更新源不可达"))
                 val info = UpdateInfo().parse(body)
                 latest = info
                 // 先写文案再翻 phase：界面看到新状态时，说明一定已经是最新的
@@ -336,9 +346,13 @@ class Updater(
 
     companion object {
         /**
-         * 默认更新源：国内那台腾讯云（上海）自建的静态分发，直连不绕 GitHub。
-         * 安装包同目录，nginx 原生 Range，断点续传可用。
+         * 默认更新源：腾讯云 COS（上海）对象存储，公网 CDN 接入，实测 5~15MB/s。
+         * 原国内自建节点（http://122.51.16.195:21190）受 3Mbps 带宽限制仅约 190KB/s，
+         * 保留为兜底：COS 不可达时由 [check] 的重试逻辑回落到旧地址。
          */
-        const val DEFAULT_FEED = "http://122.51.16.195:21190/desktop/latest.json"
+        const val DEFAULT_FEED = "https://demuconn-dist-1321312347.cos.ap-shanghai.myqcloud.com/desktop/latest.json"
+
+        /** 旧自建节点，仅作兜底，不在 UI 暴露 */
+        const val FALLBACK_FEED = "http://122.51.16.195:21190/desktop/latest.json"
     }
 }
