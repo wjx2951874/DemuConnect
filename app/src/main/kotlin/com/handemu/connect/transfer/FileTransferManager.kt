@@ -277,7 +277,7 @@ class FileTransferManager(
             "FILE_PAUSED" -> {
                 // 对端按了暂停：数据流会自己断，这不是失败，.part 留着等它继续。
                 val id = message.optString("id")
-                streamSessions[id]?.broken = true
+                streamSessions[id]?.markBroken()
                 updateState(id) {
                     if (it.status == TransferStatus.Done) it
                     else it.copy(status = TransferStatus.Paused, speedBps = 0, message = "对方已暂停，等它继续")
@@ -910,6 +910,11 @@ class FileTransferManager(
         @Volatile
         var broken = false
             private set
+
+        /** 对端暂停时把这条流作废：数据会断，但不能当成失败，.part 要留着续传。 */
+        fun markBroken() {
+            broken = true
+        }
 
         val receivedBytes: Long
             get() = received.get()
