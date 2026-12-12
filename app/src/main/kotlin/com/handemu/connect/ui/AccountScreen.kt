@@ -52,7 +52,7 @@ fun AccountScreen(
     } else {
         DemuAccountScreen(
             api = api,
-            title = "账户信息",
+            title = "登录 Demu 账户",
             subtitle = "Demu 互联 · 登录后设备归入账户互联分组，不登录也能局域网配对",
             showBrandHeader = false,
             compactTitle = false,

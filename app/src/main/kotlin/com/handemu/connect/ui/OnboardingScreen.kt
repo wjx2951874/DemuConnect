@@ -241,6 +241,23 @@ fun OnboardingScreen(
         }
     }
 
+    // 登录这一步整屏交给共享库：它自带 TopAppBar（大标题 + 滚动折叠）。
+    // 之前套在引导页的 Column 里只能传 embedded = true + compactTitle = true，
+    // 顶部条被压成只剩一个返回箭头，标题在引导流程里根本看不到。
+    if (step == STEP_LOGIN) {
+        DemuAccountScreen(
+            api = ConnectAccountApi(account),
+            title = "登录 Demu 账户",
+            showRegister = true,
+            showReset = true,
+            showBrandHeader = false,
+            subtitle = "登录后设备列表会同步到网页控制台，换设备无需重新配对",
+            onLoggedIn = { _ -> step = STEP_DONE },
+            onClose = { step = STEP_DONE },
+        )
+        return
+    }
+
     Box(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.background)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             if (step != STEP_WELCOME) {
@@ -447,18 +464,7 @@ fun OnboardingScreen(
                         }
                     }
 
-                    STEP_LOGIN -> DemuAccountScreen(
-                        api = ConnectAccountApi(account),
-                        embedded = true,
-                        showRegister = true,
-                        showReset = true,
-                        showBrandHeader = false,
-                        compactTitle = true,
-                        subtitle = "登录后设备列表会同步到网页控制台，换设备无需重新配对",
-                        onLoggedIn = { _ -> step = STEP_DONE },
-                        onClose = { step = STEP_DONE },
-                    )
-
+                    // STEP_LOGIN 在上面整屏提前返回了，不走这里。
                     else -> CenteredFinish()
                 }
             }

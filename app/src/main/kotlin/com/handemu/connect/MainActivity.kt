@@ -507,12 +507,19 @@ private fun DemuConnectApp(
     val inScreenControl = detail?.startsWith(SCREEN_PREFIX) == true
     BackHandler(enabled = detail != null && !inScreenControl) { goBack() }
 
+    // 账户页交给共享库整屏接管：它自带 TopAppBar（大标题 + 滚动折叠）和状态栏内边距。
+    // 之前塞在外层 Scaffold 里，宿主给了个不画顶栏却仍在收滚动量的 nestedScroll，
+    // 导致库里的标题既不折叠、又被双份状态栏内边距顶下一块空白。
+    // 和其他接入方（DemuSteps）一致：全屏进去，别套壳。
+    if (detail == "账户登录") {
+        AccountScreen(account = account, onBack = { detail = null })
+        return
+    }
+
     Scaffold(
         containerColor = MiuixTheme.colorScheme.surface,
         topBar = {
-            // 账户页使用共享 DemuAccountPage / DemuAccountScreen 自带的 TopAppBar，
-            // 外层不再叠一层，避免双标题栏。
-            if (detail != "账户登录" && detail?.startsWith(SCREEN_PREFIX) != true) {
+            if (detail?.startsWith(SCREEN_PREFIX) != true) {
                 // 一级 tab 和二级页都用大标题顶栏：默认只显示大标题，
                 // 内容往上滚动后收缩成顶部小标题（Miuix 标准行为）。
                 TopAppBar(
@@ -550,18 +557,11 @@ private fun DemuConnectApp(
                 detail = null
             },
         ) {
-            // 账户页来自共享库，自带顶栏和状态栏内边距；外层 Scaffold 没给它画顶栏，
-            // 但 innerPadding 里仍然带着状态栏高度，两下一叠就是标题上方那块空白。
-            // 所以这一页不继承 innerPadding，留白交给库自己算。
-            val inheritInsets = detail != "账户登录"
+            // 账户页已经整屏走了库自己的 Scaffold（见上面的提前返回），这里不再特判内边距。
             Box(
                 Modifier
                     .fillMaxSize()
-                    .then(
-                        if (inheritInsets) Modifier.padding(innerPadding)
-                        // 只让出底部导航条，顶部交给库自己的顶栏算，避免叠两次状态栏。
-                        else Modifier.padding(bottom = innerPadding.calculateBottomPadding())
-                    )
+                    .padding(innerPadding)
                     // 顶栏折叠按官方用法绑在内容容器上（而不是 Scaffold 本身），
                     // 页面里的 verticalScroll 会把滚动量派发到这里。
                     .nestedScroll(topBarScroll.nestedScrollConnection)
@@ -572,8 +572,6 @@ private fun DemuConnectApp(
                         localHint = pairing.localHint(),
                         onBack = { detail = "已配对设备" },
                     )
-                } else if (detail == "账户登录") {
-                    AccountScreen(account = account, onBack = { detail = null })
                 } else if (detail == "添加设备") {
                     PairingScreen(manager = pairing, onBack = { detail = null })
                 } else if (detail == "已配对设备") {
