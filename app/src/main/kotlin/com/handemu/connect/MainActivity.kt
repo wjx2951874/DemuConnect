@@ -565,10 +565,18 @@ private fun DemuConnectApp(
                 detail = null
             },
         ) {
+            // 账户页来自共享库，自带顶栏和状态栏内边距；外层 Scaffold 没给它画顶栏，
+            // 但 innerPadding 里仍然带着状态栏高度，两下一叠就是标题上方那块空白。
+            // 所以这一页不继承 innerPadding，留白交给库自己算。
+            val inheritInsets = detail != "账户登录"
             Box(
                 Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    .then(
+                        if (inheritInsets) Modifier.padding(innerPadding)
+                        // 只让出底部导航条，顶部交给库自己的顶栏算，避免叠两次状态栏。
+                        else Modifier.padding(bottom = innerPadding.calculateBottomPadding())
+                    )
                     // 顶栏折叠按官方用法绑在内容容器上（而不是 Scaffold 本身），
                     // 页面里的 verticalScroll 会把滚动量派发到这里。
                     .nestedScroll(topBarScroll.nestedScrollConnection)
