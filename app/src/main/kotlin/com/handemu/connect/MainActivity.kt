@@ -1003,58 +1003,75 @@ private fun DemuConnectApp(
             Spacer(Modifier.height(6.dp))
             Text(
                 if (loggedIn) {
-                    "在电脑上打开 connect.handemu.com，用同一个账号登录，这台设备会直接出现在「在线设备」里，点一下就能看画面和操作。"
+                    "登录即在线，没有开关。在电脑上打开 connect.handemu.com，用同一个账号登录，这台设备就在「设备」里，点一下就能看画面、听声音、操作。"
                 } else {
-                    "现在没登录账号，只能走 6 位配对码。登录后在网页端同一账号登录即可自动同步，不必每次输码。"
+                    "现在没登录账号。登录后网页端同账号即可看到这台设备，不用在手机上点任何东西；临时借用可以走下面的配对码。"
                 },
                 fontSize = 13.sp,
                 color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                 lineHeight = 19.sp,
             )
-            if (!loggedIn) {
-                Spacer(Modifier.height(14.dp))
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Spacer(Modifier.height(12.dp))
+            if (loggedIn) {
+                Text(
+                    if (webConsole.running) "● 已在线" else "○ 正在上线…",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (webConsole.running) {
+                        MiuixTheme.colorScheme.primary
+                    } else {
+                        MiuixTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    },
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    webConsole.message,
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                )
+                if (webConsole.viewers > 0) {
+                    Spacer(Modifier.height(4.dp))
                     Text(
-                        text = if (webConsole.code.isBlank()) "— — — — — —" else webConsole.code
-                            .toCharArray().joinToString(" "),
-                        fontSize = 32.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.sp,
+                        "${webConsole.viewers} 个网页会话正在查看",
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
                     )
+                }
+            } else {
+                Text(
+                    "○ 未登录 · 登录后自动在线",
+                    fontSize = 14.sp,
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                )
+                if (webConsole.code.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = webConsole.code.toCharArray().joinToString(" "),
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 2.sp,
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "配对码 3 分钟内有效，浏览器断开后自动失效。",
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                    )
+                } else {
+                    Spacer(Modifier.height(8.dp))
+                    MoreSheetRow("生成一次性配对码") {
+                        app.web.manualOffline = false
+                        app.web.start()
+                    }
                 }
             }
             Spacer(Modifier.height(10.dp))
             Text(
-                webConsole.message,
-                fontSize = 13.sp,
-                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-            )
-            Spacer(Modifier.height(14.dp))
-            if (!webConsole.running) {
-                MoreSheetRow(if (loggedIn) "上线（网页可见）" else "生成配对码并开始") {
-                    app.web.manualOffline = false
-                    app.web.start()
-                }
-            } else {
-                MoreSheetRow("下线（网页端将看不到这台设备）") {
-                    app.web.manualOffline = true
-                    app.web.stop()
-                }
-                MoreSheetRow(if (loggedIn) "重新上线" else "换一个配对码") {
-                    app.web.manualOffline = false
-                    app.web.stop()
-                    app.web.start()
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                if (loggedIn) {
-                    "同一个账号下的设备会互相可见；网页端可以看画面、听声音、操作触摸和按键。"
-                } else {
-                    "配对码 3 分钟内有效，浏览器断开后服务会自动停。"
-                },
+                "网页只能作为控制端，手机不会被网页反过来控制。",
                 fontSize = 12.sp,
-                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
                 lineHeight = 18.sp,
             )
         }
