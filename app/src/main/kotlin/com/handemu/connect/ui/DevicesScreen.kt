@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Email
@@ -50,7 +51,6 @@ import com.handemu.connect.transfer.TransferStatus
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -140,21 +140,64 @@ fun DevicesScreen(
         // 只要还在共享就必须显示这张卡：以前按「提示文案非空」判断，
         // 提示被清空后卡片消失，用户就再也找不到停止按钮了。
         if (sharing) {
+            // 原来是一整张「绿色标题 + 一条占满宽的大灰按钮」的卡，比下面的设备卡还高，
+            // 在列表里像一块补丁。现在按设备卡的语言重排：左边图标、中间两行字、右边一个小停止钮。
             Card(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
-                Column(Modifier.padding(16.dp)) {
-                    Text(
-                        "正在共享本机屏幕",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF34C759),
-                    )
-                    Spacer(Modifier.height(5.dp))
-                    Text(
-                        sharingMessage.ifBlank { "对端正在观看，可随时停止" },
-                        fontSize = 12.sp,
-                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                    )
-                    TextButton(text = "停止共享", onClick = onStopSharing, modifier = Modifier.fillMaxWidth())
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.size(42.dp)
+                            .background(Color(0xFF34C759).copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.Cast,
+                            contentDescription = null,
+                            tint = Color(0xFF34C759),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(6.dp).background(Color(0xFF34C759), CircleShape))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "正在共享本机屏幕",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MiuixTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            sharingMessage.ifBlank { "对端正在观看，可随时停止" },
+                            fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Box(
+                        Modifier
+                            .height(30.dp)
+                            .background(Color(0xFFFF453A).copy(alpha = 0.14f), RoundedCornerShape(15.dp))
+                            .clickable(onClick = onStopSharing)
+                            .padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "停止",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFFFF453A),
+                        )
+                    }
                 }
             }
         }
