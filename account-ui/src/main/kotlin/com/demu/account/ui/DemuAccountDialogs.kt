@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -55,7 +56,7 @@ import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.layout.DialogDefaults
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/** 底部贴边输入弹窗：全屏 Dialog + 遮罩 + 圆角面板，面板底边跟随键盘上沿。 */
+/** 底部弹窗：系统 Dialog + 遮罩 + 官方 DialogDefaults 圆角面板，面板贴底、文案居中。 */
 @Composable
 internal fun DemuSheetDialog(
     title: String,
@@ -73,7 +74,7 @@ internal fun DemuSheetDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .imePadding()
-                .background(Color.Black.copy(alpha = 0.42f))
+                .background(Color.Black.copy(alpha = 0.2f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -86,9 +87,10 @@ internal fun DemuSheetDialog(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
+                    .widthIn(max = DialogDefaults.MaxWidth)
+                    .padding(12.dp)
                     .heightIn(max = panelMaxHeight.coerceAtLeast(180.dp))
-                    .clip(RoundedCornerShape(32.dp))
+                    .clip(RoundedCornerShape(DialogDefaults.CornerRadius))
                     .background(DialogDefaults.backgroundColor())
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -98,17 +100,18 @@ internal fun DemuSheetDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 20.dp),
+                        .padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
                         text = title,
-                        fontSize = 18.sp,
+                        style = MiuixTheme.textStyles.title4,
                         fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center,
+                        color = DialogDefaults.titleColor(),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(12.dp))
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -116,7 +119,7 @@ internal fun DemuSheetDialog(
                             .verticalScroll(rememberScrollState()),
                     ) { content() }
                     if (footer != null) {
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(12.dp))
                         footer()
                     }
                 }

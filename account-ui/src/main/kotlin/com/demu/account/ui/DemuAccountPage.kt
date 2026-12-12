@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -44,7 +43,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -137,14 +135,7 @@ fun DemuAccountPage(
 
     Scaffold(
         containerColor = MiuixTheme.colorScheme.surface,
-        // TopAppBar 自带状态栏 padding，Scaffold 默认又让一份 systemBars，
-        // 两份叠起来就是标题上面那一大段空白（Steps 没有这段，就是因为它不吃第二份）。
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        modifier = Modifier
-            .fillMaxSize()
-            // 大标题折叠要靠这条连接把列表滚动量派发给 TopAppBar，
-            // 不绑的话「账户信息」永远停在收起后的小标题形态（用户实测打回）。
-            .nestedScroll(scroll.nestedScrollConnection),
+        modifier = Modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
                 largeTitle = "账户信息",
@@ -174,7 +165,6 @@ fun DemuAccountPage(
                 },
             )
             Spacer(Modifier.height(16.dp))
-            // 每一项各自一张卡，行间留 8dp：和设置页一致，不把五件事塞进同一张卡。
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(vertical = 4.dp)) {
                     DemuValueRow(
@@ -188,27 +178,12 @@ fun DemuAccountPage(
                             editNickname = true
                         },
                     )
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(vertical = 4.dp)) {
                     DemuValueRow(
                         title = "邮箱",
                         value = currentEmail.ifBlank { "点击换绑" },
                         onClick = { showEmailChange = true },
                     )
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(vertical = 4.dp)) {
                     DemuValueRow(title = "修改密码", value = "", onClick = { showPwdChange = true })
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(vertical = 4.dp)) {
                     AccountInfoRow("用户名", me.username.ifBlank { "-" })
                     AccountInfoRow("注册时间", me.createdAt.replace("T", " ").take(16).ifBlank { "-" })
                 }
@@ -246,7 +221,6 @@ fun DemuAccountPage(
                 text = "恢复上一次头像",
                 onClick = { restoreAvatar() },
                 enabled = me.avatarPrevious != null,
-                colors = ButtonDefaults.textButtonColorsPrimary(),
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
@@ -254,7 +228,6 @@ fun DemuAccountPage(
                 text = "清除头像",
                 onClick = { clearAvatar() },
                 colors = ButtonDefaults.textButtonColors(
-                    color = MiuixTheme.colorScheme.error,
                     textColor = MiuixTheme.colorScheme.error,
                 ),
                 modifier = Modifier.fillMaxWidth(),

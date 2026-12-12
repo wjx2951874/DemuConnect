@@ -1,5 +1,12 @@
 package com.demu.account.ui
 
+/** 共享账户错误：各项目适配层把自家网络异常映射成这个类型，UI 据此区分状态码 / 结构化错误码。 */
+open class DemuAccountException(
+    message: String,
+    val status: Int = 0,
+    val code: String? = null,
+) : Exception(message)
+
 /** 登录态：token 是 Worker 签发的 JWT，由调用方保存。 */
 data class DemuSession(
     val token: String,
