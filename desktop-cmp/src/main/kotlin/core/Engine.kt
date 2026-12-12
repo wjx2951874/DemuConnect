@@ -109,6 +109,16 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
      */
     val dialReport = ConcurrentHashMap<String, String>()
 
+    /**
+     * 中继在线状态，给设置页和诊断用。
+     * 空串表示还没连上；"在线 122.51.16.195:8443" 表示已经在服务器上登记。
+     */
+    @Volatile
+    var relayState: String = ""
+
+    @Volatile
+    private var relayPresence: Relay.Presence? = null
+
     companion object {
         const val PROTOCOL = "demu-pair-v1"
         const val DISCOVERY_PORT = 47821
@@ -238,6 +248,10 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
             }
         }
         scheduler.scheduleWithFixedDelay({ tick() }, 3, 3, TimeUnit.SECONDS)
+        // 中继在线通道：登记之后服务器才会把「对端在等某条通道」推过来，
+        // 否则手机那头一直 pair 也没人接。
+        thread(isDaemon = true, name = "relay-presence") { runRelayPresence() }
+        scheduler.scheduleWithFixedDelay({ relayPresence?.ping() }, 10, 10, TimeUnit.SECONDS)
         // adb 探测要起进程，别压在界面线程上，也别等第一个 tick。
         thread(isDaemon = true, name = "usb-probe") { runCatching { refreshUsb(force = true) } }
         refreshPeers()
@@ -246,8 +260,79 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
     fun stop() {
         runCatching { serverSocket?.close() }
         runCatching { discoverySocket?.close() }
+        runCatching { relayPresence?.close() }
+        relayPresence = null
         links.values.toList().forEach { it.close() }
         scheduler.shutdownNow()
+    }
+
+    /**
+     * 中继在线循环：连上就把 EVENT 一行行读下来，断了 5 秒后重连。
+     *
+     * 服务器在 pairTimeout（20 秒）内等不到对端就会关连接，所以这里不能靠
+     * "读阻塞"判断死活，还要靠 10 秒一次的 PING 续活（见 [start]）。
+     */
+    private fun runRelayPresence() {
+        while (true) {
+            try {
+                val presence = Relay.openPresence(store.id)
+                relayPresence = presence
+                relayState = "在线 ${presence.endpoint}"
+                onChange()
+                while (true) {
+                    val line = presence.reader.readLine() ?: break
+                    if (line == "PONG" || line.isBlank()) continue
+                    val parts = line.trim().split(" ")
+                    if (parts.size < 3 || parts[0] != "EVENT") continue
+                    when (parts[1]) {
+                        "WAIT" -> {
+                            val peerId = parts[2]
+                            val tag = parts.getOrNull(3).orEmpty()
+                            if (tag.isBlank() || tag == Relay.LINK_TAG) {
+                                connect(peerId)
+                            } else {
+                                // 对端在等一条数据通道（屏幕视频/文件），跟着配对过去。
+                                thread(isDaemon = true, name = "relay-tunnel-$peerId") {
+                                    acceptRelayTunnel(peerId, tag)
+                                }
+                            }
+                        }
+                        "ONLINE" -> connect(parts[2])
+                    }
+                }
+            } catch (t: Throwable) {
+                relayState = "离线：${t.message ?: t.javaClass.simpleName}"
+                onChange()
+            } finally {
+                runCatching { relayPresence?.close() }
+                relayPresence = null
+            }
+            Thread.sleep(5_000)
+        }
+    }
+
+    /** 对端在中继上等一条非 link 通道：连过去配对，首行 JSON 交给业务侧认领。 */
+    private fun acceptRelayTunnel(peerId: String, tag: String) {
+        val socket = try {
+            Relay.openPair(store.id, peerId, tag, 19_000)
+        } catch (_: Throwable) {
+            return
+        }
+        try {
+            val line = Relay.readLine(socket.getInputStream()) ?: run {
+                socket.close()
+                return
+            }
+            val handshake = runCatching { JSONObject(line) }.getOrNull() ?: run {
+                socket.close()
+                return
+            }
+            socket.soTimeout = 0
+            val handled = dataStreamHandler?.invoke(socket, handshake) ?: false
+            if (!handled) socket.close()
+        } catch (_: Throwable) {
+            runCatching { socket.close() }
+        }
     }
 
     // ---------------- 局域网服务端 ----------------
@@ -631,6 +716,9 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
             val lan = runCatching { tcpStream(host, port, handshake, minOf(timeoutMs, 2_500)) }
             if (lan.isSuccess) return lan.getOrThrow()
         }
+        // 中继兜底：随机 tag，对端收到 EVENT WAIT 会跟过来配对，之后是裸字节。
+        val relayed = runCatching { relayStream(peerId, handshake, timeoutMs) }
+        if (relayed.isSuccess) return relayed.getOrThrow()
         return irohStream(peerId, kind, handshake)
     }
 
@@ -657,6 +745,27 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
      * 这才是跨网画面的正路：iroh 里没有「端口」可以回连，
      * 只能由要画面的一方主动 open_bi，被控端 accept 后按首字节认领。
      */
+    /**
+     * 在中继上开一条数据通道：tag 每次随机，对端凭 EVENT WAIT 里的 tag 跟过来配对。
+     * 握手行写完之后就是裸字节，和中继服务器无关（它只按 tag 盲转发）。
+     */
+    private fun relayStream(peerId: String, handshake: JSONObject, timeoutMs: Int): Socket {
+        val tag = "d:" + java.util.UUID.randomUUID().toString().replace("-", "").take(12)
+        val socket = Relay.openPair(store.id, peerId, tag, minOf(timeoutMs, 10_000))
+        try {
+            socket.tcpNoDelay = true
+            socket.sendBufferSize = 1 shl 20
+            socket.receiveBufferSize = 1 shl 20
+            socket.soTimeout = timeoutMs
+            socket.getOutputStream().write((handshake.toString() + "\n").toByteArray())
+            socket.getOutputStream().flush()
+            return socket
+        } catch (t: Throwable) {
+            runCatching { socket.close() }
+            throw t
+        }
+    }
+
     private fun irohStream(peerId: String, kind: String, handshake: JSONObject): Socket {
         val handle = irohHandles[peerId]
             ?: throw IllegalStateException("跨网链路还没建立（无 iroh 连接），无法开 ${kind.ifBlank { "数据" }} 流")
@@ -694,15 +803,20 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
                 // 数据线最快也最省流量，有就走它；没有才局域网，最后才是 iroh。
                 val usbOk = runCatching { dialUsb(stored) }.getOrElse { false }
                 val lanOk = usbOk || runCatching { dialLan(stored) }.getOrElse { false }
-                val irohOk = lanOk || (stored.node.isNotBlank() && runCatching { dialIroh(stored) }.getOrElse { false })
+                // 中继排在 iroh 之前：iroh 必须先拿到对端 node id，而账号接口不存 node，
+                // 这条路在当前服务端下只会空转 8 秒。先让真能跨网的中继拿机会。
+                val relayOk = lanOk || runCatching { dialRelay(stored) }.getOrElse { false }
+                val irohOk = relayOk || (stored.node.isNotBlank() && runCatching { dialIroh(stored) }.getOrElse { false })
                 dialReport[peerId] = if (usbOk) "USB 数据线"
                 else if (lanOk) "局域网 ${stored.lastIp}:${stored.lastPort}"
+                else if (relayOk) "公网中继 ${Relay.active}"
                 else if (irohOk) "iroh"
                 else listOfNotNull(
                     dialReport["usb:$peerId"],
                     dialReport["lan:$peerId"],
+                    dialReport["relay:$peerId"],
                     dialReport["iroh:$peerId"],
-                ).joinToString("；").ifBlank { "三条路都没通" }
+                ).joinToString("；").ifBlank { "四条路都没通" }
                 refreshPeers()
             } finally {
                 dialing.remove(peerId)
@@ -781,6 +895,47 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
     fun rescanUsb() {
         usbCheckedAt = 0
         refreshUsb(force = true)
+    }
+
+    /**
+     * 公网中继通道：双方都连到中继服务器，服务器把两条 TCP 拼成一条。
+     *
+     * 手机在运营商 NAT 后、电脑在家宽后面时，局域网地址和打洞都不可达，
+     * 这是唯一不依赖「哪一端能被外部主动连上」的路。
+     */
+    private fun dialRelay(stored: PairedPeer): Boolean {
+        val socket = try {
+            Relay.openPair(store.id, stored.id, Relay.LINK_TAG, 10_000)
+        } catch (t: Throwable) {
+            dialReport["relay:${stored.id}"] = "公网中继 ${Relay.active} — ${t.message ?: t.javaClass.simpleName}"
+            return false
+        }
+        socket.soTimeout = 10_000
+        val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+        val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
+        val closer: () -> Unit = { runCatching { socket.close() } }
+        return runCatching {
+            // 中继上两端完全对称，谁发 HELLO 必须由 ID 字典序决定，且要和手机端同一套规则。
+            // 否则两边都发 HELLO、各读各的，表现就是"挑战无效"。
+            if (store.id < stored.id) {
+                handshakeAsClient(stored, reader, writer)
+                socket.soTimeout = 0
+                // 中继上没有可回连的 IP:端口，屏幕/文件的数据流会另开一条 tag 通道，
+                // 所以这里不传 dataHost/dataPort。
+                adoption(stored, reader, writer, closer, "公网中继")
+            } else {
+                val line = reader.readLine() ?: error("中继链路无握手")
+                val hello = runCatching { JSONObject(line) }.getOrNull() ?: error("中继链路握手无效：$line")
+                if (hello.optString("type") != "LINK_HELLO") error("中继链路握手类型无效：${hello.optString("type")}")
+                acceptLink(reader, writer, hello, "", closer, "公网中继")
+                if (links[stored.id] == null) error("对方校验未通过")
+            }
+            true
+        }.getOrElse { t ->
+            closer()
+            dialReport["relay:${stored.id}"] = "公网中继 ${Relay.active} — ${t.message ?: t.javaClass.simpleName}"
+            false
+        }
     }
 
     private fun dialIroh(stored: PairedPeer): Boolean {

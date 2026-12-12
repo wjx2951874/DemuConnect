@@ -91,7 +91,15 @@ tasks.register("printCp") {
     doLast { println(sourceSets["main"].runtimeClasspath.asPath) }
 }
 
-// 本机/CI 验证原生库：iroh 端点能否起来、通道字节流能否回环
+// 远程诊断：无界面登录账号并真实拨号，把 USB / 局域网 / iroh 三段结果分开打印
+tasks.register<JavaExec>("diagnose") {
+    group = "verification"
+    mainClass.set("tools.DiagnoseKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    System.getenv("DEMU_TRUSTSTORE")?.let {
+        jvmArgs("-Djavax.net.ssl.trustStore=$it", "-Djavax.net.ssl.trustStorePassword=changeit")
+    }
+}
 tasks.register<JavaExec>("irohProbe") {
     group = "verification"
     mainClass.set("core.IrohProbeKt")
