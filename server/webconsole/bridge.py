@@ -41,6 +41,9 @@ PAGE = os.path.join(HERE, "console.html")
 # 设备端日志：实时落盘 + 内存环形缓冲，网页里能直接翻，出问题不用靠截图
 LOG_DIR = os.environ.get("LOG_DIR", os.path.join(HERE, "logs"))
 DEVICE_LOGS = {}
+# 消息 / 互联记录缓存：设备推上来的 flows 存在服务端，
+# 这样网页不用先绑一台设备就能翻历史，也能在设备离线时看到最近的消息。
+FLOW_CACHE = {}
 try:
     os.makedirs(LOG_DIR, exist_ok=True)
 except Exception:
@@ -264,6 +267,25 @@ def owner_of(token):
     return str(raw) if raw is not None else None
 
 
+def cache_push(owner, device, msg):
+    """把设备推来的消息存一份：flows 增量按 id 合并，connlog 整体覆盖。"""
+    slot = FLOW_CACHE.setdefault((owner, device), {"flows": [], "conn": [], "seen": 0})
+    slot["seen"] = time.time()
+    if msg.get("t") == "flows":
+        items = msg.get("items") or []
+        if msg.get("reset"):
+            slot["flows"] = list(items)[-400:]
+        else:
+            known = {f.get("id") for f in slot["flows"]}
+            for item in items:
+                if item.get("id") not in known:
+                    slot["flows"].append(item)
+                    known.add(item.get("id"))
+            slot["flows"] = slot["flows"][-400:]
+    else:
+        slot["conn"] = list(msg.get("items") or [])[-300:]
+
+
 async def pipe_loop(conn, peer_getter, tag="?", log_key=None):
     """把一端收到的帧原样丢给另一端。顺带记一笔，方便判断「没画面」到底卡在哪一段。"""
     frames = 0
@@ -289,6 +311,8 @@ async def pipe_loop(conn, peer_getter, tag="?", log_key=None):
                     msg = json.loads(payload)
                     if msg.get("t") == "log":
                         record_log(log_key[0], log_key[1], str(msg.get("msg"))[:500])
+                    elif msg.get("t") in ("flows", "connlog"):
+                        cache_push(log_key[0], log_key[1], msg)
                 except Exception:
                     pass
         else:
@@ -388,7 +412,7 @@ async def handle(request_line, headers, reader, writer):
 
     body = b""
     clen = int(headers.get("content-length", "0") or 0)
-    if clen and clen < 1 << 20:
+    if clen and clen < 12 << 20:
         body = await reader.readexactly(clen)
 
     
@@ -404,6 +428,90 @@ async def handle(request_line, headers, reader, writer):
             "connect-src 'self' wss: ws:\r\n"
         )
         http_response(writer, "200 OK", html, "text/html; charset=utf-8", extra)
+        writer.close()
+        return
+
+    if route in ("/icon.png", "/apple-touch-icon.png", "/favicon.ico"):
+        icon = os.path.join(HERE, "icon.png")
+        try:
+            with open(icon, "rb") as f:
+                data = f.read()
+            http_response(writer, "200 OK", data, "image/png",
+                          "Cache-Control: max-age=86400\r\n")
+        except FileNotFoundError:
+            http_response(writer, "404 Not Found", b"no icon", "text/plain")
+        writer.close()
+        return
+
+    # ---------- 消息：服务端缓存的 flows ----------
+    if route == "/api/flows":
+        auth = headers.get("authorization", "")
+        token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        owner = owner_of(token) if token else None
+        if not owner:
+            http_response(writer, "401 Unauthorized", b'{"detail":"bad token"}', "application/json")
+            writer.close()
+            return
+        out = []
+        for (own, device), slot in list(FLOW_CACHE.items()):
+            if own != owner:
+                continue
+            entry = devices.get((own, device)) or {}
+            out.append({
+                "device_id": device,
+                "name": entry.get("name") or device[:8],
+                "online": entry.get("conn") is not None and not entry["conn"].closed,
+                "seen": int(slot.get("seen") or 0),
+                "flows": slot.get("flows") or [],
+                "conn": slot.get("conn") or [],
+            })
+        body_out = json.dumps({"devices": out}, ensure_ascii=False).encode()
+        http_response(writer, "200 OK", body_out, "application/json; charset=utf-8")
+        writer.close()
+        return
+
+    # ---------- 从网页发消息给某台设备 ----------
+    if route == "/api/send" and method == "POST":
+        auth = headers.get("authorization", "")
+        token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        owner = owner_of(token) if token else None
+        if not owner:
+            http_response(writer, "401 Unauthorized", b'{"detail":"bad token"}', "application/json")
+            writer.close()
+            return
+        try:
+            payload = json.loads(body or b"{}")
+        except Exception:
+            payload = {}
+        device = str(payload.get("device") or "")
+        entry = devices.get((owner, device))
+        dev = entry["conn"] if entry else None
+        if dev is None or dev.closed:
+            http_response(writer, "409 Conflict",
+                          json.dumps({"detail": "这台设备现在不在线"}).encode(),
+                          "application/json; charset=utf-8")
+            writer.close()
+            return
+        kind = str(payload.get("kind") or "USER_TEXT")
+        forward = {"t": "send", "kind": kind}
+        if kind == "IMAGE":
+            forward["name"] = str(payload.get("name") or "图片")[:80]
+            forward["data"] = payload.get("data") or ""
+        else:
+            forward["body"] = str(payload.get("body") or "")[:8000]
+        if not (forward.get("body") or forward.get("data")):
+            http_response(writer, "400 Bad Request", b'{"detail":"empty"}', "application/json")
+            writer.close()
+            return
+        try:
+            await dev.send_text(json.dumps(forward, ensure_ascii=False))
+        except Exception as exc:
+            log("forward send failed", repr(exc))
+            http_response(writer, "502 Bad Gateway", b'{"detail":"device unreachable"}', "application/json")
+            writer.close()
+            return
+        log("web -> device", device[:8], kind, len(forward.get("body") or forward.get("data") or ""))
+        http_response(writer, "200 OK", b'{"ok":true}', "application/json; charset=utf-8")
         writer.close()
         return
 

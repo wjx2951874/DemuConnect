@@ -225,6 +225,14 @@ class WebConsole(
         socket = null
         if (previous != null) runCatching { previous.close(1000, "replaced") }
         socket = http.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                // 网页不一定先打开画面，连上就把消息和记录推过去，消息页才有东西看
+                scope.launch {
+                    kotlinx.coroutines.delay(300)
+                    runCatching { pushFlows(); pushConnLog(); startFlowPump() }
+                }
+            }
+
             override fun onMessage(webSocket: WebSocket, text: String) {
                 if (socket !== webSocket) return
                 val type = runCatching { JSONObject(text).optString("t") }.getOrDefault("")
@@ -249,6 +257,7 @@ class WebConsole(
                         startSession()
                     }
                     "audio-on" -> requestAudio()
+                    "send" -> onWebSend(JSONObject(text))
                     "peer-gone" -> {
                         teardown()
                         _state.update { it.copy(viewers = 0, message = "浏览器已断开，等待重新连接…") }
@@ -546,6 +555,27 @@ class WebConsole(
         .put("at", m.occurredAt)
         .put("own", m.own)
         .put("src", m.sourceName)
+        .apply {
+            if (m.icon.isNotBlank()) put("icon", m.icon)
+            imageThumb(m)?.let { put("thumb", it) }
+        }
+
+    /** 图片消息在网页上要能看见，缩略图按 20 秒缓存一次，别每次都读盘 + base64。 */
+    private val thumbCache = java.util.Collections.synchronizedMap(HashMap<String, String>())
+    private fun imageThumb(m: com.handemu.connect.messages.FlowMessage): String? {
+        if (m.kind != com.handemu.connect.messages.FlowKind.IMAGE) return null
+        if (m.imagePath.isBlank()) return null
+        val key = m.imagePath
+        thumbCache[key]?.let { return it }
+        val value = runCatching {
+            val file = java.io.File(context.filesDir, m.imagePath)
+            if (!file.exists() || file.length() > 900_000) return@runCatching null
+            android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP)
+        }.getOrNull() ?: return null
+        if (thumbCache.size > 80) thumbCache.clear()
+        thumbCache[key] = value
+        return value
+    }
 
     private fun pushFlows() {
         val app = demuApp() ?: return
@@ -594,6 +624,30 @@ class WebConsole(
                 pushConnLog()
             }
         }
+    }
+
+    /** 网页发来的文字/图片：用本机的账户身份转成一条普通消息发出去。 */
+    private fun onWebSend(json: JSONObject) {
+        val kind = json.optString("kind", "USER_TEXT")
+        val app = demuApp()
+        if (app == null) {
+            trace("网页消息丢弃：应用上下文不可用")
+            return
+        }
+        runCatching {
+            if (kind == "IMAGE") {
+                val data = json.optString("data")
+                if (data.isBlank()) return@runCatching
+                val bytes = android.util.Base64.decode(data, android.util.Base64.DEFAULT)
+                app.messageCenter.sendImageBytes(json.optString("name", "图片"), bytes)
+                trace("网页发来图片 " + bytes.size + "B")
+            } else {
+                val body = json.optString("body")
+                if (body.isBlank()) return@runCatching
+                app.messageCenter.sendText(body)
+                trace("网页发来文字 " + body.length + " 字")
+            }
+        }.onFailure { trace("网页消息处理失败：" + it.message?.take(80)) }
     }
 
     // ---------------------------------------------------------------- 收包
