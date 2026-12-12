@@ -134,7 +134,6 @@ jobs:
           if-no-files-found: warn
 
       - name: 发布到国内分发节点
-        if: github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           DEPLOY_KEY_B64: ${{ secrets.DEMU_DEPLOY_KEY_B64 }}
