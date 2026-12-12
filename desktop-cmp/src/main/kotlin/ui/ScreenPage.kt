@@ -196,7 +196,25 @@ fun ScreenPage(state: AppUiState) {
             TextButton(text = "返回键", onClick = { session.key(4) })
             TextButton(text = "主页", onClick = { session.key(3) })
             TextButton(text = "最近任务", onClick = { session.key(187) })
-            TextButton(text = "点亮屏幕", onClick = { session.wakeScreen() })
+            TextButton(
+                text = if (session.displayOn) "息屏" else "亮屏",
+                onClick = {
+                    // 息屏：画面继续传，手机自己的屏关掉，省电且防误触
+                    session.setDisplayPower(!session.displayOn)
+                },
+            )
+            TextButton(
+                text = if (session.audio?.muted == false) "静音" else "开声音",
+                onClick = {
+                    val player = session.audio
+                    if (player == null) {
+                        // 还没有音频流（对方没给录音权限），点了也没用，直接提示
+                        session.wakeScreen()
+                    } else {
+                        player.muted = !player.muted
+                    }
+                },
+            )
             Spacer(Modifier.weight(1f))
             Text(
                 if (state.screenCanControl) "可远程控制" else "只能看，不能控",

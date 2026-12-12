@@ -97,6 +97,9 @@ class ScreenSession(
     @Volatile var running = true
         private set
 
+    @Volatile var displayOn = true
+        private set
+
     @Volatile var width = 0
         private set
 
@@ -114,6 +117,8 @@ class ScreenSession(
 
     @Volatile private var videoSocket: Socket? = null
     @Volatile private var audioSocket: Socket? = null
+    @Volatile var audio: AudioPlayer? = null
+        private set
     /** 被控端是否真的开了音频流；它没开就不能多接一条，否则会卡住它的 accept 顺序。 */
     @Volatile private var canAudio = false
     /** 握手是否已完成（收到 SCREEN_READY）。调用方要按这个来计时，不能在 start() 之后立刻数秒。 */
@@ -218,13 +223,12 @@ class ScreenSession(
         if (canAudio) runCatching { openStream("audio") }
             .onSuccess { socket ->
                 audioSocket = socket
-                thread(isDaemon = true, name = "screen-audio-$peerId") {
-                    val sink = ByteArray(8192)
-                    runCatching {
-                        val input = socket.getInputStream()
-                        while (running && input.read(sink) >= 0) Unit
-                    }
-                }
+                // 以前这条流是「接住然后读丢」，所以桌面端永远没声音。
+                // 现在交给 AudioPlayer：先读 4 字节 codec id，再按 12 字节头逐包 Opus 解码播出来。
+                audio?.stop()
+                val player = AudioPlayer { text, bad -> status(text, bad) }
+                audio = player
+                player.start(socket.getInputStream())
             }
             .onFailure { status("音频通道未建立（不影响画面）：${it.message}", false) }
         // 控制流必须建：少一条会让被控端 scrcpy 的连接拓扑对不上。
@@ -307,6 +311,9 @@ class ScreenSession(
             frame = f
 
             var frames = 0
+            var packetsThisSecond = 0
+            var bytesThisSecond = 0
+            val noConvert = System.getenv("DEMU_SCREEN_NOCONVERT") != null
             var lastReport = System.currentTimeMillis()
             while (running) {
                 val header = readExactly(input, 12)
@@ -314,6 +321,8 @@ class ScreenSession(
                 if (length == 0) continue
                 if (length < 0 || length > 16 * 1024 * 1024) throw IllegalStateException("视频帧长度异常：$length")
                 val payload = readExactly(input, length)
+                packetsThisSecond++
+                bytesThisSecond += length
 
                 av_new_packet(p, length)
                 p.data().put(payload, 0, payload.size)
@@ -322,6 +331,11 @@ class ScreenSession(
                 if (sent < 0 && sent != -11 /* EAGAIN */) continue
 
                 while (avcodec_receive_frame(c, f) == 0) {
+                    if (noConvert) {
+                        av_frame_unref(f)
+                        frames++
+                        continue
+                    }
                     val image = toImage.convert(f)
                     av_frame_unref(f)
                     if (image == null) continue
@@ -335,8 +349,15 @@ class ScreenSession(
                 }
                 val now = System.currentTimeMillis()
                 if (now - lastReport >= 1_000) {
-                    if (frames == 0) status("已连接但这一秒没有解出帧，对端可能在省电", true)
+                    // 诊断：把每秒真实解码帧数打出来，用来区分「网络收不到帧」和「我们转图太慢」
+                    if (System.getenv("DEMU_SCREEN_TRACE") != null) {
+                        status("解码 ${frames}fps（收包 ${packetsThisSecond}，${bytesThisSecond / 1024}KB/s）", false)
+                    } else if (frames == 0) {
+                        status("已连接但这一秒没有解出帧，对端可能在省电", true)
+                    }
                     frames = 0
+                    packetsThisSecond = 0
+                    bytesThisSecond = 0
                     lastReport = now
                 }
             }
@@ -459,8 +480,14 @@ class ScreenSession(
         buffer.putInt(y.toInt().coerceIn(0, height - 1))
         buffer.putShort(width.coerceAtMost(65535).toShort())
         buffer.putShort(height.coerceAtMost(65535).toShort())
-        buffer.putShort((hScroll * 1000).toInt().coerceIn(-32768, 32767).toShort())
-        buffer.putShort((vScroll * 1000).toInt().coerceIn(-32768, 32767).toShort())
+        // 协议要求先把 [-16,16] 归一化到 [-1,1]，再转 i16 定点（×32767）。
+        // 原来直接乘 1000，等于只给了 3% 的位移量，滚动手感几乎为 0。
+        fun fix(v: Float): Short {
+            val norm = (v / 16f).coerceIn(-1f, 1f)
+            return (norm * 32767f).toInt().toShort()
+        }
+        buffer.putShort(fix(hScroll))
+        buffer.putShort(fix(vScroll))
         buffer.putInt(0)
         write(buffer.array())
     }
@@ -478,14 +505,27 @@ class ScreenSession(
         }
     }
 
-    /** 只点亮屏幕，不解锁。 */
-    fun wakeScreen() {
+    /**
+     * 显示电源开关（投屏时把手机屏幕关掉，省电且防误触）。
+     *
+     * 协议只认 1 = 开、0 = 关（scrcpy master 的 SET_DISPLAY_POWER 是 bool on；
+     * 老版本 SET_SCREEN_POWER_MODE 同样是 0=OFF / 1=NORMAL，两者取值一致）。
+     * 以前这里写死 2，服务端 switch 匹配不到任何分支，所以点息屏完全没反应。
+     */
+    fun setDisplayPower(on: Boolean) {
         if (!canControl) return
         val buffer = ByteBuffer.allocate(2).order(ByteOrder.BIG_ENDIAN)
         buffer.put(TYPE_SET_SCREEN_POWER.toByte())
-        buffer.put(2) // MODE_TURN_SCREEN_ON
+        buffer.put(if (on) 1 else 0)
         write(buffer.array())
+        displayOn = on
     }
+
+    /** 只点亮屏幕，不解锁。 */
+    fun wakeScreen() = setDisplayPower(true)
+
+    /** 息屏：画面还在传，但手机自己的屏幕关掉。 */
+    fun sleepScreen() = setDisplayPower(false)
 
     private fun write(bytes: ByteArray) {
         val out = controlOut ?: return
@@ -509,6 +549,8 @@ class ScreenSession(
         running = false
         ready.countDown()
         runCatching { videoSocket?.close() }
+        runCatching { audio?.stop() }
+        audio = null
         runCatching { audioSocket?.close() }
         runCatching { controlSocket?.close() }
         videoSocket = null
