@@ -88,3 +88,19 @@ jobs:
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 7
+
+      # 只把包放到 dl.handemu.com，不动 latest.json：
+      # artifact 下载在国内很慢，走 Cloudflare 才几秒；latest.json 由人工决定何时推更新。
+      - name: Publish APK to R2
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          VN="$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)"
+          NAME="DemuConnect-${VN}.apk"
+          echo "publish $NAME"
+          curl -sS --fail-with-body -X PUT \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            -H 'Content-Type: application/vnd.android.package-archive' \
+            --data-binary @app/build/outputs/apk/release/app-release.apk \
+            "https://api.cloudflare.com/client/v4/accounts/f7ef343bb134c6856c799e81d43ca14d/r2/buckets/handemu-app-releases/objects/connect/${NAME}"
+          echo "https://dl.handemu.com/connect/${NAME}"

@@ -18,12 +18,16 @@ class NoRedir(urllib.request.HTTPRedirectHandler):
         return None
 
 
-OPENER = urllib.request.build_opener(NoRedir)
+# 这台机器上 api.github.com 被解析到内网代理，走代理会返回 503/403，
+# 必须显式清空 ProxyHandler 直连（等价 curl --noproxy '*'）。
+NO_PROXY = urllib.request.ProxyHandler({})
+OPENER = urllib.request.build_opener(NO_PROXY, NoRedir())
+PLAIN = urllib.request.build_opener(NO_PROXY)
 
 
 def api(path):
     req = urllib.request.Request("https://api.github.com" + path, headers=HDR)
-    return json.loads(urllib.request.urlopen(req, timeout=30).read())
+    return json.loads(PLAIN.open(req, timeout=30).read())
 
 
 def main():
@@ -56,7 +60,7 @@ def main():
             OPENER.open(urllib.request.Request(url, headers=HDR), timeout=30)
         except urllib.error.HTTPError as e:
             if e.code == 302:
-                data = urllib.request.urlopen(e.headers["Location"], timeout=600).read()
+                data = PLAIN.open(e.headers["Location"], timeout=600).read()
                 break
             print("artifact http", e.code)
         except Exception as e:  # noqa: BLE001
