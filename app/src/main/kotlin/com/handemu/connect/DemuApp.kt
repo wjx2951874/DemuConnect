@@ -29,7 +29,6 @@ class DemuApp : Application() {
         private set
     lateinit var clipboardSync: ClipboardSyncManager
         private set
-        private set
     lateinit var messageCenter: com.handemu.connect.messages.MessageCenter
         private set
     lateinit var notifyApps: com.handemu.connect.messages.NotificationAppRegistry
