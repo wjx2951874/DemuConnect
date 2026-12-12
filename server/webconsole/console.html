@@ -5,6 +5,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#f4f5f7">
 <title>DemuConnect 控制台</title>
+<link rel="icon" type="image/png" href="/icon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="data:application/manifest+json,%7B%22name%22%3A%22DemuConnect%22%2C%22short_name%22%3A%22Demu%22%2C%22display%22%3A%22standalone%22%2C%22start_url%22%3A%22%2F%22%2C%22background_color%22%3A%22%23f4f5f7%22%2C%22theme_color%22%3A%22%23f4f5f7%22%2C%22icons%22%3A%5B%7B%22src%22%3A%22%2Ficon.png%22%2C%22sizes%22%3A%22180x180%22%7D%5D%7D">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="DemuConnect">
 <style>
   :root{
     --bg:#f4f5f7;--card:#fff;--line:#eceef2;--line2:#f3f4f7;
@@ -142,6 +147,35 @@
   .flow-empty{padding:60px 20px;text-align:center;color:var(--ink3);font-size:13.5px;line-height:1.9}
   .flow-empty b{display:block;color:var(--ink2);font-size:15px;margin-bottom:6px}
 
+  /* 消息输入框 */
+  .composer{margin-top:14px;display:flex;gap:8px;align-items:flex-end;background:#fff;
+    border:1px solid var(--line);border-radius:20px;padding:8px 8px 8px 14px;
+    position:sticky;bottom:6px;box-shadow:0 10px 28px rgba(20,30,60,.09);z-index:5}
+  .composer textarea{flex:1;min-width:0;border:0;outline:0;resize:none;background:transparent;
+    font:inherit;font-size:14px;line-height:1.55;color:var(--ink);max-height:110px;min-height:26px;padding:5px 0}
+  .composer textarea::placeholder{color:var(--ink3)}
+  .composer .cbtn{height:38px;min-width:38px;border-radius:13px;border:1px solid var(--line);background:#fff;
+    display:grid;place-items:center;color:var(--ink2);flex:0 0 auto;padding:0;cursor:pointer}
+  .composer .cbtn svg{width:17px;height:17px}
+  .composer .cbtn.send{width:auto;padding:0 17px;background:var(--blue);border-color:var(--blue);color:#fff;
+    font-size:13.5px;font-weight:650}
+  .composer .cbtn[disabled]{opacity:.4;pointer-events:none}
+  .composer .cbtn.ok{background:var(--ok);border-color:var(--ok)}
+
+  /* 验证码卡片 / 应用图标 / 缩略图 */
+  .ricon img{width:100%;height:100%;object-fit:cover;border-radius:10px}
+  .bub .code{margin-top:9px;display:flex;align-items:center;gap:10px;background:#f4f6fa;
+    border:1px solid var(--line);border-radius:14px;padding:9px 11px}
+  .row.own .bub .code{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.24)}
+  .bub .code .klab{font-size:10px;letter-spacing:.1em;color:var(--ink3);line-height:1.2}
+  .row.own .bub .code .klab{color:rgba(255,255,255,.7)}
+  .bub .code b{font:650 20px/1.1 ui-monospace,SFMono-Regular,Menlo,monospace;
+    letter-spacing:.16em;color:var(--ink)}
+  .row.own .bub .code b{color:#fff}
+  .bub .code button{margin-left:auto;flex:0 0 auto;border:0;border-radius:10px;padding:7px 11px;
+    font-size:12px;font-weight:650;background:var(--blue-soft);color:var(--blue);cursor:pointer}
+  .bub .thumb{display:block;max-width:220px;max-height:220px;border-radius:12px;margin-top:7px}
+
   /* 设备卡 */
   .devcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(268px,1fr));gap:14px}
   .devcard{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;
@@ -274,6 +308,9 @@
     .statbar{flex-wrap:wrap;gap:10px;font-size:11px}
     .statbar .sb-right{margin-left:0}
     .bub{max-width:88%}
+    .composer{position:sticky;bottom:6px;border-radius:18px;padding:7px 7px 7px 12px}
+    .composer .cbtn{height:36px;min-width:36px}
+    .bub .code b{font-size:18px}
     #toasts{left:12px;right:12px;bottom:76px}
     .toast{max-width:none}
     .capline .when{flex:0 0 84px;font-size:11.5px}
@@ -349,6 +386,15 @@
         </div>
         <div class="flowbar" id="flowDevices" style="margin-top:-6px"></div>
         <div id="flowList"><div class="flow-empty"><b>还没有消息</b>设备连上后，短信验证码、应用通知、剪贴板会在这里按时间排好。</div></div>
+
+        <div class="composer" id="composer">
+          <button class="cbtn" id="btnPick" title="发送图片" aria-label="发送图片">
+            <svg viewBox="0 0 16 16" fill="currentColor"><path d="M2 3.6C2 2.72 2.72 2 3.6 2h8.8c.88 0 1.6.72 1.6 1.6v8.8c0 .88-.72 1.6-1.6 1.6H3.6A1.6 1.6 0 0 1 2 12.4V3.6Zm1.5.1v6.06l2.2-2.2a.75.75 0 0 1 1.06 0l1.5 1.5 1.28-1.28a.75.75 0 0 1 1.06 0l1.4 1.4V3.7H3.5Zm9 7.02-1.9-1.9-1.28 1.28a.75.75 0 0 1-1.06 0l-1.5-1.5-1.76 1.76v.94h8.5v-.58ZM10.6 4.7a1.15 1.15 0 1 1 0 2.3 1.15 1.15 0 0 1 0-2.3Z"/></svg>
+          </button>
+          <input type="file" id="filePick" accept="image/*" style="display:none">
+          <textarea id="msgInput" rows="1" placeholder="发送文字…"></textarea>
+          <button class="cbtn send" id="btnSend" disabled>发送</button>
+        </div>
       </section>
 
       <!-- 设备 -->
@@ -587,6 +633,7 @@
         var t = pickToken(json);
         if (!t) throw new Error("登录成功但没有返回令牌");
         token = t;
+        setTimeout(pullFlows, 600);
         localStorage.setItem(TOKEN_KEY, t);
         $("lgPass").value = "";
         return boot();
@@ -601,7 +648,29 @@
     if (cachedMe) { me = cachedMe; fillAccount(); }
 
     // 有 token 就先把界面放出来，不要卡在登录页等网络
-    if (token){
+    (function bindComposer(){
+    var input = $("msgInput"), sendBtn = $("btnSend"), pick = $("btnPick"), file = $("filePick");
+    if (input){
+      input.addEventListener("input", function(){
+        input.style.height = "26px";
+        input.style.height = Math.min(110, input.scrollHeight) + "px";
+        refreshComposer();
+      });
+      input.addEventListener("keydown", function(ev){
+        if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing){ ev.preventDefault(); sendText(); }
+      });
+    }
+    if (sendBtn) sendBtn.addEventListener("click", sendText);
+    if (pick && file) pick.addEventListener("click", function(){ file.click(); });
+    if (file) file.addEventListener("change", function(){
+      var f = file.files && file.files[0];
+      file.value = "";
+      sendImageFile(f);
+    });
+    refreshComposer();
+  })();
+
+  if (token){
       $("login").style.display = "none";
       $("app").classList.add("on");
     }
@@ -1731,9 +1800,106 @@
   renderEvents();
   if (token){
     boot().catch(function(err){ note(err.message || "登录状态已失效，请重新登录"); });
+    // 消息页不依赖"先打开一台设备"：直接拉服务端缓存，每 12 秒补一次
+    pullFlows();
+    setInterval(pullFlows, 12000);
+    document.addEventListener("visibilitychange", function(){
+      if (!document.hidden) pullFlows();
+    });
   }
 
-  /* ================= 消息（由手机推送解密后的正文） ================= */
+  /* ================= 从网页发消息 =================
+     网页本身不算一台设备：消息经服务端转给一台在线设备，
+     由那台设备用账户身份发出，手机和桌面看到的是同一条会话。
+     ================= */
+  function onlineDevices(){
+    return (devices || []).filter(function(d){ return d.online; });
+  }
+
+  function sendTarget(){
+    if (current && current.online) return current;
+    var list = onlineDevices();
+    return list.length ? list[0] : null;
+  }
+
+  function refreshComposer(){
+    var input = $("msgInput"), sendBtn = $("btnSend");
+    if (!input || !sendBtn) return;
+    var target = sendTarget();
+    input.placeholder = target ? ("发送到 " + (target.name || "设备")) : "没有在线设备，先让设备上线";
+    sendBtn.disabled = !input.value.trim() || !target;
+  }
+
+  function pullFlows(){
+    if (!token) return;
+    api("/api/flows").then(function(json){
+      (json.devices || []).forEach(function(d){
+        if (d.flows && d.flows.length) ingestFlows(d.flows, false);
+        if (d.conn && d.conn.length && !connLog.length){
+          connLog = d.conn;
+          renderConn();
+        }
+      });
+      refreshComposer();
+    }).catch(function(){});
+  }
+
+  function afterSend(){
+    var input = $("msgInput");
+    if (input){ input.value = ""; input.style.height = "26px"; }
+    refreshComposer();
+    setTimeout(pullFlows, 900);
+    setTimeout(pullFlows, 2600);
+  }
+
+  function sendText(){
+    var input = $("msgInput");
+    if (!input) return;
+    var text = input.value.trim();
+    if (!text) return;
+    var target = sendTarget();
+    if (!target){ toast("没有在线设备，消息发不出去", true); return; }
+    var btn = $("btnSend");
+    if (btn) btn.disabled = true;
+    api("/api/send", { method: "POST", body: { device: target.device_id, body: text } })
+      .then(function(){ afterSend(); })
+      .catch(function(err){
+        toast(err.message || "发送失败", true);
+        refreshComposer();
+      });
+  }
+
+  /** 图片先在浏览器里压到长边 1280 的 JPEG 再发，几十 KB，手机上直接就是一张图。 */
+  function sendImageFile(file){
+    if (!file) return;
+    var target = sendTarget();
+    if (!target){ toast("没有在线设备，图片发不出去", true); return; }
+    var reader = new FileReader();
+    reader.onload = function(){
+      var img = new Image();
+      img.onload = function(){
+        var maxSide = 1280;
+        var scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        var w = Math.max(1, Math.round(img.width * scale));
+        var h = Math.max(1, Math.round(img.height * scale));
+        var cv = document.createElement("canvas");
+        cv.width = w; cv.height = h;
+        cv.getContext("2d").drawImage(img, 0, 0, w, h);
+        var data = cv.toDataURL("image/jpeg", 0.82).split(",")[1] || "";
+        if (!data){ toast("图片处理失败", true); return; }
+        toast("正在发送图片…");
+        api("/api/send", { method: "POST", body: {
+          device: target.device_id, kind: "IMAGE", name: file.name || "图片", data: data
+        } }).then(function(){ afterSend(); })
+          .catch(function(err){ toast(err.message || "图片发送失败", true); });
+      };
+      img.onerror = function(){ toast("图片打不开", true); };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  /* ================= 消息（由设备推送解密后的正文） ================= */
   var flows = [], flowKind = "", flowSrc = "", unseen = 0, connLog = [];
   var KIND_LABEL = { SMS: "短信", APP_NOTIFICATION: "通知", CLIPBOARD: "剪贴板", USER_TEXT: "文字", IMAGE: "图片" };
   var KIND_MARK = { SMS: "信", APP_NOTIFICATION: "通", CLIPBOARD: "贴", USER_TEXT: "字", IMAGE: "图" };
@@ -1774,6 +1940,34 @@
     renderFlows();
   }
 
+  /** 短信/通知里抓验证码：验证码 123456、code: 123456、独立六位数字都算。 */
+  function extractCode(f){
+    var body = f.body || "";
+    if (!body) return "";
+    if (f.kind !== "SMS" && f.kind !== "APP_NOTIFICATION") return "";
+    var m = body.match(/(?:验证码|校验码|动态码|确认码|verification code|code)[^0-9]{0,14}(\d{4,8})/i);
+    if (m) return m[1];
+    if (/验证码|校验码|动态码/.test(body)){
+      m = body.match(/\b(\d{4,8})\b/);
+      if (m) return m[1];
+    }
+    return "";
+  }
+
+  function copyText(text){
+    if (!text) return;
+    if (navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).catch(function(){ legacyCopy(text); });
+    } else legacyCopy(text);
+  }
+  function legacyCopy(text){
+    var ta = document.createElement("textarea");
+    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand("copy"); } catch(e){}
+    ta.remove();
+  }
+
   function renderFlows(){
     var box = $("flowList");
     if (!box) return;
@@ -1795,17 +1989,34 @@
       var label = KIND_LABEL[f.kind] || "";
       var title = f.title || (f.address || "");
       var body = f.body || "";
-      var long = body.length > 120;
+      var code = extractCode(f);
+      var long = body.length > 140;
+      var icon = f.icon
+        ? '<div class="ricon"><img alt="" src="data:image/png;base64,' + esc(f.icon) + '"></div>'
+        : '<div class="ricon">' + mark + '</div>';
+      var thumb = f.thumb
+        ? '<img class="thumb" alt="" src="data:image/jpeg;base64,' + esc(f.thumb) + '">' : "";
       html += '<div class="row' + (f.own ? " own" : "") + '">' +
-        (f.own ? "" : '<div class="ricon">' + mark + '</div>') +
+        (f.own ? "" : icon) +
         '<div class="bub" data-i="' + idx + '">' +
           '<div class="top"><span>' + esc(who) + '</span><span>' + esc(label) + '</span><span>' + hm(f.at) + '</span></div>' +
           (title ? '<div class="ttl">' + esc(title) + '</div>' : "") +
-          '<div class="txt' + (long ? " clamp" : "") + '">' + esc(body) + '</div>' +
+          (code ? '<div class="code"><div><div class="klab">验证码</div><b>' + esc(code) +
+            '</b></div><button data-code="' + esc(code) + '">复制</button></div>' : "") +
+          thumb +
+          (body ? '<div class="txt' + (long ? " clamp" : "") + '">' + esc(body) + '</div>' : "") +
           (long ? '<div class="more">展开全文</div>' : "") +
         '</div></div>';
     });
     box.innerHTML = '<div class="bubwrap">' + html + '</div>';
+    Array.prototype.forEach.call(box.querySelectorAll(".bub .code button"), function(el){
+      el.addEventListener("click", function(ev){
+        ev.stopPropagation();
+        copyText(el.getAttribute("data-code") || "");
+        el.textContent = "已复制";
+        setTimeout(function(){ el.textContent = "复制"; }, 1400);
+      });
+    });
     Array.prototype.forEach.call(box.querySelectorAll(".bub"), function(el){
       el.addEventListener("click", function(){
         var t = el.querySelector(".txt"), more = el.querySelector(".more");

@@ -165,6 +165,26 @@ class MessageCenter(
         }
     }
 
+    /**
+     * 网页端发图：浏览器已经压过一道，这里再按同样规格压成缩略图走账户通道，
+     * 不依赖 P2P 传输，网页关掉也能在手机、桌面看到这张图。
+     */
+    fun sendImageBytes(name: String, bytes: ByteArray) {
+        scope.launch {
+            val thumb = thumbnailBase64FromBytes(bytes) ?: return@launch
+            val id = UUID.randomUUID().toString()
+            val now = System.currentTimeMillis()
+            val payload = JSONObject()
+                .put("type", FlowKind.IMAGE.name)
+                .put("text", name.ifBlank { "图片" }.take(60))
+                .put("size", bytes.size.toLong())
+                .put("thumb", thumb)
+            accept(payload, id, crypto.deviceId, "本机", now, own = true)
+            enqueue(id, now, payload)
+            requestSync()
+        }
+    }
+
     private fun imageMeta(uri: android.net.Uri): Pair<String, Long>? = runCatching {
         var name = "图片"
         var size = 0L
@@ -178,6 +198,40 @@ class MessageCenter(
         }
         name to size
     }.getOrNull()
+
+    private fun thumbnailBase64FromBytes(bytes: ByteArray): String? = runCatching {
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+        var sample = 1
+        while (bounds.outWidth / sample > 1600 || bounds.outHeight / sample > 1600) sample *= 2
+        val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+        val raw = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+            ?: return@runCatching null
+        compressToBase64(raw)
+    }.getOrNull()
+
+    /** 缩到长边 1280 再逐档降质量，压到 40KB 就停。 */
+    private fun compressToBase64(raw: android.graphics.Bitmap): String {
+        val maxSide = maxOf(raw.width, raw.height)
+        val scaled = if (maxSide > 1280) {
+            val ratio = 1280f / maxSide
+            android.graphics.Bitmap.createScaledBitmap(
+                raw, (raw.width * ratio).toInt().coerceAtLeast(1), (raw.height * ratio).toInt().coerceAtLeast(1), true,
+            ).also { if (it !== raw) raw.recycle() }
+        } else raw
+        var quality = 72
+        var bytes: ByteArray? = null
+        while (quality >= 30) {
+            val buffer = java.io.ByteArrayOutputStream()
+            scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, buffer)
+            bytes = buffer.toByteArray()
+            if (bytes.size <= 40 * 1024) break
+            quality -= 12
+        }
+        if (scaled !== raw) scaled.recycle() else scaled.recycle()
+        return android.util.Base64.encodeToString(bytes ?: ByteArray(0), android.util.Base64.NO_WRAP)
+    }
 
     /** 压成 ≤60KB 的 JPEG base64：先缩到长边 1280，再逐档降质量，压到 40KB 就停。 */
     private fun thumbnailBase64(uri: android.net.Uri): String? = runCatching {
