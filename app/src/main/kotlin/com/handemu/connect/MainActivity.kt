@@ -518,7 +518,10 @@ private fun DemuConnectApp(
         val current = detail
         detail = when {
             current != null && current.startsWith(SCREEN_PREFIX) -> {
-                // 离开控制页只移除界面，连接在应用级继续运行；结束使用页内明确按钮。
+                // 退出远控就真的断开，不能只把界面收起来。
+                // 之前是「只关界面、连接继续」，结果人已经退出去了，被控机在放视频，
+                // 声音还从这台手机里出来——用户完全不知道该在哪关。
+                app.screen.stopViewer()
                 DEVICE_DETAIL_PREFIX + current.removePrefix(SCREEN_PREFIX)
             }
             // 从哪个页面进来的就回哪个页面，不能一律跳到「已配对设备」。
@@ -646,7 +649,7 @@ private fun DemuConnectApp(
                         onUnlock = { app.screen.unlockWithPin(it) },
                         onWake = { app.screen.wakeScreen() },
                         onSwipeTest = { app.screen.swipeTest() },
-                        onBack = { detail = DEVICE_DETAIL_PREFIX + peerId },
+                        onBack = { goBack() },
                         linkMode = linkModes[screenState.peerId],
                     )
                 } else if (detail != null && detail!!.startsWith(DEVICE_DETAIL_PREFIX)) {
