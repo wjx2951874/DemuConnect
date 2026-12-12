@@ -18,7 +18,7 @@ import kotlin.concurrent.thread
 /**
  * 桌面端作为「观看 + 控制端」接管一台手机的屏幕。
  *
- * 被控端跑的是官方 scrcpy-server（4.1，与 Kitea 验证过的版本一致），所以这里说的是 scrcpy 协议而不是自研格式：
+ * 被控端跑的是官方 scrcpy-server（5.0.1），所以这里说的是 scrcpy 协议而不是自研格式：
  * video 流 `dummy(1) + 设备名(64) + codecId(4)` 之后是「12 字节头 + payload」，control 流是
  * scrcpy 的二进制 control_msg。外壳（SCREEN_OFFER / SCREEN_READY / 三条数据流）沿用 Demu 自己的握手。
  */
@@ -28,7 +28,7 @@ class ScreenSession(
     val peerName: String,
 ) {
     companion object {
-        private const val SERVER_VERSION = "4.1"
+        private const val SERVER_VERSION = "5.0.1"
         private const val CONFIG_FLAG = 1L shl 62
         private const val KEY_FLAG = 1L shl 61
 
