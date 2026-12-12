@@ -935,6 +935,18 @@
 
   /* ---- 视频 ---- */
   var decoder = null, codecString = "", videoConfig = null, lastPts = 0;
+  var lastDecodedAt = 0, lastFrameIn = 0, lastKeyReqAt = 0;
+
+  /** 让手机端 scrcpy 立刻重发一帧关键帧：控制消息 17（RESET_VIDEO），单字节。 */
+  function requestKeyframe(why){
+    var now = Date.now();
+    if (now - lastKeyReqAt < 2500) return;
+    lastKeyReqAt = now;
+    try {
+      send(CH_CONTROL, new Uint8Array([17]));
+      logEvent("warn", "画面卡住，已请求设备重发关键帧" + (why ? "（" + why + "）" : ""));
+    } catch (e) {}
+  }
 
   function ensureDecoder(){
     if (decoder && decoder.state !== "closed") return;
@@ -945,9 +957,10 @@
     decoder = new VideoDecoder({
       output: function(frame){ draw(frame); frame.close(); },
       error: function(e){
-        logEvent("err", "视频解码错误：" + (e && e.message ? e.message : e));
+        logEvent("err", "视频解码出错，正在重建解码器并请求关键帧");
         try { decoder.close(); } catch(_){}
         decoder = null;
+        requestKeyframe("解码错误");
       }
     });
     try {
@@ -976,8 +989,14 @@
   }
 
   function onVideoFrame(payload, key, pts){
-    ensureDecoder();
-    if (!decoder || decoder.state !== "configured") return;
+    if (!decoder || decoder.state !== "configured"){
+      if (!key) return;          // 解码器没就绪时，非关键帧丢了也没用
+      ensureDecoder();
+      if (!decoder || decoder.state !== "configured") return;
+    }
+    // 浏览器解码跟不上时继续灌帧只会让延迟越积越大，干脆丢掉这次的 delta 帧
+    if (!key && decoder.decodeQueueSize > 8) return;
+    lastFrameIn = Date.now();
     var data = payload;
     if (key && videoConfig){
       data = new Uint8Array(videoConfig.length + payload.length);
@@ -1036,6 +1055,7 @@
     if (pill && pill.classList.contains("err")) setConn("已连接", "on");
     $("screenwrap").classList.add("ready");
     lastVideoAt = Date.now();
+    lastDecodedAt = lastVideoAt;
     fpsFrames++;
     var t = performance.now();
     if (!lastFpsAt) lastFpsAt = t;
@@ -1875,6 +1895,10 @@
       c.classList.add("on");
       renderFlows();
     });
+  });
+
+  document.addEventListener("visibilitychange", function(){
+    if (!document.hidden && session && session.ready) requestKeyframe("切回页面");
   });
 
   // 打开消息页就把红点清掉
