@@ -744,7 +744,9 @@ private fun smsBrand(body: String): String? =
 
 /** 短信里的验证码：4–8 位数字，且上下文提到验证码/校验码这类词。 */
 private fun codeOf(item: FlowMessage): String? {
-    if (item.kind != FlowKind.SMS) return null
+    // 验证码不一定以短信形式到达：微信、QQ、某些服务号会走通知。
+    // 只要正文/标题里有验证码字样加数字，就给同一张可复制卡片。
+    if (item.kind != FlowKind.SMS && item.kind != FlowKind.APP_NOTIFICATION) return null
     val body = item.body
     if (!body.contains("验证码") && !body.contains("校验码") &&
         !body.contains("动态码") && !body.contains("code", ignoreCase = true)

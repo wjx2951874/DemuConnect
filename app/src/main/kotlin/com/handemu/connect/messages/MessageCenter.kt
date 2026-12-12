@@ -268,13 +268,13 @@ class MessageCenter(
         val minute = occurredAt / 60_000L
         val fingerprint = clean.replace(Regex("\\s+"), " ").take(200)
         val eventId = stableEventId("sms:$address:$minute:$fingerprint")
-        enqueue(
-            eventId,
-            occurredAt,
-            JSONObject().put("type", FlowKind.SMS.name)
-                .put("address", address.take(60))
-                .put("body", clean.take(16_000)),
-        )
+        val payload = JSONObject().put("type", FlowKind.SMS.name)
+            .put("address", address.take(60))
+            .put("body", clean.take(16_000))
+        // 发出设备自己也要在列表里看到这一条：之前只进 outbox，只有对端看得到，
+        // 本机像是「什么都没发生」，用户没法判断到底转出去没有。
+        accept(payload, eventId, crypto.deviceId, "本机", occurredAt, own = true)
+        enqueue(eventId, occurredAt, payload)
         requestSync()
     }
 
