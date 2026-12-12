@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -136,6 +137,9 @@ fun DemuAccountPage(
 
     Scaffold(
         containerColor = MiuixTheme.colorScheme.surface,
+        // TopAppBar 自带状态栏 padding，Scaffold 默认又让一份 systemBars，
+        // 两份叠起来就是标题上面那一大段空白（Steps 没有这段，就是因为它不吃第二份）。
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = Modifier
             .fillMaxSize()
             // 大标题折叠要靠这条连接把列表滚动量派发给 TopAppBar，

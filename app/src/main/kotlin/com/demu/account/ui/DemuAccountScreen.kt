@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -356,7 +357,9 @@ fun DemuAccountScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .then(if (embedded) Modifier else Modifier.statusBarsPadding())
+            // 走大标题 TopAppBar 时它自带状态栏 padding，这里再让一次就是双份留白；
+            // 只有「返回箭头 + 表单」的紧凑标题形态才需要自己让。
+            .then(if (!embedded && compactTitle) Modifier.statusBarsPadding() else Modifier)
             .background(MiuixTheme.colorScheme.surface),
     ) {
         val scroll = MiuixScrollBehavior()

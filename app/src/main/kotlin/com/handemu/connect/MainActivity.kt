@@ -90,6 +90,9 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 import com.handemu.connect.account.DemuAccount
 import com.handemu.connect.account.DemuCloudDevice
+import com.demu.account.ui.DemuAccountAvatar
+import com.demu.account.ui.DemuAccountCard
+import com.demu.account.ui.DemuProfile
 import com.handemu.connect.account.DemuAccountState
 import com.handemu.connect.pairing.PairedPeer
 import com.handemu.connect.transfer.FileTransferState
@@ -1464,22 +1467,31 @@ private fun SettingsPage(
             .padding(horizontal = 12.dp)
     ) {
         Spacer(Modifier.height(8.dp))
-        GroupTitle("Demu账户")
-        Card(Modifier.fillMaxWidth()) {
-            ArrowPreference(
-                title = if (accountState.loggedIn) {
-                    accountState.nickname.ifBlank { accountState.username }
-                } else {
-                    "登录 / 注册 Demu 账户"
-                },
-                summary = if (accountState.loggedIn) {
-                    "云端同步已开启 · 设备归入互联分组"
-                } else {
-                    "邮箱验证码注册，云端同步与会员功能"
-                },
-                onClick = { onOpen("账户登录") },
-            )
-        }
+        GroupTitle("账户")
+        // 和 DemuSteps 设置页同一张卡：圆头像 + 昵称 + 用户名 + 右箭头，点整卡进账户页。
+        DemuAccountCard(
+            profile = if (accountState.loggedIn) {
+                DemuProfile(
+                    username = accountState.username,
+                    nickname = accountState.nickname,
+                    email = accountState.email,
+                    avatarUrl = accountState.avatarUrl,
+                    createdAt = accountState.createdAt,
+                )
+            } else null,
+            loginTitle = "登录 / 注册 Demu 账户",
+            loginSubtitle = "邮箱验证码注册，云端同步与会员功能",
+            onClick = { onOpen("账户登录") },
+            avatar = if (accountState.loggedIn) {
+                { size ->
+                    DemuAccountAvatar(
+                        avatarUrl = accountState.avatarUrl,
+                        name = accountState.nickname.ifBlank { accountState.username },
+                        size = size.value.toInt(),
+                    )
+                }
+            } else null,
+        )
 
         GroupTitle("跨设备同步")
         Card(Modifier.fillMaxWidth()) {
