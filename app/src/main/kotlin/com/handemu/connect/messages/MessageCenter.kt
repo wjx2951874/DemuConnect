@@ -109,6 +109,8 @@ class MessageCenter(
     var onClipboard: ((text: String, eventId: String) -> Unit)? = null
 
     init {
+        // 历史消息里存的还是老的低清图标，升级后主动重取一次，否则用户翻旧记录只会觉得“没变化”。
+        refreshIcons()
         scope.launch {
             account.state.collectLatest { state ->
                 accountJob?.cancel()
@@ -338,6 +340,40 @@ class MessageCenter(
      * 手动重拉：把拉取游标退回 0，重新扫一遍云端事件。
      * 旧版本会把「暂时解不开」的事件连游标一起跳过，那些消息只能靠重拉补回来。
      */
+    /**
+     * 把历史消息里的图标重取一遍（只做一次）。
+     *
+     * 0.1.199 之前的图标是 72px 有损图，已经固化在本地存储和云端记录里——光升级客户端，
+     * 老消息不会自己变清晰。这里按包名重新取本机图标覆盖掉；本机没装的应用取不到，
+     * 保持原样（那种只能等对方下次发新消息时带图过来）。
+     */
+    fun refreshIcons() {
+        if (prefs.getInt("icon_refresh", 0) >= 3) return
+        scope.launch {
+            val current = _messages.value
+            var changed = false
+            val next = current.map { item ->
+                val pkg = item.appPackage.ifBlank {
+                    if (item.kind == FlowKind.SMS) {
+                        runCatching { android.provider.Telephony.Sms.getDefaultSmsPackage(context) }
+                            .getOrNull().orEmpty()
+                    } else ""
+                }
+                if (pkg.isBlank()) return@map item
+                val fresh = AppIcons.transferable(context, pkg)
+                if (fresh.isNotBlank() && fresh != item.icon) {
+                    changed = true
+                    item.copy(icon = fresh)
+                } else item
+            }
+            if (changed) {
+                saveMessages(next)
+                _messages.value = next
+            }
+            prefs.edit().putInt("icon_refresh", 3).apply()
+        }
+    }
+
     fun resyncAll() {
         val accountId = activeAccount
         if (accountId.isNotBlank()) {

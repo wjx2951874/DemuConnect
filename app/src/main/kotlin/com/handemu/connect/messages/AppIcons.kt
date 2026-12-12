@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.util.Base64
 import android.util.LruCache
 import java.io.ByteArrayOutputStream
@@ -12,11 +13,13 @@ import java.io.ByteArrayOutputStream
 /**
  * 应用图标取用：
  * - 本机直接向 PackageManager 取原始 drawable，按目标像素绘制，避免 toBitmap 把自适应图标画糊；
- * - 取到的图标同时压成 72px WebP 随加密消息发给其他设备，接收端没装该应用也能显示同一个图标。
+ * - 取到的图标同时压成 192px 无损图随加密消息发给其他设备，接收端没装该应用也能显示同一个图标。
  */
 object AppIcons {
-    private val renderCache = LruCache<String, Bitmap>(96)
-    private val transferCache = LruCache<String, String>(96)
+    // 渲染尺寸提到 288px 后单张约 330 KB，缓存条数必须收紧，否则低内存机型容易吃紧。
+    private val renderCache = LruCache<String, Bitmap>(40)
+    // 一条无损图标 base64 最长 64 KB，缓存太多会白占内存。
+    private val transferCache = LruCache<String, String>(32)
 
     fun bitmap(context: Context, packageName: String, sizePx: Int): Bitmap? {
         if (packageName.isBlank()) return null
@@ -38,19 +41,25 @@ object AppIcons {
     }
 
     /**
-     * 随消息传输的图标：192px WebP（质量 92）。
+     * 随消息传输的图标：192px，**无损**。
      *
-     * 以前是 72px / 质量 80，上限 12 KB——在 3x 屏上图标按 42dp 显示需要 126px，
-     * 72px 等于被硬拉大将近一倍，边缘全是糊的，和系统通知栏里那个图标完全不是一个档次。
-     * 应用图标大多是扁平色块，192px 照样压得很小，实测 3–10 KB，不会明显撑大密文。
+     * 两轮都栽在同一个地方：先是 72px/质量 80 被硬放大，看着糊；换成 192px 后仍然不够，
+     * 因为 WebP 有损压缩会把细线条和渐变抹掉，小图上尤其明显。应用图标是纯色块加细边，
+     * 无损压出来也就十几 KB，没必要为这点体积牺牲观感。
+     * API 30 起用无损 WebP，再老的系统退回 PNG。
      */
     fun transferable(context: Context, packageName: String): String {
         if (packageName.isBlank()) return ""
         transferCache.get(packageName)?.let { return it }
         val bitmap = bitmap(context, packageName, 192) ?: return ""
         val out = ByteArrayOutputStream()
-        runCatching { bitmap.compress(Bitmap.CompressFormat.WEBP, 92, out) }
-        if (out.size() !in 1..32_000) return ""
+        val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Bitmap.CompressFormat.WEBP_LOSSLESS
+        } else {
+            Bitmap.CompressFormat.PNG
+        }
+        runCatching { bitmap.compress(format, 100, out) }
+        if (out.size() !in 1..64_000) return ""
         val text = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
         if (text.isNotEmpty()) transferCache.put(packageName, text)
         return text

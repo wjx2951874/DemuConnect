@@ -843,10 +843,11 @@ private fun iconBitmap(context: Context, item: FlowMessage): androidx.compose.ui
             runCatching { android.provider.Telephony.Sms.getDefaultSmsPackage(context) }.getOrNull().orEmpty()
         } else ""
     }
-    // 顺序很关键：本机装了该应用，就直接用系统给的高清图标（AdaptiveIcon 渲染到 192px），
-    // 它比随消息传过来的位图清楚得多。以前反过来——先解传输图标，72px 的小图盖住了
-    // 本机更好的图，所以同一个应用在通知栏里清晰、在消息页里糊。
-    AppIcons.bitmap(context, pkg, 192)?.let { return it.asImageBitmap() }
+    // 顺序很关键：本机装了该应用，就直接用系统给的高清图标（AdaptiveIcon 渲染到 288px），
+    // 它比随消息传过来的位图清楚得多。以前反过来——先解传输图标，小图盖住了本机更好的图。
+    // 288 不是随手定的：42dp 的框在 3x 屏上要 126px，192px 只有 1.5 倍余量，
+    // 缩小后仍剩一点软；288px 是 2.3 倍超采样，肉眼才觉得跟系统图标一个锐度。
+    AppIcons.bitmap(context, pkg, 288)?.let { return it.asImageBitmap() }
     AppIcons.decode(item.icon)?.let { return it.asImageBitmap() }
     return null
 }
