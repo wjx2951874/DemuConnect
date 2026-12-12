@@ -11,8 +11,8 @@ android {
         applicationId = "com.handemu.connect"
         minSdk = 24
         targetSdk = 35
-        versionCode = 160
-        versionName = "0.1.160"
+        versionCode = 161
+        versionName = "0.1.161"
     }
 
     buildFeatures {

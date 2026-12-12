@@ -13,7 +13,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -61,6 +60,7 @@ import com.handemu.connect.privilege.ExecResult
 import com.handemu.connect.privilege.PermissionWizard
 import com.handemu.connect.privilege.PrivilegeChannel
 import com.handemu.connect.privilege.PrivilegeManager
+import com.handemu.connect.privilege.ShizukuRequestResult
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
@@ -162,15 +162,23 @@ fun OnboardingScreen(
             busy = false
             lastMsg = when {
                 r.ok && real -> "「${item.title}」已生效"
-                r.ok && !real -> {
-                    failedIds[item.id] = true
-                    "「${item.title}」命令执行了但系统没接受，请按下面的路径手动改"
-                }
                 else -> {
                     failedIds[item.id] = true
-                    "「${item.title}」自动修改失败：${r.output.take(60).ifBlank { "权限不足" }}"
+                    // 改不动就直接把人送到对应系统页面，不能只留一句文字。
+                    openSystemPage(context, item)
+                    "「${item.title}」需要在系统设置里手动修改，已为你打开"
                 }
             }
+        }
+    }
+
+    /** 点击一项：能改就改，改不了（没通道 / 上次失败）就直接进系统设置。 */
+    fun clickItem(item: PermissionWizard.Item) {
+        if (busy) return
+        if (!state.anyReady || failedIds[item.id] == true) {
+            openSystemPage(context, item)
+        } else {
+            togglePermission(item)
         }
     }
 
@@ -239,56 +247,54 @@ fun OnboardingScreen(
                     STEP_PRIVILEGE -> StepPage(
                         icon = MiuixIcons.Unlock,
                         title = "控制权限",
-                        subtitle = "两个都能授，也可以只授一个；同时有时优先走 Root，Root 掉线再用 Shizuku",
+                        subtitle = "Root 与 Shizuku 任选其一即可，两者都有时优先用 Root",
                     ) {
                         PrivilegePanel(
                             rootAvailable = state.rootAvailable,
-                            rootDetail = state.rootDetail,
                             shizukuAuthorized = state.shizukuAuthorized,
                             shizukuAvailable = state.shizukuAvailable,
                             shizukuInstalled = state.shizukuInstalled,
                             busy = busy,
-                            onRetest = { privilege.checkRoot() },
+                            statusText = lastMsg,
+                            onRootManager = {
+                                lastMsg = if (privilege.openRootManager() != null) {
+                                    "已打开 Root 管理器，请在授权列表里允许 Demu"
+                                } else {
+                                    "未找到 Root 管理器，请确认已安装 KernelSU 或 Magisk"
+                                }
+                            },
                             onRoot = {
                                 if (!busy) {
                                     busy = true
                                     lastMsg = ""
                                     scope.launch {
-                                        val r = privilege.exec("id", preferRoot = true)
+                                        val r = privilege.requestRoot()
                                         busy = false
-                                        // 成功也可能是 Shizuku 通道顶上的，别把功劳记到 Root 头上，
-                                        // 否则面板显示“已获得 Root 权限”，Root 那行却还是“去授权”。
-                                        lastMsg = when {
-                                            r.ok && r.channel == PrivilegeChannel.Root -> "Root 已授权"
-                                            r.ok -> "Root 没成功，当前走 ${r.channel?.label ?: "其他"} 通道"
-                                            else -> "Root 未授权：${r.output.take(40)}"
+                                        lastMsg = if (r.ok) {
+                                            "已获得 Root 权限"
+                                        } else {
+                                            // 失败必须给出口：直接弹到管理器，让用户能当场去授权。
+                                            val opened = privilege.openRootManager() != null
+                                            if (opened) "未获得 Root 权限，已打开管理器，请在其中允许 Demu"
+                                            else "未获得 Root 权限，请确认 Root 管理器已安装并授权"
                                         }
                                     }
                                 }
                             },
                             onShizuku = {
-                                lastMsg = runCatching {
-                                    val r = privilege.requestShizuku()
-                                    if (r.toString().contains("Granted", true)) "Shizuku 已授权" else "Shizuku：$r"
-                                }.getOrElse { "Shizuku 调用失败" }
+                                lastMsg = when (runCatching { privilege.requestShizuku() }.getOrNull()) {
+                                    ShizukuRequestResult.Authorized -> "Shizuku 已授权"
+                                    ShizukuRequestResult.Requested -> "已在 Shizuku 中弹出授权请求"
+                                    ShizukuRequestResult.NeedsStart -> "Shizuku 服务未运行，请先启动"
+                                    ShizukuRequestResult.NotInstalled -> "未安装 Shizuku"
+                                    null -> "Shizuku 请求失败"
+                                }
                             },
                         )
-                        // 两个通道都没有授权时，才给「普通用户继续」这条退路；有权限就不必出现。
+                        // 两个通道都没有时才给普通模式入口；有权限就不出现。
                         if (!state.rootAvailable && !state.shizukuAuthorized) {
                             Spacer(Modifier.height(12.dp))
                             NormalModeCard(onContinue = { step = STEP_PERMISSIONS })
-                        }
-                        // 以前这里只丢一行字，用户看不出是没授权还是 su 不在默认路径。
-                        // 现在结果和逐条实测记录都摊在 Root 卡片里，这行只在有明确动作反馈时出现。
-                        if (lastMsg.isNotBlank() && lastMsg.startsWith("Root 没")) {
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                text = lastMsg,
-                                style = MiuixTheme.textStyles.footnote1,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier.fillMaxWidth(),
-                                textAlign = TextAlign.Center,
-                            )
                         }
                     }
 
@@ -296,16 +302,16 @@ fun OnboardingScreen(
                         icon = MiuixIcons.Settings,
                         title = "更多权限",
                         subtitle = if (state.anyReady) {
-                            "能替你改的直接改，改不动的会告诉你手动路径"
+                            "可自动完成的会直接生效，其余需在系统设置中开启"
                         } else {
-                            "没有提权通道，点每一项会跳到对应的系统页面手动开"
+                            "未获得提权通道，点击每一项将打开对应的系统设置"
                         },
                     ) {
                         if (state.anyReady) {
                             AppCard {
                                 BasicComponent(
                                     title = "批量操作",
-                                    summary = if (busy) "正在处理…" else "开和关都能一键，改不动的会标出来",
+                                    summary = if (busy) "正在处理" else "开启或关闭所有可自动修改的项目",
                                 )
                                 Row(
                                     modifier = Modifier
@@ -319,7 +325,7 @@ fun OnboardingScreen(
                                         colors = ButtonDefaults.buttonColorsPrimary(),
                                         modifier = Modifier.weight(1f),
                                     ) {
-                                        Text(if (busy) "处理中…" else "一键开启")
+                                        Text(if (busy) "处理中" else "一键开启")
                                     }
                                     Button(
                                         onClick = { runAll(false) },
@@ -337,17 +343,14 @@ fun OnboardingScreen(
                             val okState = granted[item.id]
                             val failed = failedIds[item.id] == true
                             AppCard(
-                                onClick = { togglePermission(item) },
+                                onClick = { clickItem(item) },
                             ) {
                                 BasicComponent(
                                     title = item.title,
-                                    // 小字按状态分级：没拿到权限就只说这项管什么，
-                                    // 拿到了才补“已生效/怎么关”，失败才摊手动路径。
-                                    summary = when {
-                                        failed -> "${item.desc}\n自动修改没生效，${item.manualHint}"
-                                        okState == true -> "${item.desc}\n已生效，点右侧开关可以关掉"
-                                        okState == false -> "${item.desc}\n还没开启，点这一行可以打开"
-                                        else -> item.desc
+                                    summary = if (failed) {
+                                        "${item.desc}\n未生效，点此前往系统设置"
+                                    } else {
+                                        item.desc
                                     },
                                     summaryColor = if (failed) {
                                         BasicComponentDefaults.summaryColor(
@@ -368,7 +371,7 @@ fun OnboardingScreen(
                                             else -> Column(horizontalAlignment = Alignment.End) {
                                                 Switch(
                                                     checked = okState == true,
-                                                    onCheckedChange = { togglePermission(item) },
+                                                    onCheckedChange = { clickItem(item) },
                                                 )
                                                 if (failed) {
                                                     Text(
@@ -641,98 +644,81 @@ private fun CheckBoxMark() {
     )
 }
 
-/** 控制权限：Root 与 Shizuku 各一张卡。 */
+/** 控制权限：Root 与 Shizuku 两张同构卡，只给状态和动作，不摊技术日志。 */
 @Composable
 private fun PrivilegePanel(
     rootAvailable: Boolean,
-    rootDetail: String,
     shizukuAuthorized: Boolean,
     shizukuAvailable: Boolean,
     shizukuInstalled: Boolean,
     busy: Boolean,
+    statusText: String,
     onRoot: () -> Unit,
-    onRetest: () -> Unit,
+    onRootManager: () -> Unit,
     onShizuku: () -> Unit,
 ) {
     AppCard {
         BasicComponent(
-            title = "Root 权限",
-            summary = if (rootAvailable) "已接管：画面、声音、控制全部直接可用" else "最高权限通道，画面与声音都能免确认",
-            endActions = {
-                if (rootAvailable) CheckBoxMark()
-            },
+            title = "Root",
+            summary = if (rootAvailable) "已授权" else "未授权",
+            endActions = { if (rootAvailable) CheckBoxMark() },
         )
         if (!rootAvailable) {
-            Button(
-                onClick = onRoot,
-                enabled = !busy,
-                colors = ButtonDefaults.buttonColorsPrimary(),
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.End,
             ) {
-                Text(if (busy) "正在检测…" else "去授权")
-            }
-        }
-        // 检测失败不该只丢一句“检测不到”。把每条 su 的真实返回摊开，
-        // 用户自己就能看出是没授予、还是 su 在别的路径。
-        if (rootDetail.isNotBlank()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
-            ) {
-                Text(
-                    text = if (rootAvailable) "检测记录" else "没检测到 Root，实测记录如下",
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                TextButton(
+                    text = "打开管理器",
+                    onClick = onRootManager,
+                    modifier = Modifier.padding(end = 4.dp),
                 )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = rootDetail,
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            MiuixTheme.colorScheme.surfaceContainer,
-                            RoundedCornerShape(10.dp),
-                        )
-                        .padding(10.dp),
+                TextButton(
+                    text = if (busy) "请求中" else "授权",
+                    onClick = onRoot,
+                    enabled = !busy,
                 )
             }
         }
-        TextButton(
-            text = if (busy) "检测中…" else "重新检测 Root",
-            onClick = onRetest,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-        )
     }
     Spacer(Modifier.height(12.dp))
     AppCard {
         BasicComponent(
             title = "Shizuku",
             summary = when {
-                shizukuAuthorized -> "已授权，可以抓取系统播放的声音"
+                shizukuAuthorized -> "已授权"
                 shizukuAvailable -> "已运行，等待授权"
-                shizukuInstalled -> "已安装，还没有运行"
-                else -> "没有安装也能用，之后可以再开"
+                shizukuInstalled -> "已安装，未运行"
+                else -> "未安装"
             },
-            endActions = {
-                if (shizukuAuthorized) CheckBoxMark()
-            },
+            endActions = { if (shizukuAuthorized) CheckBoxMark() },
         )
         if (!shizukuAuthorized) {
-            TextButton(
-                text = "去授权",
-                onClick = onShizuku,
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            )
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(
+                    text = if (shizukuAvailable) "授权" else if (shizukuInstalled) "启动" else "了解",
+                    onClick = onShizuku,
+                    enabled = !busy,
+                )
+            }
         }
+    }
+    if (statusText.isNotBlank()) {
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = statusText,
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.fillMaxWidth(),
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -741,11 +727,11 @@ private fun PrivilegePanel(
 private fun NormalModeCard(onContinue: () -> Unit) {
     AppCard {
         BasicComponent(
-            title = "先不提权也能用",
-            summary = "普通模式下每次投屏需要确认一次，声音无法转发；随时可以在设置里补上",
+            title = "以普通权限继续",
+            summary = "投屏每次需要确认，声音无法转发；之后可随时在设置中补授权",
         )
         TextButton(
-            text = "以普通用户继续",
+            text = "继续",
             onClick = onContinue,
             modifier = Modifier
                 .fillMaxWidth()
@@ -847,7 +833,7 @@ private fun OnboardingControls(
 @Composable
 private fun WelcomePage(onContinue: () -> Unit) {
     val alpha = remember { Animatable(0f) }
-    val scale = remember { Animatable(0.86f) }
+    val scale = remember { Animatable(0.9f) }
 
     LaunchedEffect(Unit) {
         launch { alpha.animateTo(1f, tween(320, easing = IntroSinOut)) }
@@ -856,68 +842,58 @@ private fun WelcomePage(onContinue: () -> Unit) {
 
     val icon = rememberAppIcon()
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        // 照 Nexio 首启页的比例：圆键直径约屏宽 26%，圆心落在屏高 78% 附近。
-        val diameter = (maxWidth * 0.26f).coerceAtMost(112.dp)
-        val arrowSize = diameter * 0.34f
-        val bottomGap = (maxHeight * 0.216f - diameter / 2).coerceAtLeast(40.dp)
-
+    Box(Modifier.fillMaxSize()) {
         Column(
-            Modifier.fillMaxSize().padding(horizontal = 24.dp),
+            Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
         ) {
             if (icon != null) {
                 Image(
                     bitmap = icon,
                     contentDescription = null,
                     modifier = Modifier
-                        .size(120.dp)
+                        .size(96.dp)
                         .graphicsLayer {
                             this.alpha = alpha.value
                             scaleX = scale.value
                             scaleY = scale.value
                         },
                 )
-            } else {
-                Text(
-                    text = "Demu",
-                    fontSize = 48.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MiuixTheme.colorScheme.onBackground,
-                )
             }
-            Spacer(Modifier.height(26.dp))
+            Spacer(Modifier.height(22.dp))
             Text(
-                text = "Demu互联",
-                fontSize = 36.sp,
-                fontWeight = FontWeight.Bold,
+                text = "Demu 互联",
+                fontSize = 30.sp,
+                fontWeight = FontWeight.SemiBold,
                 color = MiuixTheme.colorScheme.onBackground,
+                modifier = Modifier.graphicsLayer { this.alpha = alpha.value },
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "手机与电脑之间直传剪贴板、通知和文件",
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                textAlign = TextAlign.Center,
                 modifier = Modifier.graphicsLayer { this.alpha = alpha.value },
             )
         }
 
-        Box(
-            Modifier
+        // 底部主操作：与系统首启页一致的一整枚主色胶囊，不再用圆球。
+        Button(
+            onClick = onContinue,
+            colors = ButtonDefaults.buttonColorsPrimary(),
+            cornerRadius = 25.dp,
+            minHeight = 50.dp,
+            modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = bottomGap),
-            contentAlignment = Alignment.Center,
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 48.dp)
+                .fillMaxWidth(),
         ) {
-            Button(
-                onClick = onContinue,
-                cornerRadius = diameter / 2,
-                minWidth = diameter,
-                minHeight = diameter,
-                insideMargin = PaddingValues(0.dp),
-                colors = ButtonDefaults.buttonColorsPrimary(),
-            ) {
-                Icon(
-                    imageVector = MiuixIcons.ChevronForward,
-                    contentDescription = "继续",
-                    tint = MiuixTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(arrowSize),
-                )
-            }
+            Text("开始使用")
         }
     }
 }

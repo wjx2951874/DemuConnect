@@ -194,6 +194,60 @@ class PrivilegeManager(private val context: Context) {
         return runCatching { context.startActivity(intent); true }.getOrDefault(false)
     }
 
+    /**
+     * 打开已安装的 Root 管理器。
+     * 用户说「点授权没反应」的根因是之前只做探测：su 被拒后没有任何界面。
+     * 这里直接拉起 KernelSU / KernelSU Next / SukiSU / APatch / Magisk 的管理界面。
+     */
+    fun openRootManager(): String? {
+        val candidates = listOf(
+            "me.weishu.kernelsu",
+            "com.rifsxd.ksunext",
+            "com.sukisu.ultra",
+            "me.bmax.apatch",
+            "com.topjohnwu.magisk",
+        )
+        for (pkg in candidates) {
+            val intent = context.packageManager.getLaunchIntentForPackage(pkg) ?: continue
+            val ok = runCatching {
+                context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                true
+            }.getOrDefault(false)
+            if (ok) return pkg
+        }
+        return null
+    }
+
+    /** 真去要一次 Root 权限：发 su 请求（未决时会弹授权框），而不是只检测。 */
+    suspend fun requestRoot(): ExecResult = withContext(Dispatchers.IO) {
+        val paths = buildList {
+            suPath?.let { add(it) }
+            addAll(
+                listOf(
+                    "su",
+                    "/data/adb/ksu/bin/su",
+                    "/data/adb/magisk/su",
+                    "/system/bin/su",
+                    "/system/xbin/su",
+                ),
+            )
+        }.distinct()
+        var last = ExecResult(-1, "没有可用的 su", PrivilegeChannel.Root)
+        for (path in paths) {
+            val r = execArgv(listOf(path, "-c", "id"), 20_000, PrivilegeChannel.Root)
+            if (r.code == 0 && r.output.contains("uid=0")) {
+                suPath = path
+                prefs.edit().putBoolean(KEY_ROOT_OK, true).putBoolean(KEY_ROOT_CHECKED, true).apply()
+                _state.update { it.copy(rootAvailable = true, rootChecked = true) }
+                return@withContext r
+            }
+            last = r
+        }
+        prefs.edit().putBoolean(KEY_ROOT_OK, false).putBoolean(KEY_ROOT_CHECKED, true).apply()
+        _state.update { it.copy(rootAvailable = false, rootChecked = true) }
+        last
+    }
+
     fun requestShizuku(): ShizukuRequestResult {
         refresh()
         val current = _state.value
