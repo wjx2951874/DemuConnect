@@ -51,9 +51,12 @@ fun SyncAdvancedPage(
     messageState: MessageCenterState,
     smsForwardEnabled: Boolean = false,
     onSmsForwardChange: (Boolean) -> Unit = {},
+    /** 补发最近 30 分钟的验证码，返回实际补发条数；-1 表示转发没开。 */
+    onResendSms: suspend () -> Int = { 0 },
     onOpen: (String) -> Unit,
 ) {
     val smsCtx = LocalContext.current
+    val smsScope = rememberCoroutineScope()
     // 这三项是验证码能不能到的全部前提，用户从系统设置里改完回来要能立刻看到变化。
     var smsReadGranted by remember {
         mutableStateOf(com.handemu.connect.messages.SmsAccess.readSmsGranted(smsCtx))
@@ -61,6 +64,8 @@ fun SyncAdvancedPage(
     var smsRestricted by remember {
         mutableStateOf(com.handemu.connect.messages.SmsAccess.restrictedAllowed(smsCtx))
     }
+    var resendBusy by remember { mutableStateOf(false) }
+    var resendText by remember { mutableStateOf("") }
     var smsBroadcast by remember {
         mutableStateOf(com.handemu.connect.messages.SmsAccess.receiveSmsGranted(smsCtx))
     }
@@ -141,6 +146,29 @@ fun SyncAdvancedPage(
                             color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                         )
                     }
+                    ArrowPreference(
+                        title = "补发最近的验证码",
+                        summary = if (resendBusy) {
+                            "正在扫描最近 30 分钟…"
+                        } else {
+                            resendText.ifBlank { "刚到的验证码没到对端？点这里按时间窗重扫一遍" }
+                        },
+                        onClick = {
+                            if (resendBusy) return@ArrowPreference
+                            resendBusy = true
+                            resendText = ""
+                            smsScope.launch {
+                                val n = runCatching { onResendSms() }.getOrElse { -1 }
+                                resendBusy = false
+                                resendText = when {
+                                    n == -1 -> "转发开关没开，先把上面的开关打开"
+                                    n == -2 -> "未登录账户，验证码发不出去；先登录再补发"
+                                    n == 0 -> "最近 30 分钟没有验证码短信"
+                                    else -> "已补发 $n 条，去对端看看"
+                                }
+                            }
+                        },
+                    )
                 }
             }
         }

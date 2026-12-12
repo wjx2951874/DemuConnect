@@ -10,6 +10,8 @@ import com.handemu.connect.DLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /** 判断一条短信是不是验证码类，转发前用它过滤营销、账单、快递短信。 */
@@ -45,6 +47,7 @@ class SmsInboxWatcher(
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var observer: ContentObserver? = null
+    private var sweeper: kotlinx.coroutines.Job? = null
 
     val enabled: Boolean get() = prefs.getBoolean(KEY_ENABLED, false)
 
@@ -72,6 +75,18 @@ class SmsInboxWatcher(
                 scope.launch { drain() }
             }
         }
+        // 只靠 provider 的变化回调不够：小米上非默认短信应用经常收不到 onChange
+        // （也不一定每次都能拿到 SMS_RECEIVED 广播），验证码就这么被吞掉了。
+        // 这里加一条兜底轮询：只要开关开着、进程活着，20 秒扫一次库。
+        // 扫的是「_id 比上次大」的行，扫到过就推进游标，不会重复上报。
+        if (sweeper == null) {
+            sweeper = scope.launch {
+                while (isActive) {
+                    delay(SWEEP_INTERVAL_MS)
+                    if (enabled) drain()
+                }
+            }
+        }
         runCatching {
             context.contentResolver.registerContentObserver(
                 Telephony.Sms.Inbox.CONTENT_URI,
@@ -89,7 +104,29 @@ class SmsInboxWatcher(
     fun stop() {
         observer?.let { runCatching { context.contentResolver.unregisterContentObserver(it) } }
         observer = null
+        sweeper?.cancel()
+        sweeper = null
     }
+
+    /**
+     * 把最近一段时间里的验证码重新上报一遍。
+     *
+     * 用途是「以前漏了、现在补上」：不受 [_lastId] 限制，按时间窗直接翻库。
+     * 去重交给 MessageCenter 的事件 id（号码 + 分钟 + 正文）。
+     */
+    suspend fun resendRecent(withinMinutes: Long = 30): Int {
+        val since = System.currentTimeMillis() - withinMinutes * 60_000L
+        val rows = queryRows("${Telephony.Sms.DATE} >= ?", arrayOf(since.toString()))
+            .filter { SmsCode.looksLikeCode(it.body) }
+        rows.forEach { onCode(it.address, it.body, it.date) }
+        if (rows.isNotEmpty()) {
+            prefs.edit().putLong(KEY_LAST_ID, maxId()).apply()
+        }
+        return rows.size
+    }
+
+    /** 自检用：当前游标，0 表示还没建立过。 */
+    val lastId: Long get() = prefs.getLong(KEY_LAST_ID, 0L)
 
     /**
      * 广播送来的新短信。广播比 observer 及时，但两条路都会到达，
@@ -168,5 +205,6 @@ class SmsInboxWatcher(
         const val PREFS = "demu_sms_forward"
         const val KEY_ENABLED = "enabled"
         const val KEY_LAST_ID = "last_id"
+        const val SWEEP_INTERVAL_MS = 20_000L
     }
 }

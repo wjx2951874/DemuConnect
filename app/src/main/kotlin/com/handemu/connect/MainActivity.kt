@@ -727,6 +727,17 @@ private fun DemuConnectApp(
                                 }
                             }
                         },
+                        onResendSms = {
+                            if (!app.smsWatcher.enabled) {
+                                -1
+                            } else if (!app.messageCenter.state.value.loggedIn) {
+                                // 验证码走账户云端同步，没登录就发不出去，必须说清楚，
+                                // 否则用户只会看到“已补发 1 条”然后对端什么都没有。
+                                -2
+                            } else {
+                                runCatching { app.smsWatcher.resendRecent(30) }.getOrDefault(0)
+                            }
+                        },
                         onOpen = { detail = it },
                     )
                 } else if (detail == "权限与提权") {
