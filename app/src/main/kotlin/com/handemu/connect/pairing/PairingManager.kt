@@ -918,6 +918,7 @@ class PairingManager(
                 .put("port", serverPort)
                 .put("port6", serverPort6)
                 .put("node", IrohLink.nodeId() ?: IrohLink.awaitNode(3_000) ?: "")
+                .put("enc", LinkCrypto.FLAG)
             writer.write(hello.toString() + "\n")
             writer.flush()
 
@@ -937,6 +938,19 @@ class PairingManager(
             if (!PairCrypto.verify(peerPublic, "link-ok:$nonceA:$nonceB", ok.getString("proof"))) {
                 error("对方身份校验失败")
             }
+
+            // 只有对方也回 aead1 才加密：老版本不认识这个字段，链路必须按明文跑完。
+            val peerEnc = ok.optString("enc")
+            val linkCrypto = if (peerEnc == LinkCrypto.FLAG) {
+                runCatching {
+                    LinkCrypto.derive(
+                        identity.privateKey,
+                        LinkCrypto.decodePeerKey(stored.publicKey),
+                        nonceA,
+                        nonceB,
+                    )
+                }.getOrNull()
+            } else null
 
             val existing = links[stored.id]
             if (existing != null) {
@@ -959,8 +973,8 @@ class PairingManager(
                 )
                 reloadPeers()
             }
-            startLink(stored.id, socket, reader, writer, peerPort)
-            DLog.i(context, "link established peer=${stored.name} port=$peerPort relay=${peerIp == null}")
+            startLink(stored.id, socket, reader, writer, peerPort, linkCrypto)
+            DLog.i(context, "link established peer=${stored.name} port=$peerPort relay=${peerIp == null} enc=${linkCrypto != null}")
         } catch (error: Exception) {
             if (!keepOnFailure) runCatching { socket.close() }
             DLog.i(context, "link handshake failed peer=${stored.name}: ${error.message}")
@@ -1171,6 +1185,9 @@ class PairingManager(
 
     /** 当前这条链路是局域网还是中继（给界面和编码参数用）。 */
     fun linkModeOf(peerId: String): LinkMode? = _linkModes.value[peerId]
+
+    /** 这条链路是不是走端到端加密（双方都是新版本才会是 true）。 */
+    fun isEncrypted(peerId: String): Boolean = links[peerId]?.encrypted == true
 
     private fun refreshLinkModes() {
         val previous = _linkModes.value
@@ -1649,13 +1666,26 @@ class PairingManager(
             error("重连签名校验失败")
         }
         val proof = PairCrypto.sign(identity.privateKey, "link-ok:$nonceA:$nonceB")
+        val wantsEnc = request.optString("enc") == LinkCrypto.FLAG
         writer.write(
             JSONObject()
                 .put("type", "LINK_OK")
                 .put("proof", proof)
+                // 只有对端也支持才回这个位，否则回空：两端必须对“是否加密”有一致结论。
+                .put("enc", if (wantsEnc) LinkCrypto.FLAG else "")
                 .toString() + "\n"
         )
         writer.flush()
+        val linkCrypto = if (wantsEnc) {
+            runCatching {
+                LinkCrypto.derive(
+                    identity.privateKey,
+                    LinkCrypto.decodePeerKey(stored.publicKey),
+                    nonceA,
+                    nonceB,
+                )
+            }.getOrNull()
+        } else null
         val peerPort = if (socket.inetAddress is Inet6Address) {
             request.optInt("port6", request.optInt("port"))
         } else {
@@ -1668,8 +1698,8 @@ class PairingManager(
             store.upsert(stored.copy(node = peerNode))
             reloadPeers()
         }
-        startLink(stored.id, socket, reader, writer, peerPort)
-        DLog.i(context, "trusted link accepted peer=${stored.name}")
+        startLink(stored.id, socket, reader, writer, peerPort, linkCrypto)
+        DLog.i(context, "trusted link accepted peer=${stored.name} enc=${linkCrypto != null}")
     }
 
     private fun startLink(
@@ -1678,13 +1708,14 @@ class PairingManager(
         reader: BufferedReader,
         writer: BufferedWriter,
         peerPort: Int,
+        crypto: LinkCrypto? = null,
     ) {
         socket.soTimeout = 0
         runCatching {
             socket.tcpNoDelay = true
             socket.sendBufferSize = 1 shl 20
         }
-        val session = LinkSession(socket, reader, writer, peerPort)
+        val session = LinkSession(socket, reader, writer, peerPort, crypto)
         links.put(peerId, session)?.close()
         val endpoint = if (socket is IrohSocket) "iroh" else runCatching {
             "${socket.inetAddress?.hostAddress}:${socket.port}"
@@ -1722,7 +1753,7 @@ class PairingManager(
         scope.launch {
             try {
                 while (isActive) {
-                    val line = reader.readLine() ?: break
+                    val line = session.readLine() ?: break
                     lastSeen[peerId] = android.os.SystemClock.elapsedRealtime()
                     val message = runCatching { JSONObject(line) }.getOrNull() ?: continue
                     when (message.optString("type")) {
@@ -2518,13 +2549,29 @@ class PairingManager(
         val reader: BufferedReader,
         val writer: BufferedWriter,
         val peerPort: Int,
+        val crypto: LinkCrypto? = null,
     ) {
         fun send(message: JSONObject) {
+            val line = if (crypto == null) {
+                message.toString()
+            } else {
+                // 加密失败就是链路有问题，直接抛给 sendToPeer 的兜底去断链重连。
+                crypto.seal(message.toString())
+            }
             synchronized(writer) {
-                writer.write(message.toString() + "\n")
+                writer.write(line + "\n")
                 writer.flush()
             }
         }
+
+        /** 读一行并解密；解密失败返回 null，上层按断链处理，绝不把密文当正文。 */
+        fun readLine(): String? {
+            val line = reader.readLine() ?: return null
+            if (crypto == null) return line
+            return runCatching { crypto.open(line) }.getOrNull()
+        }
+
+        val encrypted: Boolean get() = crypto != null
 
         fun close() {
             runCatching { socket.close() }

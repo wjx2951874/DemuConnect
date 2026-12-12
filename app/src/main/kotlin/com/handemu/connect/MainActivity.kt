@@ -642,6 +642,7 @@ private fun DemuConnectApp(
                         DeviceDetailScreen(
                             peer = peer,
                             info = remoteInfos[peer.id],
+                            encrypted = pairing.isEncrypted(peer.id),
                             connected = connectedPeers.contains(peer.id),
                             linkMode = linkModes[peer.id],
                             relayOnline = relayOnline.contains(peer.id),

@@ -72,6 +72,7 @@ fun DeviceDetailScreen(
     connected: Boolean,
     linkMode: LinkMode? = null,
     relayOnline: Boolean = false,
+    encrypted: Boolean = false,
     transfer: FileTransferState?,
     onRequestInfo: () -> Unit,
     onSendFile: (Uri) -> Unit,
@@ -138,11 +139,8 @@ fun DeviceDetailScreen(
                             when {
                                 !connected && relayOnline -> "中继待连接"
                                 !connected -> "离线"
-                                linkMode == LinkMode.Lan -> "在线 · 局域网"
-                                linkMode == LinkMode.P2p -> "在线 · 直连"
-                                linkMode == LinkMode.Turn -> "在线 · UDP 中继"
-                                linkMode == LinkMode.Relay -> "在线 · 中继"
-                                else -> "在线"
+                                // 链路类型和加密状态分开说：中继也可能是加密的，别把它们混成一个词。
+                                else -> "在线 · ${linkMode?.label ?: "已连接"}" + if (encrypted) " · 消息已加密" else " · 消息未加密"
                             },
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
