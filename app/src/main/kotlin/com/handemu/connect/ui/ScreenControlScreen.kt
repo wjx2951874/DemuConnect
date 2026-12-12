@@ -56,6 +56,8 @@ import com.handemu.connect.screen.ScreenUiState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LockOpen
@@ -125,6 +127,8 @@ fun ScreenControlScreen(
     var showStatus by remember { mutableStateOf(false) }
     var showUnlock by remember { mutableStateOf(false) }
     var unlockSent by remember { mutableStateOf(false) }
+    // false = 完整显示（留黑边，比例绝对正确）；true = 裁切填满整屏。
+    var fillFullScreen by remember { mutableStateOf(false) }
     var pin by remember { mutableStateOf("") }
     // 圆点拖到哪儿，单位是像素偏移，不做持久化：每次进来从左上角开始更可预期。
     var dotOffset by remember { mutableStateOf(IntOffset.Zero) }
@@ -139,13 +143,13 @@ fun ScreenControlScreen(
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).clipToBounds()) {
         val availableWidth = maxWidth.value
         val availableHeight = maxHeight.value
-        // 不写死任何比例：按对端上报的画面比例，和控制端可用区域比。
-        // 两者接近（手机对手机）就铺满，宁可裁掉一点边也不留黑；
-        // 差得多（平板看手机这种）就退回完整显示，否则会裁掉一大块操作区。
+        // 不写死任何比例：一切按对端上报的画面宽高算，多台设备互联也不会错。
         val remoteRatio = (state.width.toFloat() / state.height.toFloat().coerceAtLeast(1f))
             .coerceAtLeast(0.1f)
-        val localRatio = (availableWidth / availableHeight.coerceAtLeast(1f)).coerceAtLeast(0.1f)
-        val fillScreen = kotlin.math.abs(remoteRatio - localRatio) < 0.08f
+        // 默认「完整显示」：整屏等比缩放进可用区域，比例一定是对的，多出来的地方留黑边。
+        // 宁可画面小一圈，也不要为了铺满去裁掉边缘——被裁的往往正好是导航栏和键盘。
+        // 想要铺满的人在菜单里切「填满」。
+        val fillScreen = fillFullScreen
         val fitWidth: Float
         val fitHeight: Float
         if (fillScreen) {
@@ -153,6 +157,7 @@ fun ScreenControlScreen(
             fitHeight = maxOf(availableHeight, availableWidth / remoteRatio)
             fitWidth = fitHeight * remoteRatio
         } else {
+            // contain：宽、高谁先顶到边界就按谁缩，另一边留黑边。
             fitWidth = minOf(availableWidth, availableHeight * remoteRatio)
             fitHeight = fitWidth / remoteRatio
         }
@@ -449,6 +454,10 @@ fun ScreenControlScreen(
                         if (state.audioEnabled) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
                     ) { showMenu = false; onMute(state.audioEnabled) },
                     RemoteTile("重连", Icons.Filled.Refresh) { showMenu = false; onRetry() },
+                    RemoteTile(
+                        if (fillFullScreen) "完整" else "填满",
+                        if (fillFullScreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                    ) { showMenu = false; fillFullScreen = !fillFullScreen },
                 )
                 tiles.chunked(3).forEach { row ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
