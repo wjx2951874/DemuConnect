@@ -156,6 +156,24 @@ object IrohLink {
         }
     }
 
+    /**
+     * 主动拨号，拿一条能直接当 Socket 用的控制链路。
+     *
+     * 以前 iroh 只做了入站：桌面端连得进来，手机之间永远走 TCP 或中继。
+     * dial 成功后内核已经把通道 0 开好，这里直接包成 IrohSocket 交给上层做同一个握手。
+     */
+    fun dialSocket(peerNode: String): IrohSocket? {
+        if (peerNode.isBlank() || !isReady()) return null
+        val handle = runCatching { NativeLink.nativeDial(peerNode) }.getOrDefault(0L)
+        if (handle == 0L) return null
+        val chan = runCatching { NativeLink.nativeChan(handle, 0) }.getOrDefault(0L)
+        if (chan == 0L) {
+            runCatching { NativeLink.nativeClose(handle) }
+            return null
+        }
+        return IrohSocket(chan, handle, ownsConnection = true)
+    }
+
     /** 把 32 字节种子转成 hex，给 Rust 侧恢复密钥用（内部用，保留给以后换存法）。 */
     fun seedHint(context: Context): String? =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SEED, null)

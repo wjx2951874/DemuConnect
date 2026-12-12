@@ -756,12 +756,47 @@ class PairingManager(
                     }
                 }
 
-                // 第三级：UDP 中继。仍然是服务器转发，但没有 TCP 的队头阻塞，
+                // 第三级：iroh。QUIC 走 UDP，能打洞就是真点对点；打不通时 iroh 自带 relay 兜底。
+                // 只在「确实打洞成功」时用：如果它也只能走 relay，自建 TCP 中继更省一层。
+                if (peer.node.isBlank()) {
+                    trace(peer.id, "iroh", "跳过", "对方没有 iroh node id")
+                } else if (!IrohLink.isReady()) {
+                    trace(peer.id, "iroh", "跳过", "本机 iroh 未就绪")
+                } else {
+                    val began = System.currentTimeMillis()
+                    val path = runCatching { IrohLink.probe(context, peer.node, 8_000) }.getOrNull()
+                    if (path != null && path.startsWith("direct")) {
+                        val socket = runCatching { IrohLink.dialSocket(peer.node) }.getOrNull()
+                        val stored = runCatching {
+                            store.load().firstOrNull { it.id == peer.id }
+                        }.getOrNull()
+                        var ok = false
+                        if (socket != null && stored != null) {
+                            ok = runCatching {
+                                linkOver(socket, stored, peer.lastPort, peer.lastIp)
+                                links[peer.id] != null
+                            }.getOrDefault(false)
+                            if (!ok) runCatching { socket.close() }
+                        }
+                        val cost = System.currentTimeMillis() - began
+                        trace(peer.id, "iroh", if (ok) "成功" else "失败", "$cost ms · $path")
+                        if (ok) return@launch
+                        lastReason = "iroh 握手失败"
+                    } else {
+                        trace(
+                            peer.id, "iroh", "跳过",
+                            "${System.currentTimeMillis() - began} ms · ${path ?: "拨号失败"}",
+                        )
+                        lastReason = if (lastReason.isBlank()) "iroh 没打洞成功" else lastReason
+                    }
+                }
+
+                // 第四级：UDP 中继。仍然是服务器转发，但没有 TCP 的队头阻塞，
                 // 丢包只掉一帧，不会让整条流等重传。
                 if (lastReason.isNotBlank()) statusOf(peer.id, lastReason)
                 if (tryTurnLink(peer)) return@launch
 
-                // 第四级：TCP 中继，最后的兜底。
+                // 第五级：TCP 中继，最后的兜底。
                 trace(peer.id, "中继", "尝试", lastReason)
                 tryRelayLink(peer)
             } finally {
