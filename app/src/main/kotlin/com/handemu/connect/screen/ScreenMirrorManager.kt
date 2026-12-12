@@ -72,6 +72,11 @@ class ScreenMirrorManager(
 
     @Volatile private var viewer: ViewerSession? = null
     @Volatile private var source: SourceSession? = null
+
+    /** 本机刚主动停止的那台设备：下一次屏幕请求先挡一次，避免对方自动重连回来。 */
+    private val justStopped = java.util.Collections.newSetFromMap(
+        java.util.concurrent.ConcurrentHashMap<String, Boolean>(),
+    )
     private val generation = AtomicLong(0)
     private val surface = java.util.concurrent.atomic.AtomicReference<Surface?>()
 
@@ -458,9 +463,10 @@ class ScreenMirrorManager(
             return
         }
         pairing.sendToPeer(old.peerId, JSONObject().put("type", "SCREEN_STOP").put("id", old.id))
-        // 本机踩了停止就别让它一转身又自己连回来：撤掉这台设备的「查看本机屏幕」授权，
-        // 下次它必须重新发请求、由本机重新放行一次（设备详情里能再打开）。
-        runCatching { pairing.setAllowed(old.peerId, PeerPermission.Mirror, false) }
+        // 停止就是停止，不去动权限（撤权限会害得用户以后得进设置里手动开回来）。
+        // 但也不能让对端一转身就自动重连回来：记住这一台，它下一次请求先挡掉，
+        // 必须由对方重新发起第二次请求才放行——这就是「重新申请一次」。
+        justStopped.add(old.peerId)
         closeSource(old, "已停止共享")
         com.handemu.connect.messages.FlowNotifier.cancelSharing(context)
     }
@@ -542,6 +548,15 @@ class ScreenMirrorManager(
         if (message.optString("version") != SERVER_VERSION) {
             pairing.sendToPeer(peerId, JSONObject().put("type", "SCREEN_ERROR").put("id", message.optString("id"))
                 .put("message", "请把两台设备都更新到最新版本"))
+            return
+        }
+        // 本机刚主动停止过：这一次直接挡回去，要它重新发一次请求。
+        if (justStopped.remove(peerId)) {
+            pairing.sendToPeer(
+                peerId,
+                JSONObject().put("type", "SCREEN_ERROR").put("id", message.optString("id"))
+                    .put("message", "对方刚结束了这次共享，请重新发起屏幕请求"),
+            )
             return
         }
         // 「能看」和「能控」是两件事：这里先卡能不能看，控在下面 SCREEN_READY 里单独回。
