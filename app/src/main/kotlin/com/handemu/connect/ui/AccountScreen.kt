@@ -126,7 +126,7 @@ private fun readAvatarDataUrl(context: Context, uri: Uri): String {
 }
 
 /** Connect 登录页直接接入注册与找回密码，不再跳网页。 */
-private class ConnectAuthApi(private val account: DemuAccount) : DemuAuthApi {
+internal class ConnectAuthApi(private val account: DemuAccount) : DemuAuthApi {
     override suspend fun login(identifier: String, password: String): DemuAuthSession =
         account.loginSession(identifier, password)
 

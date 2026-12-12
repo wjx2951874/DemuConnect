@@ -291,6 +291,7 @@ private fun DemuConnectApp(
     if (!onboarded) {
         OnboardingScreen(
             privilege = app.privilege,
+            account = account,
             loggedIn = account.state.value.loggedIn,
             onFinish = { openLogin ->
                 onboardPrefs.edit()

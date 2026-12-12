@@ -54,6 +54,11 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.demu.account.ui.DemuAccountScreen
+import com.handemu.connect.account.DemuAccount
+
 import androidx.compose.ui.unit.sp
 import com.handemu.connect.R
 import com.handemu.connect.privilege.ExecResult
@@ -104,6 +109,7 @@ private const val STEP_DONE = 5
 @Composable
 fun OnboardingScreen(
     privilege: PrivilegeManager,
+    account: DemuAccount,
     loggedIn: Boolean,
     onFinish: (openLogin: Boolean) -> Unit,
 ) {
@@ -118,6 +124,7 @@ fun OnboardingScreen(
     var busy by remember { mutableStateOf(false) }
     var probing by remember { mutableStateOf(false) }
     var lastMsg by remember { mutableStateOf("") }
+    var skipDialog by remember { mutableStateOf(false) }
     // 上次批量操作里没改成功的项，单独标出来，别让人以为已经开好了。
     val failedIds = remember { mutableStateMapOf<String, Boolean>() }
 
@@ -262,8 +269,8 @@ fun OnboardingScreen(
 
                     STEP_PRIVILEGE -> StepPage(
                         icon = MiuixIcons.Unlock,
-                        title = "控制权限",
-                        subtitle = "Root 与 Shizuku 任选其一即可，两者都有时优先用 Root",
+                        title = "提升权限",
+                        subtitle = "授予后可免确认控制系统画面、声音与通知，未授予时部分功能不可用",
                     ) {
                         PrivilegePanel(
                             rootAvailable = state.rootAvailable,
@@ -283,7 +290,7 @@ fun OnboardingScreen(
                                         privilege.checkRoot()
                                         busy = false
                                         lastMsg = if (r.ok) {
-                                            "Root 已授权"
+                                            ""
                                         } else {
                                             val opened = privilege.openRootManager() != null
                                             if (opened) "未获得 Root 权限，已打开管理器"
@@ -295,18 +302,22 @@ fun OnboardingScreen(
                             onShizuku = {
                                 val r = runCatching { privilege.requestShizuku() }.getOrNull()
                                 lastMsg = when (r) {
-                                    ShizukuRequestResult.Authorized -> "Shizuku 已授权"
-                                    ShizukuRequestResult.Requested -> "已在 Shizuku 中弹出授权请求"
+                                    ShizukuRequestResult.Authorized -> ""
+                                    ShizukuRequestResult.Requested -> ""
                                     ShizukuRequestResult.NeedsStart -> "已跳转到 Shizuku，请在其中启动服务"
                                     ShizukuRequestResult.NotInstalled -> "未安装 Shizuku"
                                     null -> "Shizuku 请求失败"
                                 }
                             },
                         )
-                        // 两个通道都没有时才给普通模式入口；有权限就不出现。
+                        // 两个通道都没有时才给「跳过」，用弹窗讲清普通权限的代价；有权限就不出现。
                         if (!state.rootAvailable && !state.shizukuAuthorized) {
-                            Spacer(Modifier.height(12.dp))
-                            NormalModeCard(onContinue = { step = STEP_PERMISSIONS })
+                            Spacer(Modifier.height(16.dp))
+                            TextButton(
+                                text = "跳过",
+                                onClick = { skipDialog = true },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
 
@@ -446,29 +457,30 @@ fun OnboardingScreen(
                         }
                     }
 
-                    STEP_LOGIN -> StepPage(
-                        icon = MiuixIcons.Contacts,
-                        title = "登录账户",
-                        subtitle = "登录后设备列表会同步到网页控制台，换设备不用重新配对",
-                    ) {
-                        AppCard {
-                            BasicComponent(
-                                title = "登录后自动同步",
-                                summary = "网页端、另一台手机看到的都是同一份设备列表",
-                            )
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            text = "不登录也能用，局域网内配对照常工作，只是不会同步到云端。",
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.fillMaxWidth(),
-                            textAlign = TextAlign.Center,
-                        )
-                    }
+                    STEP_LOGIN -> DemuAccountScreen(
+                        api = ConnectAuthApi(account),
+                        embedded = true,
+                        showRegister = true,
+                        showReset = true,
+                        showBrandHeader = false,
+                        compactTitle = true,
+                        subtitle = "登录后设备列表会同步到网页控制台，换设备无需重新配对",
+                        onLoggedIn = { _ -> step = STEP_DONE },
+                        onClose = { step = STEP_DONE },
+                    )
 
                     else -> CenteredFinish()
                 }
+            }
+
+            if (skipDialog) {
+                NormalModeDialog(
+                    onDismiss = { skipDialog = false },
+                    onConfirm = {
+                        skipDialog = false
+                        step = STEP_PERMISSIONS
+                    },
+                )
             }
 
             // 欢迎页的圆键画在页面内部（按屏宽比例定位），底部条只服务其余步骤。
@@ -479,7 +491,7 @@ fun OnboardingScreen(
                         else -> !busy
                     },
                     primaryText = when (step) {
-                        STEP_LOGIN -> "去登录"
+                        STEP_LOGIN -> ""
                         STEP_DONE -> "开始使用"
                         else -> "继续"
                     },
@@ -494,7 +506,7 @@ fun OnboardingScreen(
                         }
                     },
                     secondaryText = when (step) {
-                        STEP_LOGIN -> "以后再说"
+                        STEP_LOGIN -> "跳过"
                         else -> null
                     },
                     onSecondary = {
@@ -732,21 +744,50 @@ private fun PrivilegePanel(
     }
 }
 
-/** 普通模式入口：不授权也能继续，之后可改。 */
+/** 普通权限说明弹窗：Miuix 卡片放在居中 Dialog 里，讲清代价再让人继续。 */
 @Composable
-private fun NormalModeCard(onContinue: () -> Unit) {
-    AppCard {
-        BasicComponent(
-            title = "以普通权限继续",
-            summary = "投屏每次需要确认，声音无法转发；之后可随时在设置中补授权",
-        )
-        TextButton(
-            text = "继续",
-            onClick = onContinue,
+private fun NormalModeDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-        )
+                .padding(horizontal = 40.dp),
+        ) {
+            Column(Modifier.padding(24.dp)) {
+                Text(
+                    text = "以普通权限继续",
+                    style = MiuixTheme.textStyles.title3,
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "投屏每次需要手动确认，系统声音无法转发，部分控制功能不可用。" +
+                        "之后可以在设置中随时补充授权。",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                Spacer(Modifier.height(22.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                        minHeight = 44.dp,
+                    ) {
+                        Text("返回")
+                    }
+                    Button(
+                        onClick = onConfirm,
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                        modifier = Modifier.weight(1f),
+                        minHeight = 44.dp,
+                    ) {
+                        Text("继续")
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -815,14 +856,16 @@ private fun OnboardingControls(
             ) {
                 Text("上一步")
             }
-            Button(
-                onClick = onPrimary,
-                enabled = primaryEnabled,
-                colors = ButtonDefaults.buttonColorsPrimary(),
-                modifier = Modifier.weight(1f),
-                minHeight = 48.dp,
-            ) {
-                Text(primaryText)
+            if (primaryText.isNotBlank()) {
+                Button(
+                    onClick = onPrimary,
+                    enabled = primaryEnabled,
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                    modifier = Modifier.weight(1f),
+                    minHeight = 48.dp,
+                ) {
+                    Text(primaryText)
+                }
             }
         }
         if (secondaryText != null) {
