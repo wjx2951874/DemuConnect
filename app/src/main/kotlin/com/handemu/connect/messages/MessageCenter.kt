@@ -87,6 +87,9 @@ class MessageCenter(
 ) {
     private val prefs = context.getSharedPreferences("demu_message_center", Context.MODE_PRIVATE)
     private val crypto = AccountMessageCrypto(context)
+    /** 解不开的事件卡在第几个 sequence、已经重试多少轮，超过上限就跳过避免堵死。 */
+    private var stuckSequence = 0L
+    private var stuckCount = 0
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val client = OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).build()
     private val _messages = MutableStateFlow(loadMessages())
@@ -313,8 +316,9 @@ class MessageCenter(
 
     private fun requestSync() {
         syncRequested.incrementAndGet()
+        // 只唤醒同步循环，别关实时连接：以前这里 close 一下，发得越勤，
+        // 通道越在「断开→重连」之间抖，对端只能等兜底轮询，看起来就是两端不同步。
         syncSignal.trySend(Unit)
-        socket?.close(1000, "立即同步")
     }
 
     private suspend fun runAccount(accountId: String) = supervisorScope {
@@ -442,7 +446,23 @@ class MessageCenter(
             val events = result.optJSONArray("events") ?: JSONArray()
             for (index in 0 until events.length()) {
                 val event = CipherEvent.fromJson(events.getJSONObject(index))
-                processEvent(accountId, event)
+                // 解不开（密钥还没轮到本机）或来源设备暂时不在表里时，绝不能推进游标：
+                // 推过去就永久跳过这条，表现就是「有的验证码到了、有的永远不到」。
+                if (!processEvent(accountId, event)) {
+                    // 同一条连续解不开就先停在这里等密钥；但真解不开的（旧密钥已作废）
+                    // 不能让游标永远卡住，否则后面所有消息全堵。重试够次数就放弃这一条。
+                    if (stuckSequence == event.sequence) stuckCount++ else {
+                        stuckSequence = event.sequence
+                        stuckCount = 1
+                    }
+                    if (stuckCount < 30) {
+                        prefs.edit().putLong(cursorName(accountId), after).apply()
+                        return
+                    }
+                    DLog.i(context, "flow event ${event.sequence} undecryptable, skipped")
+                    stuckSequence = 0L
+                    stuckCount = 0
+                }
                 after = maxOf(after, event.sequence)
             }
             prefs.edit().putLong(cursorName(accountId), after).apply()
@@ -495,16 +515,18 @@ class MessageCenter(
         }
     }
 
-    private suspend fun processEvent(accountId: String, event: CipherEvent) {
-        if (_messages.value.any { it.id == event.eventId }) return
+    /** true 表示这条已经处理完（含重复），false 表示暂时处理不了，游标不能往前走。 */
+    private suspend fun processEvent(accountId: String, event: CipherEvent): Boolean {
+        if (_messages.value.any { it.id == event.eventId }) return true
         val source = directory.firstOrNull { it.id == event.deviceId }
             ?: run {
                 refreshDirectory(accountId)
                 directory.firstOrNull { it.id == event.deviceId }
             }
-            ?: return
-        val payload = runCatching { crypto.open(accountId, event, source) }.getOrNull() ?: return
+            ?: return false
+        val payload = runCatching { crypto.open(accountId, event, source) }.getOrNull() ?: return false
         accept(payload, event.eventId, event.deviceId, source.name, event.createdAt, event.deviceId == crypto.deviceId)
+        return true
     }
 
     private fun accept(
