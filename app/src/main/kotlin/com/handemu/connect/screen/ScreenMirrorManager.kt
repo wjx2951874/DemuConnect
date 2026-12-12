@@ -370,6 +370,26 @@ class ScreenMirrorManager(
         }
     }
 
+    /** 主动熄屏：直接送 KEYCODE_SLEEP，被控机进锁屏，画面会跟着黑掉（正常现象）。 */
+    fun sleepScreen() {
+        val control = viewer?.control
+        if (control != null) {
+            control.key(223) // KEYCODE_SLEEP
+            _state.update { it.copy(message = "已让对端熄屏") }
+            return
+        }
+        scope.launch {
+            val result = try {
+                privilege.exec("input keyevent 223", 4_000)
+            } catch (t: Throwable) {
+                null
+            }
+            _state.update {
+                it.copy(message = if (result?.ok == true) "已让对端熄屏" else "熄屏失败，请稍后再试")
+            }
+        }
+    }
+
     fun unlockWithPin(pin: String) {
         if (!pin.matches(Regex("^[0-9]{4,16}$"))) {
             _state.update { it.copy(message = "密码只能是 4–16 位数字") }

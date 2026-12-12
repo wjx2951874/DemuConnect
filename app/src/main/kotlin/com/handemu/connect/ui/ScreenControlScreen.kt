@@ -52,6 +52,20 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.handemu.connect.pairing.LinkMode
 import com.handemu.connect.screen.ScreenUiState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Logout
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.clip
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import androidx.compose.ui.platform.LocalContext
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -68,7 +82,7 @@ fun ScreenControlScreen(
     onStop: () -> Unit,
     onUnlock: (String) -> Unit,
     onWake: () -> Unit,
-    onSwipeTest: () -> Unit,
+    onSleep: () -> Unit,
     onBack: () -> Unit,
     linkMode: LinkMode? = null,
 ) {
@@ -92,10 +106,8 @@ fun ScreenControlScreen(
     var showStatus by remember { mutableStateOf(false) }
     var showUnlock by remember { mutableStateOf(false) }
     var pin by remember { mutableStateOf("") }
-    var debugTouch by remember { mutableStateOf(false) }
     // 圆点拖到哪儿，单位是像素偏移，不做持久化：每次进来从左上角开始更可预期。
     var dotOffset by remember { mutableStateOf(IntOffset.Zero) }
-    var debugText by remember { mutableStateOf("等待触摸") }
     LaunchedEffect(state.message) {
         showStatus = state.message.isNotBlank()
         if (showStatus) {
@@ -143,11 +155,6 @@ fun ScreenControlScreen(
                         val latest = currentState
                         val mx = event.getX(index) * latest.width / width.coerceAtLeast(1)
                         val my = event.getY(index) * latest.height / height.coerceAtLeast(1)
-                        if (debugTouch) {
-                            debugText = "手势动作$action 原始(${event.getX(index).toInt()},${event.getY(index).toInt()})" +
-                                " 换算(${mx.toInt()},${my.toInt()}) 控件(${width}x$height)" +
-                                " 画面(${latest.width}x${latest.height}) 指针${event.pointerCount}"
-                        }
                         onTouch(
                             action,
                             mx,
@@ -222,17 +229,6 @@ fun ScreenControlScreen(
                     .background(Color(0xFFFF9F0A).copy(alpha = 0.18f), RoundedCornerShape(6.dp))
                     .padding(horizontal = 7.dp, vertical = 3.dp),
                 color = Color(0xFFFF9F0A),
-                fontSize = 10.sp,
-            )
-        }
-
-        if (debugTouch) {
-            Text(
-                debugText,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 64.dp)
-                    .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                color = Color.White,
                 fontSize = 10.sp,
             )
         }
@@ -383,54 +379,95 @@ fun ScreenControlScreen(
             modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(start = 10.dp, top = 6.dp),
         ) {
             Column(
-                Modifier.width(228.dp)
-                    // 字体放大或小屏时这排菜单会超出屏幕，必须能滚，之前是死的。
-                    .heightIn(max = 460.dp)
+                Modifier.width(248.dp)
+                    .heightIn(max = 560.dp)
                     .verticalScroll(rememberScrollState())
-                    .background(Color.Black.copy(alpha = 0.88f), RoundedCornerShape(26.dp))
-                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                    .background(Color.Black.copy(alpha = 0.90f), RoundedCornerShape(28.dp))
+                    .padding(10.dp),
             ) {
-                Text(
-                    state.deviceName.ifBlank { "远程设备" },
-                    color = Color.White.copy(alpha = 0.55f),
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                )
-                SheetItem("远程主页") { showMenu = false; onKey(3) }
-                SheetItem("远程返回键") { showMenu = false; onKey(4) }
-                SheetItem("最近任务") { showMenu = false; onKey(187) }
-                SheetItem("远程解锁") { showMenu = false; pin = ""; showUnlock = true }
-                SheetItem(
-                    if (state.audioEnabled) "静音（声音还给被控机）" else "开启声音",
-                ) { showMenu = false; onMute(state.audioEnabled) }
-                SheetItem("重新连接") { showMenu = false; onRetry() }
-                SheetItem(if (debugTouch) "隐藏触摸坐标" else "显示触摸坐标") {
-                    showMenu = false
-                    debugTouch = !debugTouch
+                Row(
+                    Modifier.padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.size(8.dp).background(
+                            if (state.connected) Color(0xFF3B82F6) else Color(0xFFFFC53D),
+                            CircleShape,
+                        ),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        state.deviceName.ifBlank { if (state.connected) "已连接" else "连接中" },
+                        color = Color.White.copy(alpha = 0.62f),
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
                 }
-                SheetItem("方向自检") { showMenu = false; onSwipeTest() }
+                val tiles = listOf(
+                    RemoteTile("主页", Icons.Filled.Home) { showMenu = false; onKey(3) },
+                    RemoteTile("返回", Icons.AutoMirrored.Filled.ArrowBack) { showMenu = false; onKey(4) },
+                    RemoteTile("任务", Icons.Filled.Layers) { showMenu = false; onKey(187) },
+                    RemoteTile("唤醒", Icons.Filled.WbSunny) { showMenu = false; onWake() },
+                    RemoteTile("息屏", Icons.Filled.Bedtime) { showMenu = false; onSleep() },
+                    RemoteTile("解锁", Icons.Filled.LockOpen) { showMenu = false; pin = ""; showUnlock = true },
+                    RemoteTile(
+                        if (state.audioEnabled) "静音" else "声音",
+                        if (state.audioEnabled) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                    ) { showMenu = false; onMute(state.audioEnabled) },
+                    RemoteTile("重连", Icons.Filled.Refresh) { showMenu = false; onRetry() },
+                )
+                tiles.chunked(3).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { tile ->
+                            RemoteTileCell(tile, Modifier.weight(1f))
+                        }
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
                 Box(
-                    Modifier.padding(horizontal = 14.dp, vertical = 4.dp).fillMaxWidth()
+                    Modifier.padding(horizontal = 6.dp, vertical = 6.dp).fillMaxWidth()
                         .height(1.dp).background(Color.White.copy(alpha = 0.10f)),
                 )
-                SheetItem("退出远控", danger = true) { showMenu = false; onBack() }
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xFFFF453A).copy(alpha = 0.14f))
+                        .clickable { showMenu = false; onBack() }
+                        .padding(vertical = 12.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Filled.Logout,
+                        null,
+                        tint = Color(0xFFFF6B6B),
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("退出远控", color = Color(0xFFFF6B6B), fontSize = 13.sp)
+                }
             }
         }
     }
 }
 
-/** 侧滑面板里的一行：不做图标，只留文字，避免再出现一排花花绿绿的小按钮。 */
+private class RemoteTile(val label: String, val icon: ImageVector, val onClick: () -> Unit)
+
+/** 一格图标按钮：图标在上、小字在下，比一长串文字菜单省地方也更好点。 */
 @Composable
-private fun SheetItem(title: String, danger: Boolean = false, onClick: () -> Unit) {
-    Text(
-        title,
-        color = if (danger) Color(0xFFFF6B6B) else Color.White,
-        fontSize = 15.sp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 13.dp),
-    )
+private fun RemoteTileCell(tile: RemoteTile, modifier: Modifier = Modifier) {
+    Column(
+        modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White.copy(alpha = 0.08f))
+            .clickable { tile.onClick() }
+            .padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(tile.icon, null, tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.size(22.dp))
+        Spacer(Modifier.height(6.dp))
+        Text(tile.label, color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, maxLines = 1)
+    }
 }

@@ -648,7 +648,7 @@ private fun DemuConnectApp(
                         onStop = { app.screen.stopViewer(); detail = DEVICE_DETAIL_PREFIX + peerId },
                         onUnlock = { app.screen.unlockWithPin(it) },
                         onWake = { app.screen.wakeScreen() },
-                        onSwipeTest = { app.screen.swipeTest() },
+                        onSleep = { app.screen.sleepScreen() },
                         onBack = { goBack() },
                         linkMode = linkModes[screenState.peerId],
                     )
