@@ -42,12 +42,9 @@ internal class ConnectAccountApi(private val account: DemuAccount) : DemuAccount
     override suspend fun checkUsername(username: String): Boolean =
         mapErrors { account.checkUsername(username) }
 
-    /**
-     * 注册第一步的「先验证码后填密码」预检。
-     * 账户 Worker 目前只在 register / reset 时消费验证码，没有独立预检端点，
-     * 这里不拦人，交给提交注册时统一校验（失败也只在表单内提示一次）。
-     */
-    override suspend fun checkCode(email: String, code: String) = Unit
+    override suspend fun checkCode(email: String, code: String) {
+        mapErrors { account.checkCode(email, code) }
+    }
 
     override suspend fun me(): DemuProfile = account.fetchProfile()
 

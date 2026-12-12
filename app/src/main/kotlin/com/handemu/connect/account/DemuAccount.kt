@@ -330,6 +330,19 @@ class DemuAccount(private val context: Context) {
         throw IllegalMessage(json.optString("detail").ifBlank { "用户名不可用，请更换" })
     }
 
+    /** 第一步预检：校验邮箱验证码是否正确，不消费验证码；错误抛异常带可读 message。 */
+    suspend fun checkCode(email: String, code: String) = withContext(Dispatchers.IO) {
+        val response = request(
+            "/api/auth/check-code",
+            "POST",
+            JSONObject()
+                .put("email", email.trim())
+                .put("code", code.trim())
+                .toString(),
+        )
+        okJson(response, "验证码校验失败，请重试")
+    }
+
     /** 已登录时给当前绑定邮箱发重置码。 */
     suspend fun sendResetCodeAuthed(): String = withContext(Dispatchers.IO) {
         val response = authorizedRequest("/api/auth/send-reset-code", "POST", "{}")
