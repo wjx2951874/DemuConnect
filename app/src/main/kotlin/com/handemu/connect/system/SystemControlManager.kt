@@ -792,12 +792,41 @@ class SystemControlManager(
             val fallbackPkg = message.optString("pkg")
                 .filter { it.isLetterOrDigit() || it == '.' || it == '_' }
             val clicked = com.handemu.connect.messages.NotificationClickBridge.click(clickKey)
+            var done = clicked
             var note = if (clicked) "已在对方设备点开该通知" else "通知入口已失效"
-            if (!clicked && fallbackPkg.isNotBlank()) {
-                privilege.exec(launch(fallbackPkg), 12_000)
-                note = "通知入口已失效，已改为打开应用首页"
+
+            // send() 只是把 PendingIntent 递出去，不代表界面真的动了：Android 12 起
+            // 后台启动 Activity 会被拦，典型表现是「回执成功、手机画面没变」。
+            // 所以隔一秒看一眼前台到底是谁，没切过去就补一次精确启动。
+            if (clicked && fallbackPkg.isNotBlank()) {
+                delay(1200)
+                val top = runCatching {
+                    privilege.exec(
+                        "dumpsys activity activities 2>/dev/null | grep -m1 -E 'topResumedActivity|mResumedActivity'",
+                        6_000,
+                    )
+                }.getOrNull()?.output.orEmpty()
+                if (top.isNotBlank() && !top.contains("$fallbackPkg/")) {
+                    done = false
+                    note = "通知点击被系统拦下"
+                }
             }
-            DLog.i(context, "notification_click key=${clickKey.take(40)} ok=$clicked")
+
+            if (!done && fallbackPkg.isNotBlank() && privilege.state.value.anyReady) {
+                privilege.exec(launch(fallbackPkg), 12_000)
+                done = true
+                note = if (clicked) "已改为直接拉起应用" else "通知入口已失效，已改为打开应用首页"
+            } else if (!done) {
+                // 没有提权兜底时唯一的路是让本机能从后台拉起 Activity：
+                // 系统给持有「显示在其他应用上层」的应用开了这个口子。
+                val overlay = runCatching {
+                    android.provider.Settings.canDrawOverlays(context)
+                }.getOrDefault(false)
+                if (!overlay) {
+                    note = "点通知被系统拦下：请在本机授予「显示在其他应用上层」"
+                }
+            }
+            DLog.i(context, "notification_click key=${clickKey.take(40)} ok=$clicked done=$done")
             pairing.sendToPeer(
                 peerId,
                 JSONObject().put("type", "SYS_STATE")

@@ -316,13 +316,15 @@ private fun DemuConnectApp(
         val clickKey = value.getStringExtra(com.handemu.connect.messages.FlowNotifier.EXTRA_CLICK_KEY)
         when {
             !openApp.isNullOrBlank() && !peer.isNullOrBlank() -> {
-                // 有通知 key 就走精确路径：让对方自己点开那条通知，直接进对应会话。
+                // 「打开对方 App」不能只发一条指令然后弹个 toast：那样用户眼前什么都没发生。
+                // 正解是这台设备立刻进那台设备的屏幕页（居中镜面、可控），
+                // 同时让对方自己点开那条通知，画面里就是对应的会话页。
+                tab = 1
+                detail = SCREEN_PREFIX + peer
                 if (!clickKey.isNullOrBlank()) {
                     app.system.notificationClickOn(peer, clickKey, openApp)
-                    Toast.makeText(context, "已让对方点开那条通知", Toast.LENGTH_SHORT).show()
                 } else {
                     app.system.appStartOn(peer, openApp)
-                    Toast.makeText(context, "已让对方打开该应用", Toast.LENGTH_SHORT).show()
                 }
             }
             !peer.isNullOrBlank() -> {

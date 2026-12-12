@@ -203,6 +203,7 @@ fun PermissionPage(
     var smsRestricted by remember {
         mutableStateOf(com.handemu.connect.messages.SmsAccess.restrictedAllowed(ctx))
     }
+    var overlayOn by remember { mutableStateOf(isOverlayAllowed(ctx)) }
     var notificationsOn by remember { mutableStateOf(areNotificationsOn(ctx)) }
     var diagnosing by remember { mutableStateOf(false) }
     var diagText by remember { mutableStateOf("") }
@@ -222,6 +223,7 @@ fun PermissionPage(
             smsGranted = ctx.checkSelfPermission(android.Manifest.permission.READ_SMS) ==
                 PackageManager.PERMISSION_GRANTED
             smsRestricted = com.handemu.connect.messages.SmsAccess.restrictedAllowed(ctx)
+            overlayOn = isOverlayAllowed(ctx)
             kotlinx.coroutines.delay(1500)
         }
     }
@@ -269,6 +271,26 @@ fun PermissionPage(
                             )
                         }.onFailure {
                             Toast.makeText(ctx, "请在系统设置中允许通知", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                )
+                ArrowPreference(
+                    title = "后台拉起应用",
+                    summary = if (overlayOn) {
+                        "已允许 · 对方点通知时能自动打开对应页面"
+                    } else {
+                        "未允许 · 点通知只会提示一句话，应用不会真的打开"
+                    },
+                    onClick = {
+                        runCatching {
+                            ctx.startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:${ctx.packageName}"),
+                                )
+                            )
+                        }.onFailure {
+                            Toast.makeText(ctx, "请在系统设置里允许「显示在其他应用上层」", Toast.LENGTH_SHORT).show()
                         }
                     },
                 )
@@ -456,6 +478,9 @@ private fun agoText(at: Long): String {
         else -> "${diff / 86_400_000} 天前"
     }
 }
+
+private fun isOverlayAllowed(ctx: Context): Boolean =
+    runCatching { Settings.canDrawOverlays(ctx) }.getOrDefault(false)
 
 private fun isIgnoringBattery(ctx: Context): Boolean = runCatching {
     (ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)

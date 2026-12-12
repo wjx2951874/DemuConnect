@@ -9,6 +9,22 @@ import android.service.notification.StatusBarNotification
  * 只做通知转发，不读短信、不申请短信权限；短信 App 的通知和其它通知同等对待。
  */
 class SmsNotificationListener : NotificationListenerService() {
+    /**
+     * 当前还挂在通知栏上的通知 → 它自己的点击入口。
+     * 对端说「点第 X 条」时如果内存缓存里没有（应用被回收过），就地按 key 现查。
+     */
+    private val active = java.util.concurrent.ConcurrentHashMap<String, android.app.PendingIntent>()
+
+    override fun onCreate() {
+        super.onCreate()
+        com.handemu.connect.messages.NotificationClickBridge.setLiveLookup { key -> active[key] }
+    }
+
+    override fun onDestroy() {
+        com.handemu.connect.messages.NotificationClickBridge.setLiveLookup(null)
+        super.onDestroy()
+    }
+
     /** 短信、信息类应用：只用于识别「这是消息而不是状态」，不读取短信数据库。 */
     private val KNOWN_SMS_PACKAGES = setOf(
         "com.android.mms", "com.miui.smsextra", "com.google.android.apps.messaging",
@@ -50,6 +66,7 @@ class SmsNotificationListener : NotificationListenerService() {
         val current = sbn ?: return
         if (current.packageName == packageName) return
         com.handemu.connect.messages.NotificationClickBridge.forget(current.key)
+        active.remove(current.key)
         if (!com.handemu.connect.messages.FlowNotifier.forwardEnabled(applicationContext)) return
         val app = applicationContext as? DemuApp ?: return
         app.messageCenter.publishNotificationRemoved(current.key)
@@ -121,6 +138,7 @@ class SmsNotificationListener : NotificationListenerService() {
             current.key,
             notification.contentIntent,
         )
+        notification.contentIntent?.let { active[current.key] = it }
         app.messageCenter.publishNotification(
             notificationKey = current.key,
             packageName = current.packageName,
