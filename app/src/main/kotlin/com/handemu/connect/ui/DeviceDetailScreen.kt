@@ -1,5 +1,7 @@
 package com.handemu.connect.ui
 
+import com.handemu.connect.system.DeviceKind
+
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -129,7 +131,7 @@ fun DeviceDetailScreen(
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    DeviceAvatar(connected, size = 70)
+                    DeviceAvatar(connected, DeviceKind.isComputer(info), size = 70)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(

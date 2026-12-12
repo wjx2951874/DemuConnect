@@ -702,10 +702,12 @@ private fun DemuConnectApp(
                         state = messageState,
                         highlightId = highlightFlowId,
                         devices = remember(visiblePeers, connectedPeers, linkStatus, linkModes,
-                            accountState.accountId) {
+                            accountState.accountId, remoteInfos) {
                             visiblePeers.map { peer ->
+                                val remote = remoteInfos[peer.id]
                                 com.handemu.connect.messages.DeviceBadge(
                                     id = peer.id,
+                                    computer = com.handemu.connect.system.DeviceKind.isComputer(remote),
                                     name = peer.name.takeIf { it.isNotBlank() }?.let {
                                         if (it.length > 14) it.take(13) + "…" else it
                                     } ?: "设备",

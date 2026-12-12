@@ -74,6 +74,8 @@ data class DeviceBadge(
     val name: String,
     val online: Boolean,
     val link: String,
+    /** 由对端自报的 os / brand 判定，名字看不出来也不影响图标。 */
+    val computer: Boolean = false,
 )
 
 /** 时间线上的一行：要么是同步来的消息，要么是本机/对端的文件传输记录。 */
@@ -386,7 +388,7 @@ private fun DeviceStrip(devices: List<DeviceBadge>, selected: String?, onSelect:
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    imageVector = if (looksLikeComputer(device.name)) Icons.Filled.Computer else Icons.Filled.Smartphone,
+                    imageVector = if (device.computer) Icons.Filled.Computer else Icons.Filled.Smartphone,
                     contentDescription = null,
                     modifier = Modifier.size(13.dp),
                     tint = if (active) MiuixTheme.colorScheme.primary
@@ -1071,13 +1073,3 @@ private fun formatTime(timestamp: Long): String =
 private fun isSameDay(left: Long, right: Long): Boolean =
     SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(Date(left)) ==
         SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(Date(right))
-
-/**
- * 设备名里能看出是电脑的，就画电脑图标，其余按手机画。
- * 账户接口目前只回设备名，没有平台字段；想做准，需要服务端加一列 platform。
- */
-private fun looksLikeComputer(name: String): Boolean {
-    val lower = name.lowercase()
-    return listOf("windows", "win11", "win10", "mac", "macbook", "linux", "pc", "desktop",
-        "电脑", "桌面", "网页", "web", "console", "chrome").any { lower.contains(it) }
-}

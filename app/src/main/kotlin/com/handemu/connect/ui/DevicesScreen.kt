@@ -1,5 +1,7 @@
 package com.handemu.connect.ui
 
+import com.handemu.connect.system.DeviceKind
+
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Send
@@ -256,7 +259,7 @@ private fun DeviceCard(
     Card(Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                DeviceAvatar(online)
+                DeviceAvatar(online, DeviceKind.isComputer(info))
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -344,7 +347,7 @@ private fun DeviceCard(
 }
 
 @Composable
-internal fun DeviceAvatar(online: Boolean, size: Int = 52) {
+internal fun DeviceAvatar(online: Boolean, computer: Boolean = false, size: Int = 52) {
     Box {
         Box(
             Modifier
@@ -353,7 +356,7 @@ internal fun DeviceAvatar(online: Boolean, size: Int = 52) {
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                Icons.Filled.Devices,
+                imageVector = if (computer) Icons.Filled.Computer else Icons.Filled.Smartphone,
                 contentDescription = null,
                 tint = MiuixTheme.colorScheme.primary.copy(alpha = if (online) 1f else 0.45f),
                 modifier = Modifier.size((size * 0.42f).dp),
