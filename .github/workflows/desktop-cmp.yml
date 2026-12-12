@@ -64,7 +64,7 @@ jobs:
           Get-Item desktop-cmp/resources/common/native/demulink.dll | Select-Object FullName, Length
       - name: 编译并产出免安装目录（jpackage app-image）
         working-directory: desktop-cmp
-        run: ./gradlew packageReleaseDistributionForCurrentOS --no-daemon --console=plain
+        run: ./gradlew packageReleaseDistributionForCurrentOS -PbuildNumber=${{ github.run_number }} --no-daemon --console=plain
       - name: 校验 DLL 真的进了 app 目录
         shell: pwsh
         run: |
@@ -95,3 +95,43 @@ jobs:
           name: DemuConnect-Setup
           path: desktop-cmp/build/installer/*.exe
           if-no-files-found: error
+      # 装完即可在线更新：把包推到国内分发节点并覆盖 latest.json，
+      # 客户端下次启动 8 秒后就能查到。只在 main 上发布，PR 只出 artifact。
+      - name: 发布到国内分发节点
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          DEPLOY_KEY: ${{ secrets.DEMU_DEPLOY_KEY }}
+          BUILD_NO: ${{ github.run_number }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $key = Join-Path $env:RUNNER_TEMP 'demu_deploy'
+          [IO.File]::WriteAllText($key, $env:DEPLOY_KEY, [Text.UTF8Encoding]::new($false))
+          $exe = (Get-ChildItem desktop-cmp/build/installer/*.exe | Select-Object -First 1).FullName
+          $ver = (Select-String -Path desktop-cmp/build.gradle.kts -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          $size = (Get-Item $exe).Length
+          $name = "DemuConnect-Setup-$($env:BUILD_NO).exe"
+          $note = (($env:COMMIT_MSG -split "`n")[0]).Trim()
+          if ($note.Length -gt 120) { $note = $note.Substring(0, 120) }
+          $remote = 'root@122.51.16.195'
+          $dir = '/opt/demu-dist/desktop'
+          $opt = @('-i', $key, '-o', 'StrictHostKeyChecking=no')
+
+          scp @opt $exe "${remote}:$dir/$name.tmp"
+          ssh @opt $remote "mv '$dir/$name.tmp' '$dir/$name'"
+
+          $json = [ordered]@{
+            version = $ver
+            build   = [int]$env:BUILD_NO
+            notes   = $note
+            url     = "http://122.51.16.195:21190/desktop/$name"
+            size    = $size
+            sha256  = $sha
+          } | ConvertTo-Json -Compress
+          $jf = Join-Path $env:RUNNER_TEMP 'latest.json'
+          [IO.File]::WriteAllText($jf, $json, [Text.UTF8Encoding]::new($false))
+          scp @opt $jf "${remote}:$dir/latest.json.tmp"
+          ssh @opt $remote "mv '$dir/latest.json.tmp' '$dir/latest.json' && cd '$dir' && ls -1t DemuConnect-Setup-*.exe | tail -n +3 | xargs -r rm -f && ls -lh"
+          "已发布 v$ver build $($env:BUILD_NO) → http://122.51.16.195:21190/desktop/latest.json" | Add-Content $env:GITHUB_STEP_SUMMARY
