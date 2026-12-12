@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -85,6 +86,7 @@ fun ScreenControlScreen(
     onSleep: () -> Unit,
     onBack: () -> Unit,
     linkMode: LinkMode? = null,
+    latencyMs: Int? = null,
 ) {
     val currentState by rememberUpdatedState(state)
     // 远控页要吃掉整块屏幕：本机状态栏/导航条一露头就是一圈黑边，还会压住画面顶部。
@@ -122,6 +124,7 @@ fun ScreenControlScreen(
     var showMenu by remember { mutableStateOf(false) }
     var showStatus by remember { mutableStateOf(false) }
     var showUnlock by remember { mutableStateOf(false) }
+    var unlockSent by remember { mutableStateOf(false) }
     var pin by remember { mutableStateOf("") }
     // 圆点拖到哪儿，单位是像素偏移，不做持久化：每次进来从左上角开始更可预期。
     var dotOffset by remember { mutableStateOf(IntOffset.Zero) }
@@ -224,20 +227,9 @@ fun ScreenControlScreen(
             update = { view ->
                 runCatching { view.surfaceTexture?.setDefaultBufferSize(state.width, state.height) }
             },
-            modifier = Modifier.align(Alignment.Center).size(fitWidth.dp, fitHeight.dp),
+            // requiredSize 而不是 size：size 会被父约束夹回屏幕尺寸，等比就被压成拉伸了（画面看起来发扁）。
+            modifier = Modifier.align(Alignment.Center).requiredSize(fitWidth.dp, fitHeight.dp),
         )
-
-        if (state.connected && linkMode != null) {
-            val tint = if (linkMode == LinkMode.Relay || linkMode == LinkMode.Turn) Color(0xFFFF9F0A) else Color(0xFF34C759)
-            Text(
-                linkMode.label,
-                modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 64.dp)
-                    .background(tint.copy(alpha = 0.18f), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                color = tint,
-                fontSize = 10.sp,
-            )
-        }
 
         if (state.connected && !state.canControl) {
             Text(
@@ -327,10 +319,12 @@ fun ScreenControlScreen(
                                     when (key) {
                                         "清空" -> pin = ""
                                         "解锁" -> {
+                                            // 以前这里 onUnlock 完立刻 showUnlock=false，屏幕上就是一闪：
+                                            // 用户根本看不清发生了什么，还以为功能坏了。现在留在原地报状态。
                                             if (pin.length >= 4) {
                                                 onUnlock(pin)
-                                                showUnlock = false
                                                 pin = ""
+                                                unlockSent = true
                                             }
                                         }
                                         else -> if (pin.length < 16) pin += key
@@ -340,8 +334,16 @@ fun ScreenControlScreen(
                         }
                     }
                 }
+                if (unlockSent) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "已发送解锁指令，请看画面是否亮起",
+                        color = Color(0xFF34C759),
+                        fontSize = 11.sp,
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
-                TextButton(text = "关闭", onClick = { showUnlock = false; pin = "" })
+                TextButton(text = "关闭", onClick = { showUnlock = false; pin = ""; unlockSent = false })
             }
         }
 
@@ -350,6 +352,11 @@ fun ScreenControlScreen(
         // 一个小圆点代替原来的文字胶囊：蓝=已连上、黄=还在连。
         // 可以随手拖到任何位置，避免挡住画面里的按钮（这本来就是悬浮物的意义）。
         if (!showMenu) {
+            val dotColor = when {
+                !state.connected -> Color(0xFF8E8E93)
+                linkMode == LinkMode.Turn || linkMode == LinkMode.Relay -> Color(0xFFFFC53D)
+                else -> Color(0xFF34C759)
+            }
             Box(
                 Modifier.align(Alignment.TopStart)
                     .offset { dotOffset }
@@ -369,12 +376,7 @@ fun ScreenControlScreen(
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    Modifier.size(10.dp).background(
-                        if (state.connected) Color(0xFF3B82F6) else Color(0xFFFFC53D),
-                        CircleShape,
-                    ),
-                )
+                Box(Modifier.size(10.dp).background(dotColor, CircleShape))
             }
         }
 
@@ -419,7 +421,19 @@ fun ScreenControlScreen(
                         fontSize = 11.sp,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
+                    if (latencyMs != null && state.connected) {
+                        Text(
+                            "${latencyMs}ms",
+                            color = when {
+                                latencyMs < 60 -> Color(0xFF34C759)
+                                latencyMs < 150 -> Color(0xFFFFC53D)
+                                else -> Color(0xFFFF6B6B)
+                            },
+                            fontSize = 11.sp,
+                        )
+                    }
                 }
                 val tiles = listOf(
                     RemoteTile("主页", Icons.Filled.Home) { showMenu = false; onKey(3) },
@@ -427,7 +441,9 @@ fun ScreenControlScreen(
                     RemoteTile("任务", Icons.Filled.Layers) { showMenu = false; onKey(187) },
                     RemoteTile("唤醒", Icons.Filled.WbSunny) { showMenu = false; onWake() },
                     RemoteTile("息屏", Icons.Filled.Bedtime) { showMenu = false; onSleep() },
-                    RemoteTile("解锁", Icons.Filled.LockOpen) { showMenu = false; pin = ""; showUnlock = true },
+                    RemoteTile("解锁", Icons.Filled.LockOpen) {
+                        showMenu = false; pin = ""; unlockSent = false; showUnlock = true
+                    },
                     RemoteTile(
                         if (state.audioEnabled) "静音" else "声音",
                         if (state.audioEnabled) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
