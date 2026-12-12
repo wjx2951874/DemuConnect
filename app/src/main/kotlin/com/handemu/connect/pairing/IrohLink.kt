@@ -290,7 +290,12 @@ object IrohLink {
      * 拨过去，在通道 0 上发 [count] 个 PING，返回「路径 + 每个 RTT（毫秒）」。
      * 拨不通时 path 为 null，rtts 为空。
      */
-    fun ping(context: Context, peerNode: String, count: Int = 5): Pair<String?, List<Long>> {
+    fun ping(
+        context: Context,
+        peerNode: String,
+        count: Int = 5,
+        probeMs: Long = 10_000,
+    ): Pair<String?, List<Long>> {
         if (peerNode.isBlank()) return null to emptyList()
         if (!isReady()) runCatching { start(context) }
         if (!isReady()) return null to emptyList()
@@ -304,7 +309,7 @@ object IrohLink {
             if (chan == 0L) return null to emptyList()
             val channel = IrohChannel(chan)
             // 先路径判定：给打洞留时间，只认 direct。
-            val deadline = System.currentTimeMillis() + 10_000
+            val deadline = System.currentTimeMillis() + probeMs
             var sawRelay = false
             while (System.currentTimeMillis() < deadline) {
                 val now = runCatching { NativeLink.nativePath(handle) }.getOrNull()

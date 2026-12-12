@@ -629,6 +629,24 @@ private fun DemuConnectApp(
                     val peerId = detail!!.removePrefix(SCREEN_PREFIX)
                     val peerName = visiblePeers.firstOrNull { it.id == peerId }?.name ?: "Android 设备"
                     LaunchedEffect(peerId) { app.screen.openViewer(peerId, peerName) }
+                    // 链路延迟：远控页头部那行小字要的是「现在多少毫秒」。
+                    // 走 iroh 的 ping 通道，20 秒刷一次，探测窗口压到 1.5 秒免得拖住后台线程。
+                    var screenLatency by remember(peerId) { mutableStateOf<Int?>(null) }
+                    LaunchedEffect(peerId) {
+                        val node = visiblePeers.firstOrNull { it.id == peerId }?.node.orEmpty()
+                        if (node.isBlank()) return@LaunchedEffect
+                        while (true) {
+                            val rtts = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                runCatching {
+                                    com.handemu.connect.pairing.IrohLink.ping(app, node, 3, 1_500)
+                                }.getOrNull()?.second.orEmpty()
+                            }
+                            if (rtts.isNotEmpty()) {
+                                screenLatency = rtts.sorted()[rtts.size / 2].toInt()
+                            }
+                            kotlinx.coroutines.delay(20_000)
+                        }
+                    }
                     DisposableEffect(screenState.peerId) {
                         // 返回键短按就退出远控——这是所有人的第一直觉，之前反过来：
                         // 短按把「返回」发给被控机，想退出的用户只会把对方 App 退掉，还得长按才能走。
@@ -651,6 +669,7 @@ private fun DemuConnectApp(
                         onSleep = { app.screen.sleepScreen() },
                         onBack = { goBack() },
                         linkMode = linkModes[screenState.peerId],
+                        latencyMs = screenLatency,
                     )
                 } else if (detail != null && detail!!.startsWith(DEVICE_DETAIL_PREFIX)) {
                     val peerId = detail!!.removePrefix(DEVICE_DETAIL_PREFIX)
