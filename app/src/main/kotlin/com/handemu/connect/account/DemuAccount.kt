@@ -318,6 +318,25 @@ class DemuAccount(private val context: Context) {
         applyUser(user, null)
     }
 
+    /**
+     * 注册向导预检：验证码是否正确。
+     * 服务端 /api/auth/check-code 只验不消费；老版本 Worker 没有这个路由（404）时直接放过，
+     * 交给正式注册那一步统一校验，避免把「接口不存在」误报成「验证码错误」。
+     */
+    suspend fun checkCode(email: String, code: String) = withContext(Dispatchers.IO) {
+        val response = request(
+            "/api/auth/check-code",
+            "POST",
+            JSONObject().put("email", email.trim()).put("code", code.trim()).toString(),
+        )
+        if (response.code == 404) return@withContext Unit
+        val json = runCatching { JSONObject(response.body) }.getOrDefault(JSONObject())
+        if (response.code !in 200..299) {
+            throw IllegalMessage(json.optString("detail").ifBlank { "验证码不正确" })
+        }
+        Unit
+    }
+
     /** 注册第一步用：用户名是否还能注册。占用或格式不符都抛带原因异常。 */
     suspend fun checkUsername(username: String): Boolean = withContext(Dispatchers.IO) {
         val response = request(
