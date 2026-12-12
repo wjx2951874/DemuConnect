@@ -142,6 +142,7 @@ fun PermissionPage(
     var diagText by remember { mutableStateOf("") }
     var probing by remember { mutableStateOf(false) }
     var probeText by remember { mutableStateOf("") }
+    var probeDetail by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
     // 用户切到系统设置里点完再回来，页面不会重建，所以轻量轮询一次状态。
@@ -297,6 +298,7 @@ fun PermissionPage(
                         if (probing) return@ArrowPreference
                         probing = true
                         probeText = ""
+                        probeDetail = ""
                         scope.launch {
                             val r = runCatching { onProbeSms() }.getOrElse {
                                 com.handemu.connect.privilege.SmsProbeResult(
@@ -304,14 +306,24 @@ fun PermissionPage(
                                 )
                             }
                             probeText = r.message
-                            if (r.ok && r.rows.isNotEmpty()) {
-                                val sample = r.rows.first().body.replace("\n", " ").take(40)
-                                probeText = "${r.message} · 最新：${r.rows.first().address} $sample"
+                            if (r.rows.isNotEmpty()) {
+                                probeDetail = r.rows.take(4).joinToString("\n") { row ->
+                                    "${row.address} · ${agoText(row.date)}\n" +
+                                        row.body.replace("\n", " ").take(80)
+                                }
                             }
                             probing = false
                         }
                     },
                 )
+                if (probeDetail.isNotBlank()) {
+                    Text(
+                        probeDetail,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                    )
+                }
             }
         }
     }

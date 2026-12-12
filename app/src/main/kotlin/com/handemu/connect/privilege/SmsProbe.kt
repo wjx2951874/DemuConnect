@@ -1,10 +1,20 @@
 package com.handemu.connect.privilege
 
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import java.io.File
+
 /**
- * 验证码短信探测：用提权通道（Root / Shizuku 的 shell 身份）直接查短信库，
- * 绕开第三方应用在 provider 层拿不到「通知类短信」的限制。
+ * 验证码短信探测。
  *
- * 只做一次性查询，不建库、不常驻、不上传；查询结果只用于判断这条路是否可行。
+ * 两条路线，优先级不同：
+ * 1. Root 直读 `/data/data/com.android.providers.telephony/databases/mmssms.db`，
+ *    绕开 SMS provider 里那层「通知类短信不给第三方看」的过滤。这是唯一不受 ROM
+ *    过滤影响的方式，所以必须连 `-wal` / `-shm` 一起复制：新到的短信常还在 WAL 里
+ *    没合并进主库，只拷主库会读不到最新的验证码。
+ * 2. 拿不到 Root 时才退回 `content query`，它走 provider，能被过滤，结果只作参照。
+ *
+ * 只做一次性查询：副本读完立即删除，不建库、不常驻、不上传。
  */
 data class SmsProbeRow(
     val address: String,
@@ -24,13 +34,124 @@ object SmsProbe {
     private val codePattern = Regex("(?<!\\d)(\\d{4,8})(?!\\d)")
     private val codeWords = listOf("验证码", "校验码", "动态码", "确认码", "激活码", "code", "OTP")
 
+    /** 系统短信库。root 身份可直接读文件，provider 的过滤逻辑管不到这里。 */
+    private const val SMS_DB = "/data/data/com.android.providers.telephony/databases/mmssms.db"
+
+    /** 复制失败的原因，仅在本次调用内用于提示，不缓存、不上报。 */
+    @Volatile
+    private var lastDirectError: String = ""
+
+    suspend fun run(context: Context, privilege: PrivilegeManager, limit: Int = 20): SmsProbeResult {
+        // 先问清楚这次到底以谁的身份在跑，否则「读到 4 条」无法归因。
+        val identity = privilege.exec("id", 8_000, preferRoot = true)
+        val who = identity.channel?.label ?: "无通道"
+        val asRoot = identity.ok && identity.output.contains("uid=0")
+
+        if (asRoot) {
+            val direct = directRead(context, privilege, limit)
+            if (direct != null) {
+                return direct.copy(message = "[$who 直读库] ${direct.message}")
+            }
+        }
+
+        val viaProvider = providerRead(privilege, limit)
+        val hint = when {
+            !asRoot -> "[$who 非 root，走 provider] "
+            else -> "[$who 直读库失败：${lastDirectError.ifBlank { "无输出" }}，退回 provider] "
+        }
+        return viaProvider.copy(message = hint + viaProvider.message)
+    }
+
     /**
-     * 查询最近若干条收件箱短信。
-     *
-     * 命令走 `content query`，它是 shell 自带的，不需要额外二进制。
-     * `--user 0` 只在第一次失败时补上：部分 ROM 的 content 命令必须显式指定用户。
+     * Root 直读：把 db + wal + shm 复制到应用私有目录，用 SQLite 打开。
+     * 必须复制到私有目录——`/data/local/tmp` 第三方应用进不去。
      */
-    suspend fun run(privilege: PrivilegeManager, limit: Int = 20): SmsProbeResult {
+    private suspend fun directRead(
+        context: Context,
+        privilege: PrivilegeManager,
+        limit: Int,
+    ): SmsProbeResult? {
+        val dir = context.filesDir
+        val base = File(dir, "probe_mmssms.db")
+        val wal = File(dir, "probe_mmssms.db-wal")
+        val shm = File(dir, "probe_mmssms.db-shm")
+        listOf(base, wal, shm).forEach { runCatching { if (it.exists()) it.delete() } }
+
+        val script = buildString {
+            append("cp -f $SMS_DB ${base.absolutePath}")
+            append("; [ -f $SMS_DB-wal ] && cp -f $SMS_DB-wal ${wal.absolutePath}")
+            append("; [ -f $SMS_DB-shm ] && cp -f $SMS_DB-shm ${shm.absolutePath}")
+            append("; chmod 666 ${base.absolutePath}")
+            append("; [ -f ${wal.absolutePath} ] && chmod 666 ${wal.absolutePath}")
+            append("; [ -f ${shm.absolutePath} ] && chmod 666 ${shm.absolutePath}")
+            append("; ls -l ${base.absolutePath}")
+        }
+        val copied = privilege.exec(script, 25_000, preferRoot = true)
+
+        try {
+            if (!base.exists() || base.length() <= 0L) {
+                lastDirectError = copied.output.trim().replace("\n", " ").take(140)
+                return null
+            }
+            val snapshot = runCatching { readSnapshot(base, limit) }.getOrElse {
+                lastDirectError = "打开副本失败：${it.message?.take(80)}"
+                null
+            } ?: return null
+            val (all, inbox, rows) = snapshot
+            val codes = rows.count { it.hasCode() }
+            val message = if (codes > 0) {
+                "库内 $all 条、收件 $inbox 条；最近 ${rows.size} 条里 $codes 条像验证码"
+            } else {
+                "库内 $all 条、收件 $inbox 条；最近 ${rows.size} 条里没有验证码类"
+            }
+            return SmsProbeResult(
+                ok = true,
+                scanned = rows.size,
+                codeCount = codes,
+                rows = rows,
+                message = message,
+            )
+        } finally {
+            listOf(base, wal, shm).forEach { runCatching { if (it.exists()) it.delete() } }
+        }
+    }
+
+    private fun readSnapshot(file: File, limit: Int): Triple<Int, Int, List<SmsProbeRow>> {
+        // 副本在自己目录里：优先可写打开，让 SQLite 能把 WAL 里未合并的事务套上去。
+        val db = runCatching {
+            SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READWRITE)
+        }.getOrElse {
+            SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+        }
+        db.use { d ->
+            val all = d.rawQuery("select count(*) from sms", null).use { c ->
+                if (c.moveToFirst()) c.getInt(0) else 0
+            }
+            val inbox = d.rawQuery("select count(*) from sms where type = 1", null).use { c ->
+                if (c.moveToFirst()) c.getInt(0) else 0
+            }
+            val rows = mutableListOf<SmsProbeRow>()
+            d.rawQuery(
+                "select address, body, date from sms where type = 1 order by date desc limit $limit",
+                null,
+            ).use { c ->
+                while (c.moveToNext()) {
+                    rows += SmsProbeRow(
+                        address = c.getString(0).orEmpty(),
+                        body = c.getString(1).orEmpty(),
+                        date = c.getLong(2),
+                    )
+                }
+            }
+            return Triple(all, inbox, rows)
+        }
+    }
+
+    /**
+     * provider 兜底：`content query` 是 shell 自带命令，不需要额外二进制。
+     * 这条路经过 SMS provider，验证码类短信可能被 ROM 过滤。
+     */
+    private suspend fun providerRead(privilege: PrivilegeManager, limit: Int): SmsProbeResult {
         val base = "content query --uri content://sms/inbox " +
             "--projection _id:address:body:date"
         val attempts = listOf(
@@ -71,16 +192,12 @@ object SmsProbe {
         )
     }
 
-
-    /**
-     * 短信通路诊断：把界面里看不到的东西读出来。
-     *
-     * 小米把「通知类短信」做成了 appop / 私有权限，新版 HyperOS 又把这个开关从界面删了。
-     * 只要 op 还在，shell 就能用 `cmd appops set` 直接置位，不需要 Root，也不需要进设置。
-     * 这里先把当前这台机器到底有什么打印出来，再决定能不能置位。
-     */
+    /** 短信通路诊断：把界面里看不到的东西读出来，并标明每条命令是谁跑的。 */
     suspend fun diagnose(privilege: PrivilegeManager, pkg: String): String {
+        val dbDir = SMS_DB.substringBeforeLast('/')
         val cmds = listOf(
+            "id",
+            "ls -ld $dbDir $dbDir/* 2>&1 | head -10",
             "cmd appops get $pkg 2>&1 | grep -iE 'sms|notice|message' | head -20",
             "cmd package list permissions 2>&1 | grep -iE 'sms|notice' | head -20",
             "dumpsys package $pkg 2>&1 | grep -iE 'sms|notice' | head -20",
@@ -88,8 +205,9 @@ object SmsProbe {
         val out = StringBuilder()
         for (cmd in cmds) {
             val r = privilege.exec(cmd, 15_000, preferRoot = true)
+            val tag = r.channel?.label ?: "无通道"
             val body = r.output.trim().ifBlank { "(无输出)" }
-            out.append("$ ").append(cmd.substringBefore(" 2>&1")).append('\n')
+            out.append("[$tag] $ ").append(cmd.substringBefore(" 2>&1")).append('\n')
             out.append(body.take(700)).append("\n\n")
         }
         return out.toString().trim()

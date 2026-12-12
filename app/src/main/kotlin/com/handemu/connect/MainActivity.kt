@@ -701,7 +701,9 @@ private fun DemuConnectApp(
                                 app.privilege, app.packageName,
                             )
                         },
-                        onProbeSms = { com.handemu.connect.privilege.SmsProbe.run(app.privilege) },
+                        onProbeSms = {
+                            com.handemu.connect.privilege.SmsProbe.run(app, app.privilege)
+                        },
                         onRequestShizuku = {
                             val message = when (app.privilege.requestShizuku()) {
                                 ShizukuRequestResult.Authorized -> "Shizuku 已授权"
