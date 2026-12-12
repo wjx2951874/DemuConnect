@@ -109,6 +109,9 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
      */
     val dialReport = ConcurrentHashMap<String, String>()
 
+    /** 数据流（屏幕视频/文件）每条路的失败原因，和 [dialReport] 分开记。 */
+    val dataReport = ConcurrentHashMap<String, String>()
+
     /**
      * 中继在线状态，给设置页和诊断用。
      * 空串表示还没连上；"在线 122.51.16.195:8443" 表示已经在服务器上登记。
@@ -719,7 +722,11 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
         // 中继兜底：随机 tag，对端收到 EVENT WAIT 会跟过来配对，之后是裸字节。
         val relayed = runCatching { relayStream(peerId, handshake, timeoutMs) }
         if (relayed.isSuccess) return relayed.getOrThrow()
-        return irohStream(peerId, kind, handshake)
+        dataReport["relay:$peerId"] = relayed.exceptionOrNull()?.message ?: "失败"
+        val viaIroh = runCatching { irohStream(peerId, kind, handshake) }
+        if (viaIroh.isSuccess) return viaIroh.getOrThrow()
+        dataReport["iroh:$peerId"] = viaIroh.exceptionOrNull()?.message ?: "失败"
+        throw viaIroh.exceptionOrNull() ?: IllegalStateException("数据流三条路都不通")
     }
 
     private fun tcpStream(host: String, port: Int, handshake: JSONObject, timeoutMs: Int): Socket {
