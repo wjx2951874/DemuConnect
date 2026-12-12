@@ -714,17 +714,29 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
         val host = known?.hostString?.takeIf { it.isNotBlank() } ?: stored.lastIp
         val port = known?.port?.takeIf { it > 0 } ?: stored.lastPort
 
-        // 局域网优先，但别死等：跨网时这个 host 根本连不通，2.5 秒没建起来就换 iroh。
-        if (host.isNotBlank() && port > 0) {
+        // 局域网优先，但只有「对端地址和自己处在同一网段」时才有意义。
+        // 跨网时手机报上来的是 192.168.x.x 这种私网地址：要么根本不可达，要么被中间的
+        // 代理/网关接住——连接「成功」了却没有任何一方回 ACK，屏幕流就永远卡在超时。
+        // 这种情况直接跳过局域网，省一次假阳性，也避免拿假连接当通路。
+        if (host.isNotBlank() && port > 0 && sameLan(host)) {
             val lan = runCatching { tcpStream(host, port, handshake, minOf(timeoutMs, 2_500)) }
-            if (lan.isSuccess) return lan.getOrThrow()
+            if (lan.isSuccess) {
+                dataReport["used:$kind"] = "局域网 $host:$port"
+                return lan.getOrThrow()
+            }
         }
         // 中继兜底：随机 tag，对端收到 EVENT WAIT 会跟过来配对，之后是裸字节。
         val relayed = runCatching { relayStream(peerId, handshake, timeoutMs) }
-        if (relayed.isSuccess) return relayed.getOrThrow()
+        if (relayed.isSuccess) {
+            dataReport["used:$kind"] = "公网中继 ${Relay.active}"
+            return relayed.getOrThrow()
+        }
         dataReport["relay:$peerId"] = relayed.exceptionOrNull()?.message ?: "失败"
         val viaIroh = runCatching { irohStream(peerId, kind, handshake) }
-        if (viaIroh.isSuccess) return viaIroh.getOrThrow()
+        if (viaIroh.isSuccess) {
+            dataReport["used:$kind"] = "iroh"
+            return viaIroh.getOrThrow()
+        }
         dataReport["iroh:$peerId"] = viaIroh.exceptionOrNull()?.message ?: "失败"
         throw viaIroh.exceptionOrNull() ?: IllegalStateException("数据流三条路都不通")
     }
@@ -783,6 +795,31 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
         socket.getOutputStream().write((handshake.toString() + "\n").toByteArray())
         socket.getOutputStream().flush()
         return socket
+    }
+
+    /**
+     * 对端地址和自己是否处在同一局域网。
+     *
+     * 对端是公网地址时按「可以试」处理；是私网地址（10/172.16-31/192.168）时要求本机
+     * 有同一 /24 网段的私网地址，否则一定不是同一个局域网。
+     */
+    private fun sameLan(host: String): Boolean {
+        val target = runCatching { java.net.InetAddress.getByName(host) }.getOrNull() ?: return false
+        if (target is java.net.Inet6Address) return true
+        val bytes = target.address
+        if (bytes.size != 4) return true
+        if (!target.isSiteLocalAddress) return true
+        return runCatching {
+            java.net.NetworkInterface.getNetworkInterfaces().toList()
+                .filter { it.isUp && !it.isLoopback }
+                .flatMap { it.inetAddresses.toList() }
+                .filterIsInstance<java.net.Inet4Address>()
+                .any { local ->
+                    val a = local.address
+                    local.isSiteLocalAddress && a.size == 4 &&
+                        a[0] == bytes[0] && a[1] == bytes[1] && a[2] == bytes[2]
+                }
+        }.getOrDefault(false)
     }
 
     /** 读一行 ASCII，不用缓冲流，保证二进制数据一个字节都不丢。 */
