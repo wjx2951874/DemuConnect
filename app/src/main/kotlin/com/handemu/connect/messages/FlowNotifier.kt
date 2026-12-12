@@ -204,7 +204,7 @@ object FlowNotifier {
             .setContentText("正在查看并操作本机屏幕 · 点「结束远控」立即断开")
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(
-                    "${deviceName.ifBlank { "已配对设备" }} 正在查看并操作本机屏幕。\n点「结束远控」会立刻断开并撤销它的查看授权，它下次必须重新申请。",
+                    "${deviceName.ifBlank { "已配对设备" }} 正在查看并操作本机屏幕。\n点「结束远控」会立刻断开这次共享，它要再连得重新发起请求。",
                 ),
             )
             .setOngoing(true)
