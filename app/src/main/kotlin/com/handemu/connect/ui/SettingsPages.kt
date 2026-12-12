@@ -23,6 +23,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -63,6 +64,10 @@ fun SyncAdvancedPage(
     onSmsForwardChange: (Boolean) -> Unit = {},
     /** 补发最近 30 分钟的验证码，返回实际补发条数；-1 表示转发没开。 */
     onResendSms: suspend () -> Int = { 0 },
+    /** 设置同步密码，返回给用户看的一句话结果（成功或失败原因）。 */
+    onSetPassphrase: (String) -> String = { "未接入" },
+    /** 把云端游标退回 0，重扫一遍把漏掉的消息补回来。 */
+    onResync: () -> Unit = {},
     onOpen: (String) -> Unit,
 ) {
     val smsCtx = LocalContext.current
@@ -188,10 +193,10 @@ fun SyncAdvancedPage(
             Column(Modifier.padding(16.dp)) {
                 StatusLine(
                     "加密方式",
-                    if (passphraseProtected) "同步密码 · 服务端解不开"
+                    if (messageState.passphraseProtected) "同步密码 · 服务端解不开"
                     else "设备间分发 · 依赖服务端转发公钥",
                 )
-                if (!passphraseProtected) {
+                if (!messageState.passphraseProtected) {
                     Spacer(Modifier.height(10.dp))
                     var pass by remember { mutableStateOf("") }
                     var note by remember { mutableStateOf("") }
