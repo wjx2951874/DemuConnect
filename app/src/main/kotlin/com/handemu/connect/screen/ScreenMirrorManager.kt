@@ -653,7 +653,10 @@ class ScreenMirrorManager(
         }
         // 抓系统声音要 CAPTURE_AUDIO_OUTPUT（签名权限），Shizuku 的 shell 身份最稳，
         // Root 在部分 ROM 上也能过，两条通道都试。
-        val audio = Build.VERSION.SDK_INT >= 30
+        // 音频要观看端明确要了才开：scrcpy 服务端只要带 audio=true，就会多出一条必须
+        // 被 accept 的流，Android 12+ 上抓系统声音还吃签名权限。Kitea（云鸢）能稳定投屏的
+        // 做法就是 audio=false 只开 video+control 两条，这里对齐它，声音等画面稳了再补。
+        val audio = Build.VERSION.SDK_INT >= 30 && session.supportsAudio
         if (!audio) {
             DLog.i(context, "audio skipped: sdk=" + Build.VERSION.SDK_INT)
             session.audioNote = "被控机是 Android 10 及以下，系统不支持共享内部声音"
@@ -662,9 +665,11 @@ class ScreenMirrorManager(
         session.audioEnabled = audio
         // 回到最初能出声的那套：raw PCM 直通，接收端 AudioTrack 直接写，不碰 MediaCodec。
         // 不要改回 opus——scrcpy 的默认编码就是 opus，一改就会在部分 ROM 上炸解码器。
+        // i-frame-interval=1 无条件加：没有周期关键帧，观看端在链路中途接上来会一直解不出首帧。
+        // Kitea 就是靠这一条保证「随时连上随时有画面」。
+        val videoParams = "video_codec_options=i-frame-interval=1"
         val audioParams = if (audio) {
-            "audio=true audio_codec=raw audio_bit_rate=256000 audio_source=output audio_dup=true " +
-                "send_stream_meta=true send_frame_meta=true"
+            "audio=true audio_codec=raw audio_bit_rate=256000 audio_source=output audio_dup=true"
         } else "audio=false"
 
         // 中继链路要绕一圈公网，12 Mbps 根本喂不动，还会在 TCP 里堆出几秒延迟。
@@ -676,7 +681,7 @@ class ScreenMirrorManager(
         val maxFps = if (relayed) 30 else 60
         val serverCommand = "CLASSPATH='$path' app_process -Djava.io.tmpdir=/data/local/tmp / " +
             "com.genymobile.scrcpy.Server $SERVER_VERSION scid=$scid log_level=info " +
-            "max_size=0 video_bit_rate=$bitRate max_fps=$maxFps " + audioParams +
+            "max_size=0 video_bit_rate=$bitRate max_fps=$maxFps $videoParams " + audioParams +
             " control=true tunnel_forward=true cleanup=false power_on=true stay_awake=true " +
             "clipboard_autosync=false 2>&1"
         val command = contextRunner + serverCommand
@@ -1331,7 +1336,7 @@ class ScreenMirrorManager(
     }
 
     companion object {
-        const val SERVER_VERSION = "5.0.1"
+        const val SERVER_VERSION = "4.1"
         const val ASSET_PATH = "screen/scrcpy-server-v5.0.1.jar"
     }
 }

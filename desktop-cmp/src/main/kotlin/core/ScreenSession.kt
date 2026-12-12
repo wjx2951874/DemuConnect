@@ -18,7 +18,7 @@ import kotlin.concurrent.thread
 /**
  * 桌面端作为「观看 + 控制端」接管一台手机的屏幕。
  *
- * 被控端跑的是官方 scrcpy-server（5.0.1），所以这里说的是 scrcpy 协议而不是自研格式：
+ * 被控端跑的是官方 scrcpy-server（4.1，与 Kitea 验证过的版本一致），所以这里说的是 scrcpy 协议而不是自研格式：
  * video 流 `dummy(1) + 设备名(64) + codecId(4)` 之后是「12 字节头 + payload」，control 流是
  * scrcpy 的二进制 control_msg。外壳（SCREEN_OFFER / SCREEN_READY / 三条数据流）沿用 Demu 自己的握手。
  */
@@ -28,7 +28,7 @@ class ScreenSession(
     val peerName: String,
 ) {
     companion object {
-        private const val SERVER_VERSION = "5.0.1"
+        private const val SERVER_VERSION = "4.1"
         private const val CONFIG_FLAG = 1L shl 62
         private const val KEY_FLAG = 1L shl 61
 
@@ -62,6 +62,8 @@ class ScreenSession(
 
     @Volatile private var videoSocket: Socket? = null
     @Volatile private var audioSocket: Socket? = null
+    /** 被控端是否真的开了音频流；它没开就不能多接一条，否则会卡住它的 accept 顺序。 */
+    @Volatile private var canAudio = false
     @Volatile private var controlSocket: Socket? = null
     @Volatile private var controlOut: OutputStream? = null
     private val controlLock = Any()
@@ -111,6 +113,7 @@ class ScreenSession(
                 }
                 token = message.optString("token")
                 canControl = message.optBoolean("control", false)
+                canAudio = message.optBoolean("audio", false)
                 if (token.isBlank()) {
                     failure = "对方未返回有效的连接凭证"
                 } else {
@@ -155,7 +158,7 @@ class ScreenSession(
         // 被控端 scrcpy 是按 video → audio → control 的顺序 accept 的，缺哪一条就卡在哪一步，
         // 后面的流永远连不上、画面一帧都不发。Android 12+（SDK>=30）手机端一定用 audio=true
         // 起服务端，所以 audio 这条必须开——桌面端不复用声音，接住之后读丢就行。
-        runCatching { openStream("audio") }
+        if (canAudio) runCatching { openStream("audio") }
             .onSuccess { socket ->
                 audioSocket = socket
                 thread(isDaemon = true, name = "screen-audio-$peerId") {
