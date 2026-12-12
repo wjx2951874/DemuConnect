@@ -234,6 +234,7 @@ fun DeviceDetailScreen(
                         when (transfer.status) {
                             TransferStatus.Waiting -> transfer.message.ifBlank { "等待对方接收" }
                             TransferStatus.Transferring -> "${(transfer.progress * 100).toInt()}% · ${transfer.message}"
+                            TransferStatus.Paused -> transfer.message.ifBlank { "已暂停" }
                             TransferStatus.Done -> transfer.message.ifBlank { "已完成" }
                             TransferStatus.Rejected -> transfer.message.ifBlank { "对方拒绝" }
                             TransferStatus.Failed -> transfer.message.ifBlank { "传输失败" }
