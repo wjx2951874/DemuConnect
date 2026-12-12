@@ -29,7 +29,8 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Send
-import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.rounded.LaptopMac
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -198,7 +199,6 @@ fun DevicesScreen(
                     // 局域网明明连着也会显示中继，看着就像走了公网。
                     mode = linkModes[peer.id],
                     statusText = statuses[peer.id].orEmpty(),
-                    p2pText = p2p[peer.id].orEmpty(),
                     transfer = transfers.lastOrNull { it.peerId == peer.id },
                     onOpen = { onOpenDetail(peer) },
                     onSendFile = {
@@ -274,7 +274,6 @@ private fun DeviceCard(
     online: Boolean,
     mode: LinkMode?,
     statusText: String = "",
-    p2pText: String = "",
     transfer: FileTransferState?,
     onOpen: () -> Unit,
     onSendFile: () -> Unit,
@@ -306,7 +305,7 @@ private fun DeviceCard(
                         val subtitle = when {
                             !online -> " · " + statusText.ifBlank { "正在重连" }
                             info == null -> " · 正在同步"
-                            info.network.isNotBlank() -> " · ${info.network}" + if (p2pText.isBlank()) "" else " · $p2pText"
+                            info.network.isNotBlank() -> " · ${info.network}"
                             else -> ""
                         }
                         Text(
@@ -363,7 +362,7 @@ private fun DeviceCard(
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ActionChip("发送文件", Icons.Filled.Send, enabled = online, onClick = onSendFile)
-                ActionChip("屏幕控制", Icons.Filled.Smartphone, enabled = online, onClick = onScreen)
+                ActionChip("屏幕控制", Icons.Rounded.PhoneAndroid, enabled = online, onClick = onScreen)
             }
         }
     }
@@ -379,10 +378,10 @@ internal fun DeviceAvatar(online: Boolean, computer: Boolean = false, size: Int 
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = if (computer) Icons.Filled.Computer else Icons.Filled.Smartphone,
+                imageVector = if (computer) Icons.Rounded.LaptopMac else Icons.Rounded.PhoneAndroid,
                 contentDescription = null,
                 tint = MiuixTheme.colorScheme.primary.copy(alpha = if (online) 1f else 0.45f),
-                modifier = Modifier.size((size * 0.42f).dp),
+                modifier = Modifier.size((size * 0.46f).dp),
             )
         }
         if (online) {

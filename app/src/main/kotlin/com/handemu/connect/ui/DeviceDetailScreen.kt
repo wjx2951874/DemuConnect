@@ -98,7 +98,7 @@ fun DeviceDetailScreen(
     val canSystem = connected && peerGrants.contains(PeerPermission.SystemControl)
     val canFiles = connected && peerGrants.contains(PeerPermission.Files)
     fun denied(what: String) {
-        Toast.makeText(context, "对方未允许${what}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "该设备未获允许${what}", Toast.LENGTH_SHORT).show()
     }
 
     Column(
@@ -232,11 +232,11 @@ fun DeviceDetailScreen(
                     Spacer(Modifier.height(8.dp))
                     Text(
                         when (transfer.status) {
-                            TransferStatus.Waiting -> transfer.message.ifBlank { "等待对方接收" }
+                            TransferStatus.Waiting -> transfer.message.ifBlank { "等待该设备接收" }
                             TransferStatus.Transferring -> "${(transfer.progress * 100).toInt()}% · ${transfer.message}"
                             TransferStatus.Paused -> transfer.message.ifBlank { "已暂停" }
                             TransferStatus.Done -> transfer.message.ifBlank { "已完成" }
-                            TransferStatus.Rejected -> transfer.message.ifBlank { "对方拒绝" }
+                            TransferStatus.Rejected -> transfer.message.ifBlank { "该设备拒绝" }
                             TransferStatus.Failed -> transfer.message.ifBlank { "传输失败" }
                         },
                         fontSize = 12.sp,
@@ -300,7 +300,7 @@ fun DeviceDetailScreen(
                     }
                 }
                 Text(
-                    "关闭立即生效：对方做不到这件事，正在进行的操作也会当场中断。",
+                    "关闭后立即生效：该设备无法再做这件事，正在进行的操作会被当场中断。",
                     fontSize = 11.sp,
                     color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.42f),
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
