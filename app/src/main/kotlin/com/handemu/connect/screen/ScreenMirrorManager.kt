@@ -855,7 +855,7 @@ class ScreenMirrorManager(
                 if (source == session) {
                     val tail = session.serverLog.lines().filter { it.isNotBlank() }.takeLast(4)
                         .joinToString(" · ").take(220)
-                    val reason = "${t.message?.take(80)}" + if (tail.isBlank()) "" else "｜服务端：$tail"
+                    val reason = "${t.message?.take(80)}" + if (tail.isBlank()) "" else " | 服务端：$tail"
                     closeSource(session, "视频/声音连接失败：$reason")
                 }
             }

@@ -105,7 +105,9 @@ object FlowNotifier {
         val body = message.body.ifBlank { "（无正文）" }
         val from = message.sourceName.trim()
         // HyperOS 的通知不显示 subText，设备名直接拼进标题，一眼看出是哪台设备发来的。
-        val displayTitle = if (from.isNotBlank() && !title.contains(from)) "$title ｜ $from" else title
+        // 用半角竖线 + 单空格：全角「｜」在标题里占的宽度差不多是两个字符，
+        // 看着像隔了一条缝，和小米官方通知那种紧凑感差很远。
+        val displayTitle = if (from.isNotBlank() && !title.contains(from)) "$title | $from" else title
 
         // 主体点击改成「镜像对方 App」：这正是用户看到这条通知时九成想做的事——
         // 顺着会话回一句。只想读文字的人走下面那个「查看消息」动作。
@@ -138,11 +140,15 @@ object FlowNotifier {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(openPending)
 
-        // 大图标优先用本机重新渲染的高清版本：传输图最长 192px 且受无损上限约束，
-        // 通知栏在 3x 屏上要显示到近 192px，正好卡在临界点，看起来就不如系统图标干净。
-        // 本机没装那个应用时才退回传输图。
-        val bigIcon = AppIcons.bitmap(context, message.appPackage, 288)
-            ?: decodeIcon(message.icon)
+        // 大图标的尺寸不能拍脑袋：给大了系统不缩放、直接裁，图标只剩中间一块。
+        // 这里向系统要 notification_large_icon_width（通常 64dp），按它渲染就永远不会裁；
+        // 传输图兜底也先缩到这个尺寸再交给系统。
+        val iconSize = largeIconSize(context)
+        val bigIcon = AppIcons.bitmap(context, message.appPackage, iconSize)
+            ?: decodeIcon(message.icon)?.let {
+                if (it.width == iconSize && it.height == iconSize) it
+                else Bitmap.createScaledBitmap(it, iconSize, iconSize, true)
+            }
         bigIcon?.let { builder.setLargeIcon(it) }
 
         if (canMirror) {
@@ -182,6 +188,15 @@ object FlowNotifier {
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
+
+    /** 系统规定的大图标边长（像素）；取不到就按 64dp 估算。 */
+    private fun largeIconSize(context: Context): Int {
+        val res = context.resources
+        val id = res.getIdentifier("notification_large_icon_width", "dimen", "android")
+        val px = if (id != 0) runCatching { res.getDimensionPixelSize(id) }.getOrDefault(0) else 0
+        if (px > 0) return px
+        return (res.displayMetrics.density * 64f).toInt().coerceAtLeast(48)
+    }
 
     private fun decodeIcon(icon: String): Bitmap? {
         if (icon.isBlank()) return null

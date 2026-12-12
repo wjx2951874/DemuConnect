@@ -141,7 +141,7 @@ class PairingManager(
         val wifi = if (isOnWifi()) "Wi-Fi" else "移动网络"
         val lan = NetAddresses.lanIPv4().joinToString(", ").ifBlank { "无" }
         val v6 = NetAddresses.globalIPv6().joinToString(", ").ifBlank { "无" }
-        "$wifi ｜ 局域网 IPv4: $lan ｜ 公网 IPv6: $v6 ｜ 端口 $serverPort/$serverPort6"
+        "$wifi | 局域网 IPv4: $lan | 公网 IPv6: $v6 | 端口 $serverPort/$serverPort6"
     }.getOrDefault("网络信息读取失败")
 
     private val _p2pInfo = MutableStateFlow<Map<String, String>>(emptyMap())

@@ -681,7 +681,7 @@ private fun DemuConnectApp(
                                         android.os.Handler(android.os.Looper.getMainLooper()).post {
                                             val text = when {
                                                 result.first != null && result.second.isNotEmpty() ->
-                                                    "iroh：${result.first}｜RTT ${result.second.joinToString("/") { "$it" }}ms"
+                                                    "iroh：${result.first} | RTT ${result.second.joinToString("/") { "$it" }}ms"
                                                 result.first != null -> "iroh：${result.first}（通道没回 PONG）"
                                                 !kernel -> "iroh：内核没加载进来（这个 ABI 的 .so 缺失）"
                                                 err.isNotBlank() -> "iroh 失败：$err\n$diag\n对方=$node"
@@ -957,7 +957,7 @@ private fun DemuConnectApp(
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
                             val text = when {
                                 result.first != null && result.second.isNotEmpty() ->
-                                    "iroh：${result.first}｜RTT ${result.second.joinToString("/") { "$it" }}ms"
+                                    "iroh：${result.first} | RTT ${result.second.joinToString("/") { "$it" }}ms"
                                 result.first != null -> "iroh：${result.first}（通道没回 PONG）"
                                 err.isNotBlank() -> "iroh 失败：$err\n$diag\n对方=$node"
                                 else -> "iroh：连不上\n$diag\n对方=$node"
