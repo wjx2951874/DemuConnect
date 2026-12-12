@@ -37,7 +37,7 @@ WizardImageFile=wizard-image.bmp
 WizardSmallImageFile=wizard-small.bmp
 ; modern 跟随系统深浅色，120% 尺寸让字和留白舒展些
 WizardStyle=modern dynamic
-WizardSizePercent=130
+WizardSizePercent=120
 Compression=lzma2/max
 SolidCompression=yes
 ; 装到当前用户目录，不需要管理员权限，避免 UAC 弹窗（也便于开机自启写 HKCU）
@@ -55,11 +55,11 @@ Name: "cn"; MessagesFile: "ChineseSimplified.isl"
 
 ; 语言包只覆盖通用词条，品牌口吻和首页说明在这里自己写
 [Messages]
-WelcomeLabel1=欢迎安装 %1
+; 占位符用 [name]，不是 %1
+WelcomeLabel1=欢迎安装 [name]
 WelcomeLabel2=装好之后，这台电脑就能被手机连上：投屏遥控、传文件、同步通知，全都走一条通道。%n%n点「下一步」开始。
 FinishedHeadingLabel=装好了
-FinishedLabel=%1 已经装在这台电脑上。托盘里会常驻一个图标，关掉窗口也会继续在后台听手机。
-ClickFinish=[完成] 退出安装程序。
+FinishedLabel=[name] 已经装在这台电脑上。托盘里会常驻一个图标，关掉窗口也会继续在后台听手机。
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: checkedonce
