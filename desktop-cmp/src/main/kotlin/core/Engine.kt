@@ -815,7 +815,10 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
                 val relayOk = lanOk || runCatching { dialRelay(stored) }.getOrElse { false }
                 val irohOk = relayOk || (stored.node.isNotBlank() && runCatching { dialIroh(stored) }.getOrElse { false })
                 dialReport[peerId] = if (usbOk) "USB 数据线"
-                else if (lanOk) "局域网 ${stored.lastIp}:${stored.lastPort}"
+                else if (lanOk) {
+                    val seen = discovered[peerId]
+                    "局域网 ${seen?.ip?.takeIf { it.isNotBlank() } ?: stored.lastIp}:${seen?.port?.takeIf { it > 0 } ?: stored.lastPort}"
+                }
                 else if (relayOk) "公网中继 ${Relay.active}"
                 else if (irohOk) "iroh"
                 else listOfNotNull(
@@ -832,12 +835,21 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
     }
 
     private fun dialLan(stored: PairedPeer): Boolean {
-        if (stored.lastIp.isBlank() || stored.lastPort <= 0) {
+        // 广播里刚听到的地址才是「此刻真实在线」的地址；账号/本地存的那份可能是
+        // 一天前的快照，手机换 IP 或重启换端口之后就永久失效——这正是同 WiFi 也连不上的原因。
+        val seen = discovered[stored.id]
+        val ip = seen?.ip?.takeIf { it.isNotBlank() } ?: stored.lastIp
+        val port = seen?.port?.takeIf { it > 0 } ?: stored.lastPort
+        if (ip.isBlank() || port <= 0) {
             dialReport["lan:${stored.id}"] = "局域网：没有记录到地址（手机没在这个网段发现过）"
             return false
         }
+        // 发现到新地址就落盘，下一次冷启动也不用再等广播。
+        if (ip != stored.lastIp || port != stored.lastPort) {
+            runCatching { store.upsert(stored.copy(lastIp = ip, lastPort = port)) }
+        }
         val socket = Socket()
-        socket.connect(InetSocketAddress(stored.lastIp, stored.lastPort), 4_000)
+        socket.connect(InetSocketAddress(ip, port), 4_000)
         socket.soTimeout = 8_000
         val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
         val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
@@ -845,12 +857,12 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
         return runCatching {
             handshakeAsClient(stored, reader, writer)
             socket.soTimeout = 0
-            adoption(stored, reader, writer, closer, "局域网", stored.lastIp, stored.lastPort)
+            adoption(stored, reader, writer, closer, "局域网", ip, port)
             true
         }.getOrElse { t ->
             closer()
             dialReport["lan:${stored.id}"] =
-                "局域网 ${stored.lastIp}:${stored.lastPort} — ${t.message ?: t.javaClass.simpleName}"
+                "局域网 $ip:$port — ${t.message ?: t.javaClass.simpleName}"
             false
         }
     }
