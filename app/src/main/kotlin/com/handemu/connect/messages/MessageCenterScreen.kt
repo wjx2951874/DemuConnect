@@ -47,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -108,12 +109,19 @@ fun MessageCenterScreen(
     onSendImage: (peerId: String, uri: Uri) -> Unit = { _, _ -> },
     onOpenFile: (path: String) -> Unit = {},
     onRefresh: () -> Unit,
+    /**
+     * 点一条来自别的设备的消息，直接进那台设备的屏幕并把对应应用调到前台。
+     * 以前要点开通知、或者长按才会出现这个入口，列表里那条消息本身点了没反应。
+     */
+    onMirrorApp: (FlowMessage) -> Unit = {},
 ) {
     val scrollScope = rememberCoroutineScope()
     val context = LocalContext.current
     val copyText: (String) -> Unit = { text -> copyToClipboard(context, text) }
     var filter by remember { mutableStateOf(MessageFilter.ALL) }
     var deviceFilter by remember { mutableStateOf<String?>(null) }
+    // 长按弹出的操作面板：复制、展开、镜像。点一下是镜像，长按才是这些次要操作。
+    var actionTarget by remember { mutableStateOf<FlowMessage?>(null) }
     // 验证码短信默认藏原文，点一下才展开；按消息 id 记，滚动回来还保持。
     val revealed = remember { mutableStateMapOf<String, Boolean>() }
     // 长消息默认截断，点一下展开。以前是“点一下就复制”，长消息根本没法看全。
@@ -174,6 +182,7 @@ fun MessageCenterScreen(
 
     // 底部胶囊是覆盖在内容之上的兄弟节点（AppShell），页面必须自己让出高度，
     // 否则输入框会被“消息/设备/设置”胶囊压住。
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().padding(bottom = NavBarReserved)) {
         if (!state.loggedIn || state.authStale || state.needsKey || state.pending > 0 || state.error.isNotBlank()) {
             StatusLine(state, onLogin, onRefresh)
@@ -216,6 +225,7 @@ fun MessageCenterScreen(
                                     expanded = expanded[entry.msg.id] == true,
                                     onToggleExpand = { expanded[entry.msg.id] = expanded[entry.msg.id] != true },
                                     onCopy = copyText,
+                                    onLongPress = { actionTarget = entry.msg },
                                 )
                                 else -> MessageRow(
                                     item = entry.msg,
@@ -225,6 +235,14 @@ fun MessageCenterScreen(
                                     onToggleExpand = { expanded[entry.msg.id] = expanded[entry.msg.id] != true },
                                     onCopy = copyText,
                                     highlighted = entry.msg.id == highlightId,
+                                    // 点一下就是「进对方屏幕并打开这个 App」；不能镜像的消息才退回展开。
+                                    onTap = {
+                                        if (mirrorable(entry.msg)) onMirrorApp(entry.msg)
+                                        else if (needsExpand(entry.msg)) {
+                                            expanded[entry.msg.id] = expanded[entry.msg.id] != true
+                                        }
+                                    },
+                                    onLongPress = { actionTarget = entry.msg },
                                 )
                             }
                         }
@@ -269,6 +287,104 @@ fun MessageCenterScreen(
                 },
             )
         }
+    }
+    actionTarget?.let { target ->
+        MessageActionSheet(
+            item = target,
+            expanded = expanded[target.id] == true,
+            canMirror = mirrorable(target),
+            onDismiss = { actionTarget = null },
+            onMirror = { actionTarget = null; onMirrorApp(target) },
+            onCopy = { actionTarget = null; if (target.body.isNotBlank()) copyText(target.body) },
+            onToggleExpand = {
+                actionTarget = null
+                expanded[target.id] = expanded[target.id] != true
+            },
+        )
+    }
+    }
+}
+
+/** 能镜像的前提：不是本机发的，且知道对方该调到哪个应用。 */
+private fun mirrorable(item: FlowMessage): Boolean =
+    !item.own && item.sourceDeviceId.isNotBlank() &&
+        (item.appPackage.isNotBlank() || item.kind == FlowKind.SMS)
+
+/**
+ * 长按消息弹出的操作面板。
+ * 用自绘的底部卡片，不引 material 的 Dialog：这里只有三行按钮，自绘更好控制圆角、底色和
+ * 与 Miuix 主题的贴合度，也能顺着底部胶囊留出安全距离。
+ */
+@Composable
+private fun MessageActionSheet(
+    item: FlowMessage,
+    expanded: Boolean,
+    canMirror: Boolean,
+    onDismiss: () -> Unit,
+    onMirror: () -> Unit,
+    onCopy: () -> Unit,
+    onToggleExpand: () -> Unit,
+) {
+    Box(Modifier.fillMaxSize().clickable { onDismiss() }) {
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 10.dp)
+                .padding(bottom = NavBarReserved)
+                .clip(RoundedCornerShape(22.dp))
+                .background(MiuixTheme.colorScheme.surface)
+                .clickable { }
+                .padding(vertical = 8.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SourceIcon(item)
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(appLabel(item), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    Text(
+                        if (item.sourceName.isBlank()) "同账户设备" else item.sourceName,
+                        fontSize = 11.sp,
+                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                    )
+                }
+            }
+            if (canMirror) {
+                SheetAction("镜像对方 App", Icons.Filled.Smartphone, primary = true, onClick = onMirror)
+            }
+            if (needsExpand(item)) {
+                SheetAction(if (expanded) "收起全文" else "展开全文", Icons.Filled.Notifications, onClick = onToggleExpand)
+            }
+            SheetAction("复制正文", Icons.Filled.ContentCopy, enabled = item.body.isNotBlank(), onClick = onCopy)
+            SheetAction("取消", Icons.Filled.Close, onClick = onDismiss)
+        }
+    }
+}
+
+@Composable
+private fun SheetAction(
+    label: String,
+    icon: ImageVector,
+    primary: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val color = when {
+        !enabled -> MiuixTheme.colorScheme.onSurface.copy(alpha = 0.3f)
+        primary -> MiuixTheme.colorScheme.primary
+        else -> MiuixTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+    }
+    Row(
+        Modifier.fillMaxWidth()
+            .clickable(enabled = enabled) { onClick() }
+            .padding(horizontal = 18.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(18.dp), tint = color)
+        Spacer(Modifier.width(12.dp))
+        Text(label, fontSize = 15.sp, color = color)
     }
 }
 
@@ -491,6 +607,8 @@ private fun MessageRow(
     onToggleExpand: () -> Unit,
     onCopy: (String) -> Unit,
     highlighted: Boolean = false,
+    onTap: () -> Unit = { if (needsExpand(item)) onToggleExpand() },
+    onLongPress: () -> Unit = { if (item.body.isNotBlank()) onCopy(item.body) },
 ) {
     // 和文字消息同一套规则：本机发出的靠右，别的设备发来的靠左。
     // 以前短信、通知是整行左对齐，来源设备那头和“自己发的”看不出区别。
@@ -518,8 +636,8 @@ private fun MessageRow(
                     },
                 )
                 .combinedClickable(
-                    onClick = { if (needsExpand(item)) onToggleExpand() },
-                    onLongClick = { if (item.body.isNotBlank()) onCopy(item.body) },
+                    onClick = onTap,
+                    onLongClick = onLongPress,
                 )
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
@@ -617,6 +735,7 @@ private fun ChatBubble(
     expanded: Boolean,
     onToggleExpand: () -> Unit,
     onCopy: (String) -> Unit,
+    onLongPress: () -> Unit = { if (item.body.isNotBlank()) onCopy(item.body) },
 ) {
     val long = needsExpand(item)
     Row(
@@ -640,7 +759,7 @@ private fun ChatBubble(
                 )
                 .combinedClickable(
                     onClick = { if (long) onToggleExpand() },
-                    onLongClick = { if (item.body.isNotBlank()) onCopy(item.body) },
+                    onLongClick = onLongPress,
                 )
                 .padding(horizontal = 13.dp, vertical = 9.dp),
             horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
@@ -694,7 +813,9 @@ private fun SourceIcon(item: FlowMessage) {
             contentAlignment = Alignment.Center,
         ) {
             if (bitmap != null) {
-                Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                // 图标已经按 192px 渲染，显示 42dp 时用 High 过滤，缩放边缘不会发毛。
+                Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+                    filterQuality = FilterQuality.High)
             } else {
                 val fallback: ImageVector = when (item.kind) {
                     FlowKind.SMS -> Icons.Filled.Sms
@@ -716,9 +837,17 @@ private fun SourceIcon(item: FlowMessage) {
 }
 
 private fun iconBitmap(context: Context, item: FlowMessage): androidx.compose.ui.graphics.ImageBitmap? {
-    // 优先用来源设备随消息发来的图标，其次是本机已安装应用的真实图标。
+    // 短信消息不带包名，用系统默认「信息」应用补上，否则永远是一个灰色占位图标。
+    val pkg = item.appPackage.ifBlank {
+        if (item.kind == FlowKind.SMS) {
+            runCatching { android.provider.Telephony.Sms.getDefaultSmsPackage(context) }.getOrNull().orEmpty()
+        } else ""
+    }
+    // 顺序很关键：本机装了该应用，就直接用系统给的高清图标（AdaptiveIcon 渲染到 192px），
+    // 它比随消息传过来的位图清楚得多。以前反过来——先解传输图标，72px 的小图盖住了
+    // 本机更好的图，所以同一个应用在通知栏里清晰、在消息页里糊。
+    AppIcons.bitmap(context, pkg, 192)?.let { return it.asImageBitmap() }
     AppIcons.decode(item.icon)?.let { return it.asImageBitmap() }
-    AppIcons.bitmap(context, item.appPackage, 96)?.let { return it.asImageBitmap() }
     return null
 }
 

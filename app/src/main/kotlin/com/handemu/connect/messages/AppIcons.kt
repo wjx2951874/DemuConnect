@@ -37,14 +37,20 @@ object AppIcons {
         }.getOrNull()
     }
 
-    /** 随消息传输的图标：72px WebP，通常 1–2 KB，超过 12 KB 就不带，避免撑大密文。 */
+    /**
+     * 随消息传输的图标：192px WebP（质量 92）。
+     *
+     * 以前是 72px / 质量 80，上限 12 KB——在 3x 屏上图标按 42dp 显示需要 126px，
+     * 72px 等于被硬拉大将近一倍，边缘全是糊的，和系统通知栏里那个图标完全不是一个档次。
+     * 应用图标大多是扁平色块，192px 照样压得很小，实测 3–10 KB，不会明显撑大密文。
+     */
     fun transferable(context: Context, packageName: String): String {
         if (packageName.isBlank()) return ""
         transferCache.get(packageName)?.let { return it }
-        val bitmap = bitmap(context, packageName, 72) ?: return ""
+        val bitmap = bitmap(context, packageName, 192) ?: return ""
         val out = ByteArrayOutputStream()
-        runCatching { bitmap.compress(Bitmap.CompressFormat.WEBP, 80, out) }
-        if (out.size() !in 1..12_000) return ""
+        runCatching { bitmap.compress(Bitmap.CompressFormat.WEBP, 92, out) }
+        if (out.size() !in 1..32_000) return ""
         val text = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
         if (text.isNotEmpty()) transferCache.put(packageName, text)
         return text

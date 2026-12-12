@@ -107,7 +107,20 @@ object FlowNotifier {
         // HyperOS 的通知不显示 subText，设备名直接拼进标题，一眼看出是哪台设备发来的。
         val displayTitle = if (from.isNotBlank() && !title.contains(from)) "$title ｜ $from" else title
 
-        val open = baseIntent(context).putExtra(EXTRA_OPEN_FLOW, message.id)
+        // 主体点击改成「镜像对方 App」：这正是用户看到这条通知时九成想做的事——
+        // 顺着会话回一句。只想读文字的人走下面那个「查看消息」动作。
+        val canMirror = message.sourceDeviceId.isNotBlank()
+        val open = baseIntent(context).apply {
+            putExtra(EXTRA_OPEN_FLOW, message.id)
+            if (canMirror) {
+                putExtra(EXTRA_MIRROR_PEER, message.sourceDeviceId)
+                putExtra(EXTRA_MIRROR_NAME, message.sourceName)
+                if (message.appPackage.isNotBlank()) {
+                    putExtra(EXTRA_OPEN_APP_PKG, message.appPackage)
+                    putExtra(EXTRA_CLICK_KEY, message.notificationKey)
+                }
+            }
+        }
         val openPending = PendingIntent.getActivity(
             context, id, open,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -127,29 +140,27 @@ object FlowNotifier {
 
         decodeIcon(message.icon)?.let { builder.setLargeIcon(it) }
 
-        if (message.sourceDeviceId.isNotBlank()) {
-            // 先给人「打开对方 App」：多数时候用户就是想看那条消息、顺手回一句，
-            // 拉整个屏幕太重；真要画面再点「镜像对方」。
-            if (message.appPackage.isNotBlank()) {
-                val openApp = baseIntent(context)
-                    .putExtra(EXTRA_OPEN_APP_PKG, message.appPackage)
-                    .putExtra(EXTRA_CLICK_KEY, message.notificationKey)
-                    .putExtra(EXTRA_MIRROR_PEER, message.sourceDeviceId)
-                    .putExtra(EXTRA_MIRROR_NAME, message.sourceName)
-                val openAppPending = PendingIntent.getActivity(
-                    context, id + 2, openApp,
+        if (canMirror) {
+            // 只读文字：回到消息页并高亮这一条。
+            val view = baseIntent(context).putExtra(EXTRA_OPEN_FLOW, message.id)
+            builder.addAction(
+                0, "查看消息",
+                PendingIntent.getActivity(
+                    context, id + 3, view,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                )
-                builder.addAction(0, "打开对方 App", openAppPending)
-            }
+                ),
+            )
+            // 只要画面、不进具体应用。
             val mirror = baseIntent(context)
                 .putExtra(EXTRA_MIRROR_PEER, message.sourceDeviceId)
                 .putExtra(EXTRA_MIRROR_NAME, message.sourceName)
-            val mirrorPending = PendingIntent.getActivity(
-                context, id + 1, mirror,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            builder.addAction(
+                0, "只看屏幕",
+                PendingIntent.getActivity(
+                    context, id + 1, mirror,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                ),
             )
-            builder.addAction(0, "镜像对方", mirrorPending)
         }
 
         runCatching { manager.notify(id, builder.build()) }

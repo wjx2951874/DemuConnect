@@ -819,6 +819,24 @@ private fun DemuConnectApp(
                         },
                         onOpenFile = { path -> app.transfers.openSaved(path) },
                         onRefresh = app.messageCenter::refresh,
+                        // 点消息 → 直接进那台设备的屏幕页，并把它上面那个应用调到前台。
+                        // 离线时不要静默跳进去看一块黑屏，明确告诉用户为什么没动。
+                        onMirrorApp = { msg ->
+                            val peerId = msg.sourceDeviceId
+                            if (peerId.isBlank() || !connectedPeers.contains(peerId)) {
+                                Toast.makeText(context, "那台设备现在没连着，等它上线再点", Toast.LENGTH_SHORT).show()
+                            } else {
+                                tab = 1
+                                detail = SCREEN_PREFIX + peerId
+                                if (msg.appPackage.isNotBlank()) {
+                                    if (msg.notificationKey.isNotBlank()) {
+                                        app.system.notificationClickOn(peerId, msg.notificationKey, msg.appPackage)
+                                    } else {
+                                        app.system.appStartOn(peerId, msg.appPackage)
+                                    }
+                                }
+                            }
+                        },
                     )
                     1 -> DevicesPage(
                         peers = visiblePeers,
