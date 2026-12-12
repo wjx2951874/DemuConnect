@@ -24,13 +24,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.handemu.connect.messages.MessageCenterState
-import com.handemu.connect.privilege.PrivilegeChannel
 import com.handemu.connect.privilege.PrivilegeState
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.OverlaySpinnerPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -140,8 +137,6 @@ fun PermissionPage(
     smsGranted: Boolean,
     onRequestSmsPermission: () -> Unit,
     privilege: PrivilegeState,
-    onPrivilegePrimary: (PrivilegeChannel) -> Unit,
-    onPrivilegeFallback: (Boolean) -> Unit,
     onRequestShizuku: () -> Unit,
     onCheckRoot: () -> Unit,
     onSelfTest: () -> Unit,
@@ -238,26 +233,15 @@ fun PermissionPage(
         SectionTitle("提权（屏幕控制 / 静默操作）")
         Card(Modifier.fillMaxWidth()) {
             Column {
-                val channels = listOf(PrivilegeChannel.Shizuku, PrivilegeChannel.Root)
-                val primaryIndex = channels.indexOf(privilege.primary).coerceAtLeast(0)
-                OverlaySpinnerPreference(
-                    title = "主授权通道",
-                    summary = "屏幕控制、静默短信优先走这条",
-                    items = channels.mapIndexed { i, channel ->
-                        DropdownItem(
-                            text = channel.label,
-                            selected = i == primaryIndex,
-                            onClick = { onPrivilegePrimary(channel) },
-                        )
+                BadgeLine(
+                    "通道自动选择",
+                    when {
+                        privilege.rootAvailable && privilege.shizukuAvailable ->
+                            "Root 优先，Root 不可用时自动换 Shizuku"
+                        privilege.rootAvailable -> "当前走 Root"
+                        privilege.shizukuAvailable -> "当前走 Shizuku（Root 可用时会自动改走 Root）"
+                        else -> "两条都还没就绪，下面两条点一下"
                     },
-                    selectedIndex = primaryIndex,
-                    onSelectedIndexChange = { i -> onPrivilegePrimary(channels[i]) },
-                )
-                SwitchPreference(
-                    title = "失败自动兜底",
-                    summary = if (privilege.fallback) "主通道不可用时自动换另一条" else "只走主通道，失败直接报错",
-                    checked = privilege.fallback,
-                    onCheckedChange = onPrivilegeFallback,
                 )
                 ArrowPreference(
                     title = "Shizuku",
@@ -335,3 +319,20 @@ private fun isNotificationListenerOn(ctx: Context): Boolean = runCatching {
 private fun areNotificationsOn(ctx: Context): Boolean = runCatching {
     androidx.core.app.NotificationManagerCompat.from(ctx).areNotificationsEnabled()
 }.getOrDefault(true)
+
+@Composable
+private fun BadgeLine(title: String, detail: String) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text(
+            title,
+            fontSize = 15.sp,
+            color = MiuixTheme.colorScheme.onSurface,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            detail,
+            fontSize = 12.sp,
+            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+        )
+    }
+}

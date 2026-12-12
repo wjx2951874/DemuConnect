@@ -369,6 +369,23 @@ class PrivilegeManager(private val context: Context) {
     /**
      * 按顺序挑一条可用通道执行命令。主通道失败时，只有开了兜底才会换另一条。
      */
+    /**
+     * 提权通道的自动优先级，用户不需要也不应该手动选：
+     * Root 权限上限更高（不受 shell 的 SELinux 限制），也不用等 Shizuku 服务；
+     * Root 不可用或这次执行失败，自动落到 Shizuku；两条都不通才报错。
+     */
+    private fun autoOrder(current: PrivilegeState): List<PrivilegeChannel> = buildList {
+        if (current.rootAvailable) add(PrivilegeChannel.Root)
+        if (current.ready(PrivilegeChannel.Shizuku)) add(PrivilegeChannel.Shizuku)
+        // 两个缓存都过期时仍然两条都试一次，别让旧状态把可用通道排除在外。
+        if (isEmpty()) {
+            add(PrivilegeChannel.Root)
+            add(PrivilegeChannel.Shizuku)
+        } else if (size == 1) {
+            add(PrivilegeChannel.entries.first { it != this[0] })
+        }
+    }
+
     suspend fun exec(
         command: String,
         timeoutMs: Long = TIMEOUT_NORMAL,
@@ -381,17 +398,8 @@ class PrivilegeManager(private val context: Context) {
         withContext(Dispatchers.IO) {
             refresh()
             val current = _state.value
-            val order = buildList {
-                if (preferRoot && current.rootAvailable) {
-                    add(PrivilegeChannel.Root)
-                    if (current.ready(PrivilegeChannel.Shizuku)) add(PrivilegeChannel.Shizuku)
-                } else {
-                    add(current.primary)
-                    if (current.fallback) {
-                        addAll(PrivilegeChannel.entries.filter { it != current.primary })
-                    }
-                }
-            }
+            // 通道不再由用户选：能拿到 Root 就先 Root，拿不到再 Shizuku。
+            val order = autoOrder(current)
             var last = ExecResult(-1, "没有可用的提权通道", null)
             for (channel in order) {
                 // Shizuku 必须先有 Binder + 授权；Root 则直接实测 su。
@@ -460,10 +468,7 @@ class PrivilegeManager(private val context: Context) {
     fun openProcess(command: String): PrivilegedProcess {
         refresh()
         val current = _state.value
-        val order = buildList {
-            add(current.primary)
-            if (current.fallback) addAll(PrivilegeChannel.entries.filter { it != current.primary })
-        }
+        val order = autoOrder(current)
         var error = "没有可用的提权通道"
         for (channel in order) {
             if (channel == PrivilegeChannel.Shizuku && !_state.value.ready(channel)) continue

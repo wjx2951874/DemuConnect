@@ -709,8 +709,6 @@ private fun DemuConnectApp(
                             smsPermission.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS))
                         },
                         privilege = privilegeState,
-                        onPrivilegePrimary = { channel -> app.privilege.setPrimary(channel) },
-                        onPrivilegeFallback = { enabled -> app.privilege.setFallback(enabled) },
                         onRequestShizuku = {
                             val message = when (app.privilege.requestShizuku()) {
                                 ShizukuRequestResult.Authorized -> "Shizuku 已授权"
