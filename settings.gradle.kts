@@ -20,3 +20,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "DemuConnect"
 include(":app")
+include(":account-ui")

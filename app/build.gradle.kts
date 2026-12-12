@@ -73,6 +73,8 @@ android {
 }
 
 dependencies {
+    // 共享账户 UI 只在这里依赖一次，宿主不再自己写登录/账户页
+    implementation(project(":account-ui"))
     implementation(platform("androidx.compose:compose-bom:2025.06.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
