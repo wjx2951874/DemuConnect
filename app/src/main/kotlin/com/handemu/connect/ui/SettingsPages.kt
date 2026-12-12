@@ -2,6 +2,7 @@ package com.handemu.connect.ui
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
@@ -129,6 +130,7 @@ fun PermissionPage(
     onProbeSms: suspend () -> com.handemu.connect.privilege.SmsProbeResult = {
         com.handemu.connect.privilege.SmsProbeResult(false, 0, 0, emptyList(), "未接入")
     },
+    onRequestSmsPermission: () -> Unit = {},
     onRequestShizuku: () -> Unit,
     onCheckRoot: () -> Unit,
     onSelfTest: () -> Unit,
@@ -137,6 +139,12 @@ fun PermissionPage(
     val ctx = LocalContext.current
     var ignoringBattery by remember { mutableStateOf(isIgnoringBattery(ctx)) }
     var nlEnabled by remember { mutableStateOf(isNotificationListenerOn(ctx)) }
+    var smsGranted by remember {
+        mutableStateOf(
+            ctx.checkSelfPermission(android.Manifest.permission.READ_SMS) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
     var notificationsOn by remember { mutableStateOf(areNotificationsOn(ctx)) }
     var diagnosing by remember { mutableStateOf(false) }
     var diagText by remember { mutableStateOf("") }
@@ -151,6 +159,8 @@ fun PermissionPage(
             ignoringBattery = isIgnoringBattery(ctx)
             notificationsOn = areNotificationsOn(ctx)
             nlEnabled = isNotificationListenerOn(ctx)
+            smsGranted = ctx.checkSelfPermission(android.Manifest.permission.READ_SMS) ==
+                PackageManager.PERMISSION_GRANTED
             kotlinx.coroutines.delay(1500)
         }
     }
@@ -177,6 +187,15 @@ fun PermissionPage(
                             Toast.makeText(ctx, "请在系统设置中开启通知使用权", Toast.LENGTH_SHORT).show()
                         }
                     },
+                )
+                ArrowPreference(
+                    title = "短信读取权限",
+                    summary = if (smsGranted) {
+                        "已允许 · 再去应用信息里勾「通知类短信」，验证码才读得到"
+                    } else {
+                        "未允许 · 点击授权，HyperOS 才会在应用信息里显示「通知类短信」"
+                    },
+                    onClick = onRequestSmsPermission,
                 )
                 ArrowPreference(
                     title = "通知权限",

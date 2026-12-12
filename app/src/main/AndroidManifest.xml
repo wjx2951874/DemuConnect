@@ -14,6 +14,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <!--
+        只为让小米把「短信 → 通知类短信」这个子项显示出来：HyperOS 只在应用声明了
+        短信权限时才渲染该开关，不给声明就永远找不到入口。不声明 RECEIVE_SMS，
+        所以不会恢复短信广播监听，通知仍走通知流转。
+    -->
+    <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />

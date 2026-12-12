@@ -347,6 +347,16 @@ private fun DemuConnectApp(
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted -> DLog.i(context, "notification permission granted=$granted") }
+    // 短信读取只为让 HyperOS 显示「通知类短信」这个子项，不申请它系统不给入口。
+    val smsPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        Toast.makeText(
+            context,
+            if (granted) "短信读取已允许：请到应用信息里勾选「通知类短信」" else "短信读取未允许",
+            Toast.LENGTH_LONG,
+        ).show()
+    }
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
@@ -703,6 +713,9 @@ private fun DemuConnectApp(
                         },
                         onProbeSms = {
                             com.handemu.connect.privilege.SmsProbe.run(app, app.privilege)
+                        },
+                        onRequestSmsPermission = {
+                            smsPermission.launch(android.Manifest.permission.READ_SMS)
                         },
                         onRequestShizuku = {
                             val message = when (app.privilege.requestShizuku()) {

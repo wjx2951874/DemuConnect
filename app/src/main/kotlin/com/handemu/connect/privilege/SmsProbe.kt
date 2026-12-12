@@ -1,7 +1,9 @@
 package com.handemu.connect.privilege
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteDatabase
+import android.provider.Telephony
 import java.io.File
 
 /**
@@ -54,13 +56,64 @@ object SmsProbe {
             }
         }
 
+        // 路线二：应用自己拿着 READ_SMS 去问 provider。小米勾上「通知类短信」后，
+        // provider 才会把验证码类短信返回给这个 uid，所以这条路和 SmsForwarder 同源。
+        val viaApp = appRead(context, limit)
+        if (viaApp != null) {
+            val gp = if (hasSmsPermission(context)) "已给" else "系统谎报表已给"
+            return viaApp.copy(message = "[应用短信权限$gp] ${viaApp.message}")
+        }
+
         val viaProvider = providerRead(privilege, limit)
         val hint = when {
-            !asRoot -> "[$who 非 root，走 provider] "
-            else -> "[$who 直读库失败：${lastDirectError.ifBlank { "无输出" }}，退回 provider] "
+            !asRoot -> "[$who 非 root] "
+            else -> "[$who 直读库失败：${lastDirectError.ifBlank { "无输出" }}] "
         }
         return viaProvider.copy(message = hint + viaProvider.message)
     }
+
+    private fun hasSmsPermission(context: Context): Boolean = runCatching {
+        context.checkSelfPermission(android.Manifest.permission.READ_SMS) ==
+            PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
+
+    /**
+     * 应用自身权限读 provider。
+     *
+     * 小米对短信权限的 `checkSelfPermission` 会误报 true，所以不做前置判断：直接读，
+     * 真没授权时抛 SecurityException，返回 null 让调用方退回 shell 通道。
+     */
+    private fun appRead(context: Context, limit: Int): SmsProbeResult? = runCatching {
+        val cursor = context.contentResolver.query(
+            Telephony.Sms.Inbox.CONTENT_URI,
+            arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE),
+            null,
+            null,
+            "${Telephony.Sms.DATE} DESC",
+        ) ?: return@runCatching null
+        cursor.use { c ->
+            val rows = mutableListOf<SmsProbeRow>()
+            while (c.moveToNext() && rows.size < limit) {
+                rows += SmsProbeRow(
+                    address = c.getString(0).orEmpty(),
+                    body = c.getString(1).orEmpty(),
+                    date = c.getLong(2),
+                )
+            }
+            val codes = rows.count { it.hasCode() }
+            SmsProbeResult(
+                ok = true,
+                scanned = rows.size,
+                codeCount = codes,
+                rows = rows,
+                message = if (codes > 0) {
+                    "读到 ${rows.size} 条，其中 $codes 条像验证码"
+                } else {
+                    "读到 ${rows.size} 条，但没有验证码类短信"
+                },
+            )
+        }
+    }.getOrNull()
 
     /**
      * Root 直读：把 db + wal + shm 复制到应用私有目录，用 SQLite 打开。
