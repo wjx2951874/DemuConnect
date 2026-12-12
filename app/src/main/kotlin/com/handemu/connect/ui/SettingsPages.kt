@@ -125,6 +125,7 @@ fun SyncAdvancedPage(
 @Composable
 fun PermissionPage(
     privilege: PrivilegeState,
+    onDiagnoseSms: suspend () -> String = { "" },
     onProbeSms: suspend () -> com.handemu.connect.privilege.SmsProbeResult = {
         com.handemu.connect.privilege.SmsProbeResult(false, 0, 0, emptyList(), "未接入")
     },
@@ -137,6 +138,8 @@ fun PermissionPage(
     var ignoringBattery by remember { mutableStateOf(isIgnoringBattery(ctx)) }
     var nlEnabled by remember { mutableStateOf(isNotificationListenerOn(ctx)) }
     var notificationsOn by remember { mutableStateOf(areNotificationsOn(ctx)) }
+    var diagnosing by remember { mutableStateOf(false) }
+    var diagText by remember { mutableStateOf("") }
     var probing by remember { mutableStateOf(false) }
     var probeText by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -261,6 +264,28 @@ fun PermissionPage(
                     },
                     onClick = onSelfTest,
                 )
+                ArrowPreference(
+                    title = "短信通路诊断",
+                    summary = if (diagnosing) "读取系统状态中…" else "列出短信相关 appop 与私有权限，判断能否直接置位",
+                    onClick = {
+                        if (diagnosing) return@ArrowPreference
+                        diagnosing = true
+                        diagText = ""
+                        scope.launch {
+                            diagText = runCatching { onDiagnoseSms() }
+                                .getOrElse { "诊断失败：${it.message?.take(60)}" }
+                            diagnosing = false
+                        }
+                    },
+                )
+                if (diagText.isNotBlank()) {
+                    Text(
+                        diagText,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                    )
+                }
                 ArrowPreference(
                     title = "提权读取短信（探测）",
                     summary = when {

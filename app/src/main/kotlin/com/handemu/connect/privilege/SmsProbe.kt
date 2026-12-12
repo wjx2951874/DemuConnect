@@ -71,6 +71,30 @@ object SmsProbe {
         )
     }
 
+
+    /**
+     * 短信通路诊断：把界面里看不到的东西读出来。
+     *
+     * 小米把「通知类短信」做成了 appop / 私有权限，新版 HyperOS 又把这个开关从界面删了。
+     * 只要 op 还在，shell 就能用 `cmd appops set` 直接置位，不需要 Root，也不需要进设置。
+     * 这里先把当前这台机器到底有什么打印出来，再决定能不能置位。
+     */
+    suspend fun diagnose(privilege: PrivilegeManager, pkg: String): String {
+        val cmds = listOf(
+            "cmd appops get $pkg 2>&1 | grep -iE 'sms|notice|message' | head -20",
+            "cmd package list permissions 2>&1 | grep -iE 'sms|notice' | head -20",
+            "dumpsys package $pkg 2>&1 | grep -iE 'sms|notice' | head -20",
+        )
+        val out = StringBuilder()
+        for (cmd in cmds) {
+            val r = privilege.exec(cmd, 15_000, preferRoot = true)
+            val body = r.output.trim().ifBlank { "(无输出)" }
+            out.append("$ ").append(cmd.substringBefore(" 2>&1")).append('\n')
+            out.append(body.take(700)).append("\n\n")
+        }
+        return out.toString().trim()
+    }
+
     private fun SmsProbeRow.hasCode(): Boolean {
         if (!codePattern.containsMatchIn(body)) return false
         return codeWords.any { body.contains(it, ignoreCase = true) }

@@ -696,6 +696,11 @@ private fun DemuConnectApp(
                 } else if (detail == "权限与提权") {
                     com.handemu.connect.ui.PermissionPage(
                         privilege = privilegeState,
+                        onDiagnoseSms = {
+                            com.handemu.connect.privilege.SmsProbe.diagnose(
+                                app.privilege, app.packageName,
+                            )
+                        },
                         onProbeSms = { com.handemu.connect.privilege.SmsProbe.run(app.privilege) },
                         onRequestShizuku = {
                             val message = when (app.privilege.requestShizuku()) {
