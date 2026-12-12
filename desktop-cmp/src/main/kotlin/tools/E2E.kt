@@ -95,11 +95,16 @@ fun main() {
     println("[4] 设备信息：${info?.toString()?.take(240) ?: "(没收到 INFO_RES)"}")
 
     // 抓帧 1
+    // 持续收帧秒数：设了它就统计真实帧率，用来判断画面是「一张静止图」还是「在动」
+    val watchSeconds = System.getenv("DEMU_E2E_SECONDS")?.toIntOrNull() ?: 0
+
     fun grab(tag: String): Boolean {
         val session = ScreenSession(engine, target.id, target.name)
         val latch = CountDownLatch(1)
         var saved = false
+        val counter = java.util.concurrent.atomic.AtomicInteger(0)
         session.onFrame = { image ->
+            counter.incrementAndGet()
             if (!saved) {
                 saved = true
                 runCatching { ImageIO.write(image, "png", File(outDir, "$tag.png")) }
@@ -121,11 +126,109 @@ fun main() {
         }
         if (!session.isReady) println("      握手未完成（失败=${session.failed}）")
         val ok = session.isReady && latch.await(60, TimeUnit.SECONDS)
+        if (ok && watchSeconds > 0) {
+            // 从出第一帧开始重新计数，采 watchSeconds 秒
+            val base = counter.get()
+            val t0 = System.currentTimeMillis()
+            Thread.sleep(watchSeconds * 1000L)
+            val got = counter.get() - base
+            val secs = (System.currentTimeMillis() - t0) / 1000.0
+            val fps = got / secs
+            println("      实时帧率：${"%.1f".format(fps)} fps（${watchSeconds}s 内收到 $got 帧）")
+            // 存两张间隔图，肉眼确认画面是否在变
+            val laterFile = File(outDir, "$tag-later.png")
+            session.onFrame = { image -> runCatching { ImageIO.write(image, "png", laterFile) } }
+            Thread.sleep(700)
+            val same = laterFile.exists() &&
+                laterFile.readBytes().contentEquals(File(outDir, "$tag.png").readBytes())
+            println("      间隔 0.7s 两帧${if (same) "完全一致（画面静止）" else "不同（画面在动）"}")
+        }
         session.stop(notify = true)
         engine.messageTap = null
         println("      $tag 帧：${if (ok) "已保存 ${outDir}/$tag.png（${session.width}x${session.height}）" else "60 秒没出图"}")
         Thread.sleep(1200)
         return ok
+    }
+
+    // 控制探针：验证「真的能点、能息屏」，而不是只有画面
+    if (System.getenv("DEMU_E2E_CONTROLS") != null) {
+        val session = ScreenSession(engine, target.id, target.name)
+        var last: java.awt.image.BufferedImage? = null
+        val frames = java.util.concurrent.atomic.AtomicInteger(0)
+        session.onFrame = { image ->
+            last = image
+            frames.incrementAndGet()
+        }
+        session.onStatus = { text, bad -> println("      控制探针：$text${if (bad) "（失败）" else ""}") }
+        engine.messageTap = { _, m -> session.onMessage(m) }
+        session.start()
+        val dl = System.currentTimeMillis() + 150_000
+        while (System.currentTimeMillis() < dl && !session.isReady && !session.failed) Thread.sleep(400)
+
+        fun shot(name: String): ByteArray? {
+            // 等一帧新的，避免拿到上一动作的残留
+            val base = frames.get()
+            val waitEnd = System.currentTimeMillis() + 6_000
+            while (System.currentTimeMillis() < waitEnd && frames.get() == base) Thread.sleep(80)
+            val img = last ?: return null
+            val file = File(outDir, "$name.png")
+            runCatching { ImageIO.write(img, "png", file) }
+            return runCatching { file.readBytes() }.getOrNull()
+        }
+
+        if (session.isReady) {
+            val a = shot("c0-idle")
+            // 1) 返回键：真实按键注入
+            session.key(4)
+            Thread.sleep(900)
+            val b = shot("c1-after-back")
+            println("      按键注入：${if (a != null && b != null && !a.contentEquals(b)) "画面响应了✓" else "画面没变化（可能是桌面本身没得退）"}")
+
+            // 2) 息屏：协议 1=开 0=关
+            session.setDisplayPower(false)
+            Thread.sleep(1800)
+            val c = shot("c2-screen-off")
+            println("      息屏：${if (b != null && c != null && !b.contentEquals(c)) "屏幕已变化✓" else "画面没变化"}，displayOn=${session.displayOn}")
+
+            // 3) 触摸点击：点屏幕中心
+            session.setDisplayPower(true)
+            Thread.sleep(1200)
+            val cx = session.width / 2f
+            val cy = session.height / 2f
+            session.touch(0, cx, cy)
+            Thread.sleep(80)
+            session.touch(1, cx, cy)
+            Thread.sleep(900)
+            val d = shot("c3-after-tap")
+            println("      触摸注入：${if (c != null && d != null && !c.contentEquals(d)) "画面有反应✓" else "画面无变化"}（点击坐标 ${cx.toInt()},${cy.toInt()}）")
+
+            // 4) 帧率：静止画面编码器本来就不发帧，必须制造运动才是真实上限
+            val base = frames.get()
+            val t0 = System.currentTimeMillis()
+            if (System.getenv("DEMU_E2E_MOTION") != null) {
+                // 在屏幕中上部来回拖动，持续产生画面变化
+                val y = session.height * 0.35f
+                var goingRight = true
+                while (System.currentTimeMillis() - t0 < 3000) {
+                    val x = if (goingRight) session.width * 0.25f else session.width * 0.75f
+                    session.touch(2, x, y) // ACTION_MOVE
+                    goingRight = !goingRight
+                    Thread.sleep(40)
+                }
+                session.touch(1, session.width * 0.25f, y) // 抬手
+            } else {
+                Thread.sleep(2000)
+            }
+            val fps = (frames.get() - base) * 1000.0 / (System.currentTimeMillis() - t0)
+            println("      实时帧率：${"%.1f".format(fps)} fps")
+            println("      音频：${session.audio?.let { "已建立（muted=${it.muted}）" } ?: "对方未开音频流"}")
+        } else {
+            println("      控制探针：握手没完成，跳过")
+        }
+        session.setDisplayPower(true)
+        session.stop(notify = true)
+        engine.messageTap = null
+        Thread.sleep(1200)
     }
 
     val shot1 = grab("before")
