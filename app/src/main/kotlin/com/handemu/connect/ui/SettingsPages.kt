@@ -68,6 +68,8 @@ fun SyncAdvancedPage(
     onSetPassphrase: (String) -> String = { "未接入" },
     /** 把云端游标退回 0，重扫一遍把漏掉的消息补回来。 */
     onResync: () -> Unit = {},
+    /** 是否已经设过同步密码；这个状态挂在 MessageCenter 上，不在 messageState 里。 */
+    passphraseProtected: Boolean = false,
     onOpen: (String) -> Unit,
 ) {
     val smsCtx = LocalContext.current
@@ -193,10 +195,10 @@ fun SyncAdvancedPage(
             Column(Modifier.padding(16.dp)) {
                 StatusLine(
                     "加密方式",
-                    if (messageState.passphraseProtected) "同步密码 · 服务端解不开"
+                    if (passphraseProtected) "同步密码 · 服务端解不开"
                     else "设备间分发 · 依赖服务端转发公钥",
                 )
-                if (!messageState.passphraseProtected) {
+                if (!passphraseProtected) {
                     Spacer(Modifier.height(10.dp))
                     var pass by remember { mutableStateOf("") }
                     var note by remember { mutableStateOf("") }

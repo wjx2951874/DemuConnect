@@ -741,6 +741,7 @@ private fun DemuConnectApp(
                         // 同步密码：两台设备输入同一个密码派生密钥，服务端解不开。
                         onSetPassphrase = { pass -> app.messageCenter.setPassphrase(pass) },
                         onResync = { app.messageCenter.resyncAll() },
+                        passphraseProtected = app.messageCenter.passphraseProtected,
                         onOpen = { detail = it },
                     )
                 } else if (detail == "权限与提权") {
