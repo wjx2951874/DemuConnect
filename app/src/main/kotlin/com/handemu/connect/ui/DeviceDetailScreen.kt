@@ -320,9 +320,12 @@ fun DeviceDetailScreen(
                     DetailItem(
                         "系统",
                         info?.let {
-                            listOf(it.brand, "Android ${it.sdk}")
-                                .filter { value -> value.isNotBlank() }
-                                .joinToString(" ")
+                            it.os.ifBlank {
+                                // 老版本对端不带 os 字段：安卓按 sdk 拼，PC 只显示品牌。
+                                listOf(it.brand, if (it.sdk > 0) "Android ${it.sdk}" else "")
+                                    .filter { value -> value.isNotBlank() }
+                                    .joinToString(" ")
+                            }
                         } ?: "—",
                         Modifier.weight(1f),
                     )

@@ -893,7 +893,8 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
         .put("port6", 0)
         .put("model", store.name)
         .put("deviceModel", "Windows PC")
-        .put("brand", "Windows")
+        .put("brand", desktopBrand())
+        .put("os", desktopOs())
         .put("sdk", 0)
         .put("node", IrohLink.nodeId().orEmpty())
 
@@ -1200,5 +1201,22 @@ class PairSession(
     fun sendConfirm() = synchronized(writer) {
         writer.write(JSONObject().put("type", "PAIR_CONFIRM").put("mac", Crypto.hmac(secret, "confirm:$code")).toString() + "\n")
         writer.flush()
+    }
+}
+
+/** 桌面端真实系统名，别写死 Windows——macOS / Linux 装同一个包也得说对。 */
+private fun desktopOs(): String {
+    val name = System.getProperty("os.name").orEmpty().trim()
+    val version = System.getProperty("os.version").orEmpty().trim()
+    return listOf(name, version).filter { it.isNotBlank() }.joinToString(" ")
+}
+
+private fun desktopBrand(): String {
+    val name = System.getProperty("os.name").orEmpty().lowercase()
+    return when {
+        name.contains("win") -> "Windows"
+        name.contains("mac") || name.contains("darwin") -> "macOS"
+        name.contains("linux") -> "Linux"
+        else -> System.getProperty("os.name").orEmpty()
     }
 }

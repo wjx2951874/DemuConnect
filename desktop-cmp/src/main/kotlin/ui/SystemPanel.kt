@@ -316,7 +316,8 @@ private fun DeviceInfoPanel(
         "名称" to (info?.optString("model")?.takeIf { it.isNotBlank() } ?: peerName),
         "机型" to info?.optString("deviceModel").orEmpty(),
         "品牌" to info?.optString("brand").orEmpty(),
-        "系统" to (info?.optInt("sdk", 0)?.takeIf { it > 0 }?.let { "Android SDK $it" } ?: ""),
+        "系统" to (info?.optString("os")?.takeIf { it.isNotBlank() }
+            ?: info?.optInt("sdk", 0)?.takeIf { it > 0 }?.let { "Android SDK $it" }.orEmpty()),
         "电量" to (info?.optInt("battery", -1)?.takeIf { it >= 0 }?.let { "$it%" } ?: ""),
         "充电" to if (info?.optBoolean("charging") == true) "是" else if (info != null) "否" else "",
         "网络" to info?.optString("network").orEmpty(),

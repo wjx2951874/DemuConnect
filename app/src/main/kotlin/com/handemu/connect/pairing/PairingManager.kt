@@ -1893,6 +1893,7 @@ class PairingManager(
             .put("model", identity.name)
             .put("deviceModel", identity.modelName)
             .put("brand", android.os.Build.BRAND)
+            .put("os", "Android " + android.os.Build.VERSION.RELEASE)
             .put("sdk", android.os.Build.VERSION.SDK_INT)
             // 顺带上报本机对这台设备的授权：对端据此把用不了的入口提前变灰，
             // 而不是点下去再等一个拒绝。
@@ -1934,6 +1935,7 @@ class PairingManager(
             model = message.optString("model", "Android 设备"),
             deviceModel = message.optString("deviceModel"),
             brand = message.optString("brand"),
+            os = message.optString("os"),
             sdk = message.optInt("sdk"),
             updatedAt = System.currentTimeMillis(),
         )
@@ -1956,6 +1958,7 @@ class PairingManager(
                         .put("model", info.model)
                         .put("deviceModel", info.deviceModel)
                         .put("brand", info.brand)
+                        .put("os", info.os)
                         .put("sdk", info.sdk)
                         .put("updatedAt", info.updatedAt)
                 )
@@ -1986,6 +1989,7 @@ class PairingManager(
                         model = item.optString("model", "Android 设备"),
                         deviceModel = item.optString("deviceModel"),
                         brand = item.optString("brand"),
+                        os = item.optString("os"),
                         sdk = item.optInt("sdk"),
                         updatedAt = item.optLong("updatedAt"),
                     ),

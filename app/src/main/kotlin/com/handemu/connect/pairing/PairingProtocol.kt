@@ -59,6 +59,8 @@ data class RemoteDeviceInfo(
     /** 真实机型（ro.product.marketname / Build.MODEL），与昵称区分 */
     val deviceModel: String = "",
     val brand: String = "",
+    /** 完整系统串，例如「Windows 11 24H2」「macOS 15.1」「Android 15」；PC 端就靠它。 */
+    val os: String = "",
     val sdk: Int = 0,
     val updatedAt: Long = System.currentTimeMillis(),
 )
