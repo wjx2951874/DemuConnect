@@ -221,6 +221,7 @@ class WebConsole(
         val request = Request.Builder().url(prepared).build()
         // 换新连接前先把旧连接关掉：两条连接同时在线时，服务器只认最后一条，
         // 浏览器可能还挂在旧的上面，结果就是「手机在发、网页一帧没有」。
+        e2e = null
         val previous = socket
         socket = null
         if (previous != null) runCatching { previous.close(1000, "replaced") }
@@ -257,6 +258,12 @@ class WebConsole(
                         startSession()
                     }
                     "audio-on" -> requestAudio()
+                    "e2e-hello" -> startE2e()
+                    "e2e-ok" -> acceptE2e(JSONObject(text))
+                    "e2e-off" -> {
+                        e2e = null
+                        trace("浏览器关闭端到端加密，退回明文中继")
+                    }
                     "send" -> onWebSend(JSONObject(text))
                     "peer-gone" -> {
                         teardown()
@@ -507,18 +514,23 @@ class WebConsole(
 
     private fun sendFrame(channel: Int, data: ByteArray, length: Int): Boolean {
         val webSocket = socket ?: return false
-        val payload = ByteArray(5 + length)
+        val link = rtc
+        val direct = transport == "rtc" && link != null && link.isOpen
+        // 走中继的帧先加密；WebRTC 数据通道本身有 DTLS，不再重复加密。
+        val body = if (!direct) e2e?.takeIf { it.ready }?.seal(data.copyOfRange(0, length)) else null
+        val out = body ?: data.copyOfRange(0, length)
+        val size = out.size
+        val payload = ByteArray(5 + size)
         payload[0] = channel.toByte()
-        payload[1] = ((length ushr 24) and 0xFF).toByte()
-        payload[2] = ((length ushr 16) and 0xFF).toByte()
-        payload[3] = ((length ushr 8) and 0xFF).toByte()
-        payload[4] = (length and 0xFF).toByte()
-        System.arraycopy(data, 0, payload, 5, length)
+        payload[1] = ((size ushr 24) and 0xFF).toByte()
+        payload[2] = ((size ushr 16) and 0xFF).toByte()
+        payload[3] = ((size ushr 8) and 0xFF).toByte()
+        payload[4] = (size and 0xFF).toByte()
+        System.arraycopy(out, 0, payload, 5, size)
         // 本次会话选定哪条通道就只走哪条，避免两条流混在一起错位。
         // 控制帧也走同一条：P2P 通的时候再绕香港中继，触控延迟会翻倍。
-        val link = rtc
-        if (transport == "rtc" && link != null && link.isOpen) {
-            link.send(payload)
+        if (direct) {
+            link!!.send(payload)
             return true
         }
         return webSocket.send(payload.toByteString())
@@ -626,6 +638,36 @@ class WebConsole(
         }
     }
 
+    /* ================= 端到端加密 =================
+     * 中继只转发密文：画面、声音、触控都不再以明文经过香港那台服务器。
+     * 握手失败或浏览器不支持时安静退回明文，画面不会断。
+     */
+
+    private var e2e: E2eChannel? = null
+
+    private fun startE2e() {
+        val channel = runCatching { E2eChannel() }.getOrNull()
+        if (channel == null) {
+            trace("端到端加密不可用（设备不支持 EC）")
+            return
+        }
+        e2e = channel
+        sendJson(JSONObject().put("t", "e2e-key").put("pub", channel.publicJwk()))
+        trace("已发出端到端公钥")
+    }
+
+    private fun acceptE2e(json: JSONObject) {
+        val channel = e2e ?: return
+        val pub = json.optJSONObject("pub") ?: return
+        val ok = channel.acceptPeer(pub.optString("x"), pub.optString("y"))
+        if (ok) {
+            trace("端到端加密已启用：中继只看到密文")
+        } else {
+            e2e = null
+            trace("端到端协商失败，保持明文")
+        }
+    }
+
     /** 网页发来的文字/图片：用本机的账户身份转成一条普通消息发出去。 */
     private fun onWebSend(json: JSONObject) {
         val kind = json.optString("kind", "USER_TEXT")
@@ -662,7 +704,9 @@ class WebConsole(
                 (bytes[offset + 4].toInt() and 0xFF)
             if (length < 0 || offset + 5 + length > bytes.size) return
             if (channel == CH_CONTROL) {
-                inject(bytes.copyOfRange(offset + 5, offset + 5 + length))
+                val body = bytes.copyOfRange(offset + 5, offset + 5 + length)
+                val plain = if (e2e?.ready == true) e2e?.open(body) else body
+                if (plain != null) inject(plain)
             }
             offset += 5 + length
         }

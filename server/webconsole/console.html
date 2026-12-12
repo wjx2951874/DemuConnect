@@ -147,6 +147,11 @@
   .flow-empty{padding:60px 20px;text-align:center;color:var(--ink3);font-size:13.5px;line-height:1.9}
   .flow-empty b{display:block;color:var(--ink2);font-size:15px;margin-bottom:6px}
 
+  /* 消息页：输入框永远贴在底部，消息区自己滚动 */
+  #view-flows.on{display:flex;flex-direction:column;min-height:calc(100dvh - 132px)}
+  #view-flows #flowList{flex:1;min-height:0}
+  #view-flows .composer{margin-top:auto}
+
   /* 消息输入框 */
   .composer{margin-top:14px;display:flex;gap:8px;align-items:flex-end;background:#fff;
     border:1px solid var(--line);border-radius:20px;padding:8px 8px 8px 14px;
@@ -308,6 +313,7 @@
     .statbar{flex-wrap:wrap;gap:10px;font-size:11px}
     .statbar .sb-right{margin-left:0}
     .bub{max-width:88%}
+    #view-flows.on{min-height:calc(100dvh - 176px)}
     .composer{position:sticky;bottom:6px;border-radius:18px;padding:7px 7px 7px 12px}
     .composer .cbtn{height:36px;min-width:36px}
     .bub .code b{font-size:18px}
@@ -447,6 +453,7 @@
                 <span>码率 <b id="sbRate">—</b></span>
                 <span>音频 <b id="sbAudio">—</b></span>
                 <span class="sb-right">通道 <b id="sbLink">—</b></span>
+                <span class="sb-right">端到端 <b id="sbE2e">—</b></span>
               </div>
             </div>
           </div>
@@ -879,6 +886,20 @@
       try { rtcDc.send(buf); return true; } catch (e){}
     }
     if (!session || !session.ws || session.ws.readyState !== WebSocket.OPEN) return false;
+    if (e2eOn && e2eSeal){
+      // 走中继的控制帧也要加密，否则触控内容对服务器可见
+      e2eSeal(payload).then(function(sealed){
+        if (!sealed || !session || !session.ws || session.ws.readyState !== 1) return;
+        var out = new Uint8Array(5 + sealed.length);
+        out[0] = channel;
+        var m = sealed.length;
+        out[1] = (m >>> 24) & 255; out[2] = (m >>> 16) & 255;
+        out[3] = (m >>> 8) & 255;  out[4] = m & 255;
+        out.set(sealed, 5);
+        try { session.ws.send(out); } catch(e){}
+      });
+      return true;
+    }
     session.ws.send(buf);
     return true;
   }
@@ -1315,11 +1336,108 @@
       var len = ((rxBuf[1] << 24) | (rxBuf[2] << 16) | (rxBuf[3] << 8) | rxBuf[4]) >>> 0;
       if (rxBuf.length < 5 + len) return;
       var channel = rxBuf[0];
-      var payload = rxBuf.subarray(5, 5 + len);
+      var payload = rxBuf.slice(5, 5 + len);
+      rxBuf = rxBuf.subarray(5 + len);
+      if (e2eOn){
+        // 解密必须按到达顺序串行做，否则帧会乱序，解码器直接花屏
+        e2eChain = e2eChain.then(function(){ return e2eOpen(channel, payload); });
+        continue;
+      }
       if (channel === CH_VIDEO) videoDemux.push(payload);
       else if (channel === CH_AUDIO) audioDemux.push(payload);
-      rxBuf = rxBuf.subarray(5 + len);
     }
+  }
+
+  /* ================= 端到端加密 =================
+     和手机做一次 ECDH，之后中继服务器只转发密文。
+     浏览器不支持 WebCrypto 或者协商失败就发 e2e-off，手机立刻退回明文，画面不中断。
+     ================= */
+  var e2eOn = false, e2eDown = null, e2eChain = Promise.resolve(), e2eWarned = false;
+
+  function e2eBadge(text){
+    var el = $("sbE2e");
+    if (el) el.textContent = text;
+  }
+
+  function randomB64uLen(n){
+    var b = new Uint8Array(n);
+    (crypto.getRandomValues ? crypto : {getRandomValues:function(a){for(var i=0;i<a.length;i++)a[i]=Math.random()*256|0;return a;}}).getRandomValues(b);
+    return b;
+  }
+
+  function hasWebCrypto(){
+    return !!(window.crypto && crypto.subtle && crypto.subtle.deriveBits);
+  }
+
+  function startE2e(){
+    if (!hasWebCrypto()){
+      e2eBadge("不支持");
+      return;
+    }
+    sendJsonRaw({t: "e2e-hello"});
+  }
+
+  async function acceptE2eKey(pub){
+    try {
+      var peer = await crypto.subtle.importKey("jwk",
+        {kty:"EC", crv:"P-256", x: pub.x, y: pub.y, ext:true},
+        {name:"ECDH", namedCurve:"P-256"}, false, []);
+      var pair = await crypto.subtle.generateKey({name:"ECDH", namedCurve:"P-256"}, true, ["deriveBits"]);
+      var bits = await crypto.subtle.deriveBits({name:"ECDH", public: peer}, pair.privateKey, 256);
+      var base = await crypto.subtle.importKey("raw", bits, "HKDF", false, ["deriveKey"]);
+      var salt = new Uint8Array(32);
+      var down = await crypto.subtle.deriveKey(
+        {name:"HKDF", hash:"SHA-256", salt: salt, info: new TextEncoder().encode("demu-web-down")},
+        base, {name:"AES-GCM", length:256}, false, ["decrypt"]);
+      var up = await crypto.subtle.deriveKey(
+        {name:"HKDF", hash:"SHA-256", salt: salt, info: new TextEncoder().encode("demu-web-up")},
+        base, {name:"AES-GCM", length:256}, false, ["encrypt"]);
+      var jwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+      e2eDown = down;
+      var upKey = up;
+      e2eSeal = async function(plain){
+        var nonce = randomB64uLen(12);
+        var ct = await crypto.subtle.encrypt({name:"AES-GCM", iv: nonce}, upKey, plain);
+        var out = new Uint8Array(12 + ct.byteLength);
+        out.set(nonce, 0);
+        out.set(new Uint8Array(ct), 12);
+        return out;
+      };
+      e2eOn = true;
+      e2eBadge("开");
+      sendJsonRaw({t: "e2e-ok", pub: {x: jwk.x, y: jwk.y}});
+      logEvent("", "端到端加密已协商完成，中继只能看到密文");
+    } catch(e){
+      failE2e("协商失败：" + (e && e.message ? e.message : e));
+    }
+  }
+
+  var e2eSeal = null;
+
+  async function e2eOpen(channel, cipher){
+    try {
+      var plain = await crypto.subtle.decrypt({name:"AES-GCM", iv: cipher.subarray(0, 12)}, e2eDown, cipher.subarray(12));
+      var bytes = new Uint8Array(plain);
+      if (channel === CH_VIDEO) videoDemux.push(bytes);
+      else if (channel === CH_AUDIO) audioDemux.push(bytes);
+    } catch(e){
+      failE2e("解密失败，退回明文");
+    }
+  }
+
+  function failE2e(reason){
+    e2eOn = false;
+    e2eDown = null;
+    e2eBadge("关");
+    sendJsonRaw({t: "e2e-off"});
+    if (!e2eWarned){
+      e2eWarned = true;
+      logEvent("warn", reason || "端到端加密中止");
+    }
+  }
+
+  function sendJsonRaw(obj){
+    if (session && session.ws && session.ws.readyState === 1) session.ws.send(JSON.stringify(obj));
   }
 
   function onJson(text){
@@ -1328,6 +1446,7 @@
     if (msg.t === "flows"){ ingestFlows(msg.items || [], !!msg.reset); return; }
     if (msg.t === "connlog"){ connLog = msg.items || []; renderConn(); return; }
     if (msg.t === "sig"){ onSignal(msg); return; }
+    if (msg.t === "e2e-key"){ acceptE2eKey(msg.pub || {}); return; }
     if (msg.t === "log"){ logEvent("", msg.msg || ""); return; }
     if (msg.t === "restart"){
       // 手机端换通道会重启屏幕服务，解码器必须跟着重置，否则新流会错位
@@ -1566,6 +1685,8 @@
 
     ws.onopen = function(){
       setConn("握手中…", "wait");
+      e2eOn = false; e2eDown = null; e2eSeal = null; e2eBadge("协商中");
+      startE2e();
       ensureAudio();
       logEvent("", "WebSocket 已建立，等待设备响应");
     };
