@@ -687,6 +687,43 @@ private fun DemuConnectApp(
                             },
                         )
                     }
+                } else if (detail == "同步设置") {
+                    com.handemu.connect.ui.SyncAdvancedPage(
+                        shizukuEnabled = shizukuEnabled,
+                        shizukuAvailable = shizukuAvailable,
+                        shizukuAuthorized = shizukuAuthorized,
+                        onShizukuEnabledChange = { app.clipboardSync.setShizukuEnabled(it) },
+                        onRequestShizukuPermission = { app.clipboardSync.requestShizukuPermission() },
+                        notifyAppCount = notifyAppList.size,
+                        smsCount = smsMessages.size,
+                        messageState = messageState,
+                        onOpen = { detail = it },
+                    )
+                } else if (detail == "权限与提权") {
+                    com.handemu.connect.ui.PermissionPage(
+                        smsGranted = smsGranted,
+                        onRequestSmsPermission = {
+                            smsPermission.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS))
+                        },
+                        privilege = privilegeState,
+                        onPrivilegePrimary = { channel -> app.privilege.setPrimary(channel) },
+                        onPrivilegeFallback = { enabled -> app.privilege.setFallback(enabled) },
+                        onRequestShizuku = {
+                            val message = when (app.privilege.requestShizuku()) {
+                                ShizukuRequestResult.Authorized -> "Shizuku 已授权"
+                                ShizukuRequestResult.Requested -> "请在 Shizuku 弹窗中允许授权"
+                                ShizukuRequestResult.NeedsStart -> "Shizuku 已安装，请先启动服务，再返回这里"
+                                ShizukuRequestResult.NotInstalled -> "未检测到 Shizuku 应用，请先安装"
+                            }
+                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                        },
+                        onCheckRoot = {
+                            app.privilege.checkRoot()
+                            Toast.makeText(context, "正在检测 Root 权限…", Toast.LENGTH_SHORT).show()
+                        },
+                        onSelfTest = { app.privilege.selfTest() },
+                        onOpen = { detail = it },
+                    )
                 } else if (detail != null) {
                     SecondaryPage(
                         title = detail!!,
@@ -784,7 +821,6 @@ private fun DemuConnectApp(
                             com.handemu.connect.messages.FlowNotifier.setForwardEnabled(context, value)
                         },
                         notifyBannerEnabled = notifyBanner,
-                        notifyAppCount = notifyAppList.size,
                         onNotifyBannerChange = { value ->
                             notifyBanner = value
                             com.handemu.connect.messages.FlowNotifier.setBannerEnabled(context, value)
@@ -795,31 +831,8 @@ private fun DemuConnectApp(
                                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                             }
                         },
-                        shizukuEnabled = shizukuEnabled,
-                        shizukuAvailable = shizukuAvailable,
-                        shizukuAuthorized = shizukuAuthorized,
-                        onShizukuEnabledChange = { app.clipboardSync.setShizukuEnabled(it) },
-                        onRequestShizukuPermission = { app.clipboardSync.requestShizukuPermission() },
                         smsGranted = smsGranted,
-                        smsCount = smsMessages.size,
-                        onRequestSmsPermission = {
-                            smsPermission.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS))
-                        },
                         privilege = privilegeState,
-                        onPrivilegePrimary = { channel -> app.privilege.setPrimary(channel) },
-                        onPrivilegeFallback = { enabled -> app.privilege.setFallback(enabled) },
-                        onRequestShizuku = {
-                            val message = when (app.privilege.requestShizuku()) {
-                                ShizukuRequestResult.Authorized -> "Shizuku 已授权"
-                                ShizukuRequestResult.Requested -> "请在 Shizuku 弹窗中允许授权"
-                                ShizukuRequestResult.NeedsStart -> "Shizuku 已安装，请先启动服务，再返回这里"
-                                ShizukuRequestResult.NotInstalled -> "未检测到 Shizuku 应用，请先安装"
-                            }
-                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                        },
-                        onCheckRoot = { app.privilege.checkRoot(); Toast.makeText(context, "正在检测 Root 权限…", Toast.LENGTH_SHORT).show() },
-                        onSelfTest = { app.privilege.selfTest() },
-                        messageState = messageState,
                         onOpen = { detail = it },
                     )
                 }
@@ -1361,22 +1374,8 @@ private fun SettingsPage(
     onNotifyForwardChange: (Boolean) -> Unit,
     notifyBannerEnabled: Boolean,
     onNotifyBannerChange: (Boolean) -> Unit,
-    notifyAppCount: Int,
-    shizukuEnabled: Boolean,
-    shizukuAvailable: Boolean,
-    shizukuAuthorized: Boolean,
-    onShizukuEnabledChange: (Boolean) -> Unit,
-    onRequestShizukuPermission: () -> Unit,
     smsGranted: Boolean,
-    smsCount: Int,
-    onRequestSmsPermission: () -> Unit,
     privilege: PrivilegeState,
-    onPrivilegePrimary: (PrivilegeChannel) -> Unit,
-    onPrivilegeFallback: (Boolean) -> Unit,
-    onRequestShizuku: () -> Unit,
-    onCheckRoot: () -> Unit,
-    onSelfTest: () -> Unit,
-    messageState: com.handemu.connect.messages.MessageCenterState,
     onOpen: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -1418,6 +1417,24 @@ private fun SettingsPage(
                     .contains(ctx.packageName)
             }.getOrDefault(false)
             kotlinx.coroutines.delay(1500)
+        }
+    }
+
+    // 权限那一行必须自己说清缺什么，否则用户得点进去才发现哪项没点。
+    val permissionSummary = remember(smsGranted, nlEnabled, notificationsOn, ignoringBattery, privilege) {
+        val missing = buildList {
+            if (!smsGranted) add("短信")
+            if (!nlEnabled) add("通知读取")
+            if (!notificationsOn) add("通知")
+            if (!ignoringBattery) add("电池白名单")
+        }
+        val channel = privilege.active?.label
+        when {
+            missing.isNotEmpty() && channel != null -> "${missing.joinToString("、")}未授权 · 提权走 $channel"
+            missing.isNotEmpty() -> "${missing.joinToString("、")}未授权 · 点开处理"
+            channel != null -> "全部已授权 · 提权走 $channel"
+            privilege.shizukuAvailable -> "全部已授权 · 点开可实测提权"
+            else -> "全部已授权 · 点开检查提权"
         }
     }
 
@@ -1505,24 +1522,6 @@ private fun SettingsPage(
                     onCheckedChange = onClipboardEnabledChange,
                 )
                 SwitchPreference(
-                    title = "Shizuku 后台剪贴板",
-                    summary = when {
-                        !shizukuAvailable -> "未检测到 Shizuku，仅前台同步"
-                        !shizukuAuthorized -> "已检测到 Shizuku，点击授权"
-                        shizukuEnabled -> "已开启 · 后台轮询读取"
-                        else -> "已授权 · 开启后后台也能同步"
-                    },
-                    checked = shizukuEnabled,
-                    onCheckedChange = { value ->
-                        if (value) {
-                            onShizukuEnabledChange(true)
-                            if (!shizukuAuthorized) onRequestShizukuPermission()
-                        } else {
-                            onShizukuEnabledChange(false)
-                        }
-                    },
-                )
-                SwitchPreference(
                     title = "短信同步",
                     summary = "收到短信后本机入库，并对账补传到同账户设备",
                     checked = smsEnabled,
@@ -1536,182 +1535,25 @@ private fun SettingsPage(
                 )
                 SwitchPreference(
                     title = "通知栏提醒",
-                    summary = "对方通知流转过来时，直接在本机通知栏弹出；关掉后只在消息页可见",
+                    summary = "对方通知流转过来时直接在本机通知栏弹出；关掉后只在消息页可见",
                     checked = notifyBannerEnabled,
                     onCheckedChange = onNotifyBannerChange,
                 )
                 ArrowPreference(
-                    title = "通知流转应用",
-                    summary = if (notifyAppCount > 0) "$notifyAppCount 个应用发过通知，可逐个关闭" else "应用发过通知后会自动出现在这里",
-                    onClick = { onOpen("通知流转应用") },
-                )
-                ArrowPreference(
-                    title = "已同步短信",
-                    summary = if (smsCount > 0) "$smsCount 条" else "暂无记录",
-                    onClick = { onOpen("短信同步") },
-                )
-            }
-        }
-
-        GroupTitle("同步自检")
-        Card(Modifier.fillMaxWidth()) {
-            Column {
-                ArrowPreference(
-                    title = "消息通道",
-                    summary = when {
-                        messageState.authStale -> "本机凭证已作废，重新登录一次"
-                        !messageState.loggedIn -> "未登录账户"
-                        messageState.needsKey -> "等待另一台设备授权加密密钥"
-                        else -> "${messageState.connection} · ${messageState.deviceCount} 台设备"
-                    },
-                    onClick = { onOpen("账户登录") },
-                )
-                ArrowPreference(
-                    title = "待发送队列",
-                    summary = if (messageState.pending > 0) {
-                        "${messageState.pending} 条还没上传，检查网络或密钥"
-                    } else "没有积压",
-                    onClick = { },
-                )
-                ArrowPreference(
-                    title = "最近采集",
-                    summary = "短信 ${agoLabel(messageState.lastSmsAt)} · 通知 ${agoLabel(messageState.lastNotificationAt)}",
-                    onClick = { },
-                )
-                ArrowPreference(
-                    title = "最近上传成功",
-                    summary = agoLabel(messageState.lastUploadAt) + if (messageState.error.isNotBlank()) " · 错误：${messageState.error}" else "",
-                    onClick = { },
+                    title = "同步与自检",
+                    summary = "后台剪贴板、应用白名单、已同步短信、同步状态",
+                    onClick = { onOpen("同步设置") },
                 )
             }
         }
 
         GroupTitle("权限")
         Card(Modifier.fillMaxWidth()) {
-            Column {
-                ArrowPreference(
-                    title = "短信权限",
-                    summary = if (smsGranted) "已授权 · 可读取收件箱" else "未授权 · 点击去授权",
-                    onClick = { if (smsGranted) onOpen("短信同步") else onRequestSmsPermission() },
-                )
-                ArrowPreference(
-                    title = "系统通知读取",
-                    summary = if (nlEnabled) "已开启 · 通知按系统实际提供的内容同步" else "未开启 · 短信、微信等通知无法进入消息中心",
-                    onClick = {
-                        runCatching {
-                            ctx.startActivity(android.content.Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))
-                        }.onFailure {
-                            Toast.makeText(ctx, "请在系统设置中开启通知使用权", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                )
-                ArrowPreference(
-                    title = "通知权限",
-                    summary = if (notificationsOn) "已开启 · 可收到同步提醒" else "未开启 · 点击去开启",
-                    onClick = {
-                        runCatching {
-                            ctx.startActivity(
-                                android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName)
-                            )
-                        }.onFailure {
-                            Toast.makeText(ctx, "请在系统设置中允许通知", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                )
-                ArrowPreference(
-                    title = "后台保活",
-                    summary = "前台服务运行中 · 退出界面也保持连接",
-                    onClick = {
-                        runCatching {
-                            ctx.startActivity(
-                                android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                                    .setData(android.net.Uri.parse("package:${ctx.packageName}"))
-                            )
-                        }.onFailure {
-                            Toast.makeText(ctx, "请在系统设置中允许自启动与后台运行", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                )
-                ArrowPreference(
-                    title = "电池优化",
-                    summary = if (ignoringBattery) "已加入白名单 · 后台更稳" else "未加入 · 可能被系统清理",
-                    onClick = {
-                        val request = android.content.Intent(
-                            android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
-                        ).setData(android.net.Uri.parse("package:${ctx.packageName}"))
-                        val fallback = android.content.Intent(
-                            android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS
-                        )
-                        val opened = runCatching { ctx.startActivity(request); true }
-                            .getOrElse {
-                                runCatching { ctx.startActivity(fallback); true }.getOrDefault(false)
-                            }
-                        if (!opened) {
-                            Toast.makeText(ctx, "请在系统设置中允许后台运行", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                )
-            }
-        }
-
-        GroupTitle("高级权限（实验）")
-        Card(Modifier.fillMaxWidth()) {
-            Column {
-                val privilegeChannels = listOf(PrivilegeChannel.Shizuku, PrivilegeChannel.Root)
-                val primaryIndex = privilegeChannels.indexOf(privilege.primary).coerceAtLeast(0)
-                OverlaySpinnerPreference(
-                    title = "主授权通道",
-                    summary = "屏幕控制、静默短信等需要提权的功能优先走这条",
-                    items = privilegeChannels.mapIndexed { i, channel ->
-                        DropdownItem(
-                            text = channel.label,
-                            selected = i == primaryIndex,
-                            onClick = { onPrivilegePrimary(channel) },
-                        )
-                    },
-                    selectedIndex = primaryIndex,
-                    onSelectedIndexChange = { i -> onPrivilegePrimary(privilegeChannels[i]) },
-                )
-                SwitchPreference(
-                    title = "失败自动兜底",
-                    summary = if (privilege.fallback) "主通道不可用或执行失败时自动换另一条" else "只走主通道，失败直接报错",
-                    checked = privilege.fallback,
-                    onCheckedChange = onPrivilegeFallback,
-                )
-                ArrowPreference(
-                    title = "Shizuku",
-                    summary = when {
-                        privilege.shizukuAvailable && privilege.shizukuAuthorized ->
-                            "已授权（Shizuku 已记住，不再弹窗）· 可点权限自检实测"
-                        privilege.shizukuAvailable -> "服务已连接 · 点击授权"
-                        privilege.shizukuInstalled -> "已安装，服务未启动 · 点击打开 Shizuku"
-                        else -> "未检测到 Shizuku 应用 · 点击查看"
-                    },
-                    onClick = onRequestShizuku,
-                )
-                ArrowPreference(
-                    title = "Root",
-                    summary = when {
-                        privilege.rootAvailable -> "已获取 su · 可直接执行"
-                        privilege.rootChecked -> "未获取 Root 权限 · 点击重新检测"
-                        else -> "未检测 · 点击检测"
-                    },
-                    onClick = onCheckRoot,
-                )
-                // 生效通道并进自检行：不再单独做一个会误触的入口。
-                ArrowPreference(
-                    title = "权限自检",
-                    summary = when {
-                        privilege.testing -> "检测中…"
-                        privilege.selfTestOutput.isNotBlank() ->
-                            "${privilege.active?.label ?: "通道"} · ${privilege.selfTestOutput}"
-                        privilege.active != null -> "最近通过 ${privilege.active?.label} 执行 · 点击实测"
-                        else -> "点击用当前通道执行一次 id，确认提权真的可用"
-                    },
-                    onClick = onSelfTest,
-                )
-            }
+            ArrowPreference(
+                title = "权限与提权",
+                summary = permissionSummary,
+                onClick = { onOpen("权限与提权") },
+            )
         }
 
         GroupTitle("主题")
