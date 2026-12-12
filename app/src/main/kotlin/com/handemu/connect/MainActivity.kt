@@ -810,7 +810,6 @@ private fun DemuConnectApp(
                         themeMode = themeMode,
                         onThemeModeChange = onThemeModeChange,
                         accountState = accountState,
-                        peerCount = visiblePeers.size,
                         smsEnabled = smsEnabled,
                         onSmsEnabledChange = { app.smsSync.setEnabled(it); if (it) app.smsSync.refresh() },
                         clipboardEnabled = clipboardEnabled,
@@ -1365,7 +1364,6 @@ private fun SettingsPage(
     themeMode: String,
     onThemeModeChange: (String) -> Unit,
     accountState: DemuAccountState,
-    peerCount: Int,
     smsEnabled: Boolean,
     onSmsEnabledChange: (Boolean) -> Unit,
     clipboardEnabled: Boolean,
@@ -1483,19 +1481,7 @@ private fun SettingsPage(
             )
         }
 
-        GroupTitle("设备与授权")
-        Card(Modifier.fillMaxWidth()) {
-            ArrowPreference(
-                title = "已配对设备",
-                summary = if (accountState.loggedIn) {
-                    "互联分组 · $peerCount 台"
-                } else {
-                    "本机 · $peerCount 台"
-                },
-                onClick = { onOpen("已配对设备") },
-            )
-        }
-        Spacer(Modifier.height(8.dp))
+        GroupTitle("授权与安全")
         Card(Modifier.fillMaxWidth()) {
             ArrowPreference(
                 title = "授权管理",
