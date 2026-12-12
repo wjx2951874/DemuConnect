@@ -67,6 +67,10 @@ object FlowNotifier {
         if (!enabled) cancelAll(context)
     }
 
+    /** 被控常驻通知固定一个 id，停止时按同一个 id 撤掉。 */
+    private const val SHARING_ID = 0x0DE3
+    private const val SHARING_CHANNEL_ID = "demu-sharing"
+
     /** 通知 id 统一按「来源设备的通知 key」算，撤回时才能算回同一个 id。 */
     private fun idOfKey(notificationKey: String): Int = ("demu-flow:" + notificationKey).hashCode()
 
@@ -175,6 +179,57 @@ object FlowNotifier {
         }
 
         runCatching { manager.notify(id, builder.build()) }
+    }
+
+    /** 被远控时常驻在通知栏：不刷声音、不刷横幅，但一定要能一眼看到、一下关掉。 */
+    fun showSharing(context: Context, deviceName: String) {
+        ensureSharingChannel(context)
+        val open = PendingIntent.getActivity(
+            context,
+            0,
+            Intent(context, com.handemu.connect.MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val stop = PendingIntent.getBroadcast(
+            context,
+            1,
+            Intent(context, com.handemu.connect.messages.SharingActionReceiver::class.java)
+                .setAction(com.handemu.connect.messages.SharingActionReceiver.ACTION_STOP_SHARING),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val builder = NotificationCompat.Builder(context, SHARING_CHANNEL_ID)
+            .setSmallIcon(com.handemu.connect.R.drawable.ic_stat_demu)
+            .setContentTitle("正在被远程控制")
+            .setContentText("${deviceName.ifBlank { "已配对设备" }} 正在查看本机屏幕，点「结束远控」可立即断开")
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(
+                    "${deviceName.ifBlank { "已配对设备" }} 正在查看本机屏幕。\n下面「结束远控」会立刻断开并撤销它的查看授权，下次必须重新申请。",
+                ),
+            )
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(open)
+            .addAction(0, "结束远控", stop)
+        runCatching { NotificationManagerCompat.from(context).notify(SHARING_ID, builder.build()) }
+    }
+
+    fun cancelSharing(context: Context) {
+        runCatching { NotificationManagerCompat.from(context).cancel(SHARING_ID) }
+    }
+
+    private fun ensureSharingChannel(context: Context) {
+        val manager = context.getSystemService(android.app.NotificationManager::class.java) ?: return
+        if (manager.getNotificationChannel(SHARING_CHANNEL_ID) != null) return
+        manager.createNotificationChannel(
+            NotificationChannel(SHARING_CHANNEL_ID, "被远程控制", android.app.NotificationManager.IMPORTANCE_LOW).apply {
+                description = "本机屏幕正被其他设备查看时显示"
+                setShowBadge(false)
+            },
+        )
     }
 
     fun cancelAll(context: Context) {

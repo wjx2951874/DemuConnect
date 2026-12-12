@@ -458,7 +458,11 @@ class ScreenMirrorManager(
             return
         }
         pairing.sendToPeer(old.peerId, JSONObject().put("type", "SCREEN_STOP").put("id", old.id))
+        // 本机踩了停止就别让它一转身又自己连回来：撤掉这台设备的「查看本机屏幕」授权，
+        // 下次它必须重新发请求、由本机重新放行一次（设备详情里能再打开）。
+        runCatching { pairing.setAllowed(old.peerId, PeerPermission.Mirror, false) }
         closeSource(old, "已停止共享")
+        com.handemu.connect.messages.FlowNotifier.cancelSharing(context)
     }
 
     /** 提示显示一次就清掉；不然同一条消息会在每次重进页面时再弹一遍。 */
@@ -543,7 +547,7 @@ class ScreenMirrorManager(
         // 「能看」和「能控」是两件事：这里先卡能不能看，控在下面 SCREEN_READY 里单独回。
         if (!pairing.isAllowed(peerId, PeerPermission.Mirror)) {
             pairing.sendToPeer(peerId, JSONObject().put("type", "SCREEN_ERROR").put("id", message.optString("id"))
-                .put("message", "对方未允许查看本机屏幕"))
+                .put("message", "对方已停止共享，需要你重新发起、对方再确认一次"))
             return
         }
         val readiness = privilege.awaitReady()
@@ -590,6 +594,8 @@ class ScreenMirrorManager(
                 .put("audioNote", newSource.audioNote)
                 .put("control", pairing.isAllowed(peerId, PeerPermission.Control)))
             _state.update { it.copy(sharingMessage = "对方正在查看和控制本机屏幕") }
+            val peerLabel = pairing.peers.value.firstOrNull { it.id == peerId }?.name.orEmpty()
+            com.handemu.connect.messages.FlowNotifier.showSharing(context, peerLabel)
         } catch (t: Throwable) {
             val exception = "${t.javaClass.simpleName}: ${t.message ?: "无异常消息"}"
             val serverDetail = newSource.serverLog.lines().filter { it.isNotBlank() }.takeLast(8)
@@ -1232,6 +1238,7 @@ class ScreenMirrorManager(
         _state.update {
             it.copy(sharingPeerId = "", sharingActive = false, sharingMessage = friendlySharingMessage(message))
         }
+        com.handemu.connect.messages.FlowNotifier.cancelSharing(context)
     }
 
     @Synchronized private fun sourceRefCompareAndClear(session: SourceSession): Boolean {
