@@ -18,7 +18,7 @@ internal class ConnectAccountApi(private val account: DemuAccount) : DemuAccount
     override suspend fun login(identifier: String, password: String): DemuSession =
         mapErrors { account.loginSession(identifier, password) }
 
-    override suspend fun sendCode(email: String) = mapErrors { account.sendCode(email) }
+    override suspend fun sendCode(email: String) = mapErrors<Unit> { account.sendCode(email) }
 
     override suspend fun register(
         email: String,
@@ -43,7 +43,7 @@ internal class ConnectAccountApi(private val account: DemuAccount) : DemuAccount
         mapErrors { account.checkUsername(username) }
 
     override suspend fun checkCode(email: String, code: String) {
-        mapErrors { account.checkCode(email, code) }
+        mapErrors<Unit> { account.checkCode(email, code) }
     }
 
     override suspend fun me(): DemuProfile = account.fetchProfile()
