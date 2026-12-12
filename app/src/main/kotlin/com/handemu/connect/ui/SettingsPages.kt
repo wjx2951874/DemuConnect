@@ -18,7 +18,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -123,6 +125,9 @@ fun SyncAdvancedPage(
 @Composable
 fun PermissionPage(
     privilege: PrivilegeState,
+    onProbeSms: suspend () -> com.handemu.connect.privilege.SmsProbeResult = {
+        com.handemu.connect.privilege.SmsProbeResult(false, 0, 0, emptyList(), "未接入")
+    },
     onRequestShizuku: () -> Unit,
     onCheckRoot: () -> Unit,
     onSelfTest: () -> Unit,
@@ -132,6 +137,9 @@ fun PermissionPage(
     var ignoringBattery by remember { mutableStateOf(isIgnoringBattery(ctx)) }
     var nlEnabled by remember { mutableStateOf(isNotificationListenerOn(ctx)) }
     var notificationsOn by remember { mutableStateOf(areNotificationsOn(ctx)) }
+    var probing by remember { mutableStateOf(false) }
+    var probeText by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
 
     // 用户切到系统设置里点完再回来，页面不会重建，所以轻量轮询一次状态。
     LaunchedEffect(Unit) {
@@ -252,6 +260,32 @@ fun PermissionPage(
                         else -> "用当前通道执行一次 id，确认真能用"
                     },
                     onClick = onSelfTest,
+                )
+                ArrowPreference(
+                    title = "提权读取短信（探测）",
+                    summary = when {
+                        probing -> "查询中…"
+                        probeText.isNotBlank() -> probeText
+                        else -> "用提权身份查一次收件箱，看能否读到服务商验证码"
+                    },
+                    onClick = {
+                        if (probing) return@ArrowPreference
+                        probing = true
+                        probeText = ""
+                        scope.launch {
+                            val r = runCatching { onProbeSms() }.getOrElse {
+                                com.handemu.connect.privilege.SmsProbeResult(
+                                    false, 0, 0, emptyList(), "查询异常：${it.message?.take(60)}",
+                                )
+                            }
+                            probeText = r.message
+                            if (r.ok && r.rows.isNotEmpty()) {
+                                val sample = r.rows.first().body.replace("\n", " ").take(40)
+                                probeText = "${r.message} · 最新：${r.rows.first().address} $sample"
+                            }
+                            probing = false
+                        }
+                    },
                 )
             }
         }
