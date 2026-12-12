@@ -75,6 +75,10 @@ data class FlowMessage(
     val body: String = "",
     val address: String = "",
     val appPackage: String = "",
+    /** 应用显示名。安卓端用 PackageManager 取 label，缺失时回落到包名。 */
+    val appName: String = "",
+    /** 应用图标（base64 PNG，手机端已缩到 96px 内），通知列表直接渲染。 */
+    val appIcon: String = "",
     val notificationKey: String = "",
     /** 图片消息的缩略图（base64，手机端已压到长边 1280、≤60KB）。 */
     val thumb: String = "",
@@ -432,6 +436,8 @@ class MessageCenter(
             body = body,
             address = payload.optString("address"),
             appPackage = payload.optString("packageName"),
+            appName = payload.optString("appName"),
+            appIcon = payload.optString("icon"),
             notificationKey = payload.optString("notificationKey"),
             thumb = payload.optString("thumb"),
             size = payload.optLong("size"),

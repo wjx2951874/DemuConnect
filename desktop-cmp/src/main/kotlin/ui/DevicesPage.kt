@@ -177,7 +177,13 @@ private fun PeerListItem(peer: PeerView, selected: Boolean, onClick: () -> Unit)
                 )
                 Text(
                     buildString {
-                        append(if (peer.online) "在线" else "离线")
+                        append(
+                            when {
+                                peer.online -> "在线"
+                                peer.accountOnline -> "账号在线"
+                                else -> "离线"
+                            }
+                        )
                         if (peer.online && peer.link.isNotEmpty()) append(" · ${peer.link}")
                         if (peer.source == "account") append(" · 账号")
                     },
@@ -190,7 +196,13 @@ private fun PeerListItem(peer: PeerView, selected: Boolean, onClick: () -> Unit)
                 modifier = Modifier
                     .size(7.dp)
                     .clip(CircleShape)
-                    .background(if (peer.online) Color(0xFF34C759) else MiuixTheme.colorScheme.disabledOnSurface),
+                    .background(
+                        when {
+                            peer.online -> Color(0xFF34C759)
+                            peer.accountOnline -> Color(0xFFFF9F0A)
+                            else -> MiuixTheme.colorScheme.disabledOnSurface
+                        }
+                    ),
             )
         }
     }
@@ -225,12 +237,21 @@ private fun PeerDetail(peer: PeerView, state: AppUiState) {
                             Text(peer.name, style = MiuixTheme.textStyles.title4)
                             Text(
                                 buildString {
-                                    append(if (peer.online) "在线" else "离线")
+                                    append(
+                                        when {
+                                            peer.online -> "在线"
+                                            peer.accountOnline -> "账号在线"
+                                            else -> "离线"
+                                        }
+                                    )
                                     if (peer.link.isNotEmpty()) append(" · ${peer.link}")
                                 },
                                 style = MiuixTheme.textStyles.footnote1,
-                                color = if (peer.online) Color(0xFF34C759)
-                                else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                color = when {
+                                    peer.online -> Color(0xFF34C759)
+                                    peer.accountOnline -> Color(0xFFFF9F0A)
+                                    else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                },
                             )
                         }
                         if (peer.battery >= 0) {
@@ -249,6 +270,15 @@ private fun PeerDetail(peer: PeerView, state: AppUiState) {
                     InfoLine("地址", peer.ip.ifBlank { "—" })
                     InfoLine("来源", if (peer.source == "account") "账号同步" else "本机配对")
                     if (peer.model.isNotBlank()) InfoLine("型号", peer.model, last = true)
+                    val report = state.engine.dialReport[peer.id]
+                    if (!peer.online && !report.isNullOrBlank()) {
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            "最近一次连接：$report",
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
                 }
             }
         }
@@ -258,19 +288,25 @@ private fun PeerDetail(peer: PeerView, state: AppUiState) {
                 Column {
                     Button(
                         onClick = {
-                            state.startScreen(peer)
+                            if (peer.online) state.startScreen(peer) else state.tryWake(peer.id)
                         },
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColorsPrimary(),
-                        enabled = peer.online,
+                        enabled = peer.online || peer.accountOnline,
                     ) {
-                        Text(if (peer.online) "远程控制这台手机" else "设备离线，无法控制")
+                        Text(
+                            when {
+                                peer.online -> "远程控制这台手机"
+                                peer.accountOnline -> "账号在线，点击尝试连接"
+                                else -> "设备离线，无法控制"
+                            }
+                        )
                     }
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         TextButton(
                             text = "重新连接",
-                            onClick = { state.engine.connect(peer.id) },
+                            onClick = { state.tryWake(peer.id) },
                         )
                         TextButton(
                             text = "同步到账号",

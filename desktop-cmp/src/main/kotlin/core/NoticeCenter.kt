@@ -11,6 +11,8 @@ data class DeskNotice(
     val title: String,
     val body: String,
     val packageName: String = "",
+    /** 应用图标 base64 PNG，空则渲染首字母占位。 */
+    val appIcon: String = "",
     val notificationKey: String = "",
     val deviceId: String = "",
     val deviceName: String = "",
@@ -61,6 +63,16 @@ class NoticeCenter(
     private val file = File(store.home, "notices.json")
     private val seen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
+    /**
+     * 每台设备最后一次通过账号通道"说话"的时间。
+     * 通知能进来说明手机活着、账号通道通着，只是 P2P 没握上手 —— 这两件事必须分开判断，
+     * 否则设备会一律显示离线，连点通知都被挡。
+     */
+    private val lastSeen = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** 这台设备最近一次账号活动时间，0 表示没见过。 */
+    fun lastSeenAt(deviceId: String): Long = lastSeen[deviceId] ?: 0L
+
     val unread: Int get() = items.count { it.at > lastReadAt }
 
     @Volatile
@@ -100,12 +112,15 @@ class NoticeCenter(
         if (!phoneToPc) return false
         if (message.kind != FlowKind.APP_NOTIFICATION && message.kind != FlowKind.SMS) return false
         if (!seen.add(message.id)) return false
+        lastSeen[message.sourceDeviceId] = maxOf(lastSeen[message.sourceDeviceId] ?: 0L, message.occurredAt)
         val notice = DeskNotice(
             id = message.id,
-            app = message.appPackage.ifBlank { if (message.kind == FlowKind.SMS) "短信" else "应用" },
+            app = message.appName.ifBlank { message.appPackage }
+                .ifBlank { if (message.kind == FlowKind.SMS) "短信" else "应用" },
             title = message.title.ifBlank { message.sourceName.ifBlank { "通知" } },
             body = message.body,
             packageName = message.appPackage,
+            appIcon = message.appIcon,
             notificationKey = message.notificationKey,
             deviceId = message.sourceDeviceId,
             deviceName = message.sourceName,

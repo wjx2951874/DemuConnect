@@ -75,6 +75,8 @@ private fun runApp(startInTray: Boolean = false) = application {
     val account = remember { Account(store) { holder[0]?.bump() } }
     val messages = remember { core.MessageCenter(store, account) { holder[0]?.bump() } }
     val notices = remember { core.NoticeCenter(store) { holder[0]?.bump() } }
+    // 设备"还活着吗"要分两条腿看：直连有没有通，账号通道最近有没有动静。
+    engine.accountSeenAt = { id -> notices.lastSeenAt(id) }
     val updater = remember { core.Updater(store) { holder[0]?.bump() } }
 
     // 登录态下把同账号设备拉下来并入本地（云端有公钥，进来就能直接连，不用再配对）

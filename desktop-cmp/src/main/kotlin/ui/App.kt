@@ -1,6 +1,9 @@
 package ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
@@ -465,11 +468,42 @@ private fun androidx.compose.foundation.lazy.LazyListScope.noticesPage(state: Ap
 }
 
 @Composable
+private fun NoticeAvatar(notice: core.DeskNotice) {
+    val bitmap = remember(notice.id, notice.appIcon) {
+        runCatching {
+            if (notice.appIcon.isBlank()) return@runCatching null
+            val bytes = java.util.Base64.getDecoder().decode(notice.appIcon)
+            javax.imageio.ImageIO.read(java.io.ByteArrayInputStream(bytes))?.toComposeImageBitmap()
+        }.getOrNull()
+    }
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MiuixTheme.colorScheme.secondaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (bitmap != null) {
+            Image(bitmap, contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)))
+        } else {
+            Text(
+                notice.app.take(1).ifBlank { "通" },
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSecondaryContainer,
+            )
+        }
+    }
+}
+
+@Composable
 private fun NoticeRow(notice: core.DeskNotice, state: AppUiState) {
     Card(insideMargin = PaddingValues(16.dp), modifier = Modifier.clickable {
         state.notices.open(notice)
     }) {
         Row(verticalAlignment = Alignment.Top) {
+            NoticeAvatar(notice)
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(

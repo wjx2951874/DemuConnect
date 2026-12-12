@@ -58,6 +58,37 @@ class AppUiState(
     val pairPeerName get() = engine.pairPeerName
     val pairError get() = engine.pairError
 
+    /**
+     * 手动连一台设备：拨一次，最多等 8 秒，成功就直接把画面拉起来。
+     * 设备列表里的"离线"是上一轮探测的结论，用户点进来就是想知道"现在到底能不能连"。
+     */
+    fun tryWake(peerId: String) {
+        val peer = peers.firstOrNull { it.id == peerId } ?: return
+        if (peer.online) {
+            startScreen(peer)
+            return
+        }
+        flowNotice = "正在连接 ${peer.name}…"
+        bump()
+        kotlin.concurrent.thread(name = "demu-wake", isDaemon = true) {
+            engine.connect(peerId)
+            val deadline = System.currentTimeMillis() + 8_000
+            var live: PeerView? = null
+            while (System.currentTimeMillis() < deadline) {
+                Thread.sleep(250)
+                val fresh = engine.peers.firstOrNull { it.id == peerId }
+                if (fresh?.online == true) { live = fresh; break }
+            }
+            if (live != null) {
+                flowNotice = ""
+                startScreen(live)
+            } else {
+                flowNotice = "连不上 ${peer.name}：局域网/USB/iroh 都没握手成功，检查手机端 Demu 是否还在运行"
+                bump()
+            }
+        }
+    }
+
     val onlineCount: Int get() = peers.count { it.online }
     val loggedIn get() = account.loggedIn
 
@@ -131,13 +162,49 @@ class AppUiState(
      */
     fun openNotice(notice: core.DeskNotice) {
         showWindow?.invoke()
-        val peer = engine.peers.firstOrNull { it.id == notice.deviceId && it.online }
+        val target = engine.peers.firstOrNull { it.id == notice.deviceId }
             ?: engine.peers.firstOrNull { it.online }
-        if (peer == null) {
+        if (target == null) {
             page = 0
-            flowNotice = "这条通知来自 ${notice.deviceName.ifBlank { "手机" }}，但那台设备现在不在线"
+            flowNotice = "这条通知来自 ${notice.deviceName.ifBlank { "手机" }}，但还没同步到设备列表"
             return
         }
+        if (target.online) {
+            followNotice(notice, target)
+            return
+        }
+        // 直连没通。只要账号通道最近说过话，就值得主动拨一次——用户点通知的意图是"我要去处理它"，
+        // 不该因为我们内部还没握手就直接拒绝。
+        if (!target.accountOnline) {
+            page = 0
+            selectedPeerId = target.id
+            flowNotice = "${target.name} 当前不可达：直连没建立，账号通道近期也没有活动"
+            return
+        }
+        page = 0
+        selectedPeerId = target.id
+        flowNotice = "正在唤醒 ${target.name}…"
+        bump()
+        kotlin.concurrent.thread(name = "demu-notice-wake", isDaemon = true) {
+            engine.connect(target.id)
+            val deadline = System.currentTimeMillis() + 8_000
+            var live: core.PeerView? = null
+            while (System.currentTimeMillis() < deadline) {
+                Thread.sleep(250)
+                val fresh = engine.peers.firstOrNull { it.id == target.id }
+                if (fresh?.online == true) { live = fresh; break }
+            }
+            if (live != null) {
+                followNotice(notice, live)
+            } else {
+                flowNotice = "${target.name} 账号在线，但直连没打通；已尝试唤醒，可在设备页点「重新连接」查看原因"
+                bump()
+            }
+        }
+    }
+
+    /** 真正按通知去定位：让手机自己点开那条，或按包名拉起，然后把画面接过来。 */
+    private fun followNotice(notice: core.DeskNotice, peer: core.PeerView) {
         if (!notices.autoMirror) {
             page = 0
             selectedPeerId = peer.id

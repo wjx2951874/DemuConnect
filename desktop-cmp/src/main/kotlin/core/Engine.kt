@@ -23,6 +23,10 @@ data class PeerView(
     val id: String,
     val name: String,
     val online: Boolean,
+    /** 直连（USB/局域网/iroh）没通，但账号通道最近还活着：能收通知、能尝试唤醒连接。 */
+    val accountOnline: Boolean = false,
+    /** 最后一次账号活动时间，0 表示没有。 */
+    val accountSeenAt: Long = 0L,
     val battery: Int = -1,
     val charging: Boolean = false,
     val ip: String = "",
@@ -91,9 +95,25 @@ class LinkSession(
  */
 class Engine(val store: Store, private val onChange: () -> Unit) {
 
+    /**
+     * 账号通道活跃时间查询，由界面层接到 [NoticeCenter.lastSeenAt]。
+     * 手机和电脑可能不在同一网络、iroh 也没打通，但账号消息仍在流转 ——
+     * 这时设备不该被判成"死了"，只是"只能靠账号同步"。
+     */
+    @Volatile
+    var accountSeenAt: (String) -> Long = { 0L }
+
+    /**
+     * 最近一次拨号的分步结论：USB / 局域网 / iroh 各自卡在哪。
+     * 只显示"离线"等于什么都没说，用户没法判断是手机没开、网络不同段、还是中转不通。
+     */
+    val dialReport = ConcurrentHashMap<String, String>()
+
     companion object {
         const val PROTOCOL = "demu-pair-v1"
         const val DISCOVERY_PORT = 47821
+        /** 账号通道多久内有动静仍算"手机醒着"（只是 P2P 没握上手）。 */
+        const val ACCOUNT_AWAKE_MS = 20 * 60 * 1000L
     }
 
     private val scheduler = Executors.newScheduledThreadPool(2) { r -> Thread(r, "demu-tick").apply { isDaemon = true } }
@@ -672,9 +692,17 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
         thread(isDaemon = true, name = "demu-dial") {
             try {
                 // 数据线最快也最省流量，有就走它；没有才局域网，最后才是 iroh。
-                val usbOk = runCatching { dialUsb(stored) }.getOrDefault(false)
-                val lanOk = usbOk || runCatching { dialLan(stored) }.getOrDefault(false)
-                if (!lanOk && stored.node.isNotBlank()) runCatching { dialIroh(stored) }
+                val usbOk = runCatching { dialUsb(stored) }.getOrElse { false }
+                val lanOk = usbOk || runCatching { dialLan(stored) }.getOrElse { false }
+                val irohOk = lanOk || (stored.node.isNotBlank() && runCatching { dialIroh(stored) }.getOrElse { false })
+                dialReport[peerId] = if (usbOk) "USB 数据线"
+                else if (lanOk) "局域网 ${stored.lastIp}:${stored.lastPort}"
+                else if (irohOk) "iroh"
+                else listOfNotNull(
+                    dialReport["usb:$peerId"],
+                    dialReport["lan:$peerId"],
+                    dialReport["iroh:$peerId"],
+                ).joinToString("；").ifBlank { "三条路都没通" }
                 refreshPeers()
             } finally {
                 dialing.remove(peerId)
@@ -683,7 +711,10 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
     }
 
     private fun dialLan(stored: PairedPeer): Boolean {
-        if (stored.lastIp.isBlank() || stored.lastPort <= 0) return false
+        if (stored.lastIp.isBlank() || stored.lastPort <= 0) {
+            dialReport["lan:${stored.id}"] = "局域网：没有记录到地址（手机没在这个网段发现过）"
+            return false
+        }
         val socket = Socket()
         socket.connect(InetSocketAddress(stored.lastIp, stored.lastPort), 4_000)
         socket.soTimeout = 8_000
@@ -695,8 +726,10 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
             socket.soTimeout = 0
             adoption(stored, reader, writer, closer, "局域网", stored.lastIp, stored.lastPort)
             true
-        }.getOrElse {
+        }.getOrElse { t ->
             closer()
+            dialReport["lan:${stored.id}"] =
+                "局域网 ${stored.lastIp}:${stored.lastPort} — ${t.message ?: t.javaClass.simpleName}"
             false
         }
     }
@@ -751,12 +784,23 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
     }
 
     private fun dialIroh(stored: PairedPeer): Boolean {
-        if (stored.node.isBlank() || !irohReady) return false
+        if (stored.node.isBlank()) {
+            dialReport["iroh:${stored.id}"] = "iroh：这台设备没有 node id（请重新配对或同步到账号）"
+            return false
+        }
+        if (!irohReady) {
+            dialReport["iroh:${stored.id}"] = "iroh：本机内核还没就绪"
+            return false
+        }
         val handle = IrohLink.dial(stored.node)
-        if (handle == 0L) return false
+        if (handle == 0L) {
+            dialReport["iroh:${stored.id}"] = "iroh：拨号失败（打洞和中继都没握手成功）"
+            return false
+        }
         val chan = IrohLink.channel(handle, 0)
         if (chan == 0L) {
             IrohLink.close(handle)
+            dialReport["iroh:${stored.id}"] = "iroh：通道打开失败"
             return false
         }
         val reader = BufferedReader(InputStreamReader(IrohChanInputStream(chan), Charsets.UTF_8))
@@ -769,9 +813,10 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
             val kind = if (path.startsWith("direct")) "iroh 直连" else "iroh 中继"
             adoption(stored, reader, writer, closer, kind)
             true
-        }.getOrElse {
+        }.getOrElse { t ->
             irohHandles.remove(stored.id)
             closer()
+            dialReport["iroh:${stored.id}"] = "iroh：握手失败 — ${t.message ?: t.javaClass.simpleName}"
             false
         }
     }
@@ -1128,13 +1173,17 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
     }
 
     private fun refreshPeers() {
+        val now = System.currentTimeMillis()
         peers = store.peers().map { peer ->
             val session = links[peer.id]
             val info = infoCache[peer.id]
+            val seen = accountSeenAt(peer.id)
             PeerView(
                 id = peer.id,
                 name = peer.name,
                 online = session?.alive == true,
+                accountOnline = session?.alive == true || (seen > 0 && now - seen < ACCOUNT_AWAKE_MS),
+                accountSeenAt = seen,
                 battery = info?.optInt("battery", -1) ?: -1,
                 charging = info?.optBoolean("charging", false) ?: false,
                 ip = info?.optString("ip").orEmpty().ifBlank { peer.lastIp },
