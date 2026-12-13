@@ -601,6 +601,9 @@ private fun DemuConnectApp(
                 } else if (detail == "添加设备") {
                     PairingScreen(manager = pairing, onBack = { detail = null })
                 } else if (detail == "已配对设备") {
+                    // 进页面立刻问一轮在线状态：息屏时心跳已经拉到 20 秒，
+                    // 用户此刻看到的必须是「刚问过」的结果，而不是十几秒前的缓存。
+                    LaunchedEffect(Unit) { runCatching { app.pairing.refreshPresence() } }
                     DevicesScreen(
                         peers = visiblePeers,
                         loggedIn = accountState.loggedIn,

@@ -80,6 +80,21 @@ class PairingManager(
     val state = _state.asStateFlow()
     private val _peers = MutableStateFlow(store.load())
     val peers = _peers.asStateFlow()
+    /** 亮屏 3 秒一次心跳（原样），息屏 20 秒一次。 */
+    private val HEARTBEAT_AWAKE_MS = 3_000L
+    private val HEARTBEAT_IDLE_MS = 20_000L
+
+    private fun interactive(): Boolean = runCatching {
+        (context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isInteractive ?: true
+    }.getOrDefault(true)
+
+    /** 用户打开设备页时立刻问一轮「你还在吗」，省得看到的是几秒前的旧状态。 */
+    fun refreshPresence() {
+        links.forEach { (_, session) ->
+            runCatching { session.send(JSONObject().put("type", "PING")) }
+        }
+    }
+
     private val _connected = MutableStateFlow<Set<String>>(emptySet())
     val connected = _connected.asStateFlow()
     private val _remoteInfo = MutableStateFlow(loadRemoteInfo())
@@ -1374,13 +1389,14 @@ class PairingManager(
     private fun startKeepAlive() {
         scope.launch {
             while (isActive) {
-                delay(5_000)
+                delay(if (interactive()) 5_000L else 15_000L)
                 val now = android.os.SystemClock.elapsedRealtime()
                 links.forEach { (peerId, session) ->
                     val seen = lastSeen[peerId] ?: now
-                    // 心跳 3 秒一次，允许连丢 4 个再判假死；以前 7 秒就断，
-                    // 一次抖动就把好好的直连掐了，接着又重连，看起来就是画面一顿。
-                    if (now - seen > 15_000) {
+                    // 阈值必须比心跳间隔宽好几倍，否则一抖动就当成掉线反复重连。
+                    // 亮屏 15 秒（心跳 3 秒，允许连丢 4 个）；息屏 90 秒（心跳 20 秒，可丢 4 个）。
+                    // 宁可晚一点判死，也不能把好好的连接掐掉——「连不上」比「显示慢」严重得多。
+                    if (now - seen > if (interactive()) 15_000L else 90_000L) {
                         DLog.i(context, "link stale, dropping peer=$peerId")
                         links.remove(peerId, session)
                         _connected.update { it - peerId }
@@ -1776,12 +1792,18 @@ class PairingManager(
         if (socket !is IrohSocket) scope.launch { delay(3_000); runP2pProbe(peerId) }
         scope.launch {
             try {
-                var ticks = 0
+                var lastInfoAt = 0L
                 while (isActive) {
-                    delay(3_000)
+                    // 亮屏照旧 3 秒；息屏后 20 秒——这是唯一动的地方。
+                    // 消息/通知是对方主动推过来的数据包，跟心跳快慢无关，
+                    // 所以息屏降频只影响「发现对方静默掉线」的速度，不影响收消息。
+                    delay(if (interactive()) HEARTBEAT_AWAKE_MS else HEARTBEAT_IDLE_MS)
                     session.send(JSONObject().put("type", "PING"))
-                    // 电量、网络这类信息按 30 秒拉一次就够，心跳本身要快。
-                    if (++ticks % 5 == 0) session.send(JSONObject().put("type", "INFO_REQ"))
+                    val nowAt = android.os.SystemClock.elapsedRealtime()
+                    if (nowAt - lastInfoAt >= 30_000) {
+                        lastInfoAt = nowAt
+                        session.send(JSONObject().put("type", "INFO_REQ"))
+                    }
                 }
             } catch (_: Exception) {
                 session.close()
