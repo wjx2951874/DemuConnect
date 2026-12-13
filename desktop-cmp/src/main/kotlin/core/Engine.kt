@@ -849,9 +849,13 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
                 val lanOk = usbOk || runCatching { dialLan(stored) }.getOrElse { false }
                 // 中继排在 iroh 之前：iroh 必须先拿到对端 node id，而账号接口不存 node，
                 // 这条路在当前服务端下只会空转 8 秒。先让真能跨网的中继拿机会。
-                val relayOk = lanOk || runCatching { dialRelay(stored) }.getOrElse { false }
+                // IPv6 直连优先于中继：手机有公网 IPv6 时这是真正的点对点，
+                // 延迟和带宽都比绕上海中继好得多。本机没有 IPv6 出网时这一步会快速失败。
+                val direct6Ok = lanOk || runCatching { dialDirect6(stored) }.getOrElse { false }
+                val relayOk = direct6Ok || runCatching { dialRelay(stored) }.getOrElse { false }
                 val irohOk = relayOk || (stored.node.isNotBlank() && runCatching { dialIroh(stored) }.getOrElse { false })
                 dialReport[peerId] = if (usbOk) "USB 数据线"
+                else if (direct6Ok) "IPv6 直连 $reported6"
                 else if (lanOk) {
                     val seen = discovered[peerId]
                     "局域网 ${seen?.ip?.takeIf { it.isNotBlank() } ?: stored.lastIp}:${seen?.port?.takeIf { it > 0 } ?: stored.lastPort}"
@@ -868,6 +872,55 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
             } finally {
                 dialing.remove(peerId)
             }
+        }
+    }
+
+    /** 本机是否有可用的公网 IPv6（只有链路本地 fe80:: 不算）。 */
+    private fun hasGlobalIPv6(): Boolean = runCatching {
+        java.net.NetworkInterface.getNetworkInterfaces().toList()
+            .filter { it.isUp && !it.isLoopback }
+            .flatMap { it.inetAddresses.toList() }
+            .filterIsInstance<java.net.Inet6Address>()
+            .any { !it.isLinkLocalAddress && !it.isLoopbackAddress && !it.isAnyLocalAddress }
+    }.getOrDefault(false)
+
+    @Volatile private var reported6: String = ""
+
+    /**
+     * IPv6 点对点直连：直接用手机报上来的公网 IPv6 + 端口拨过去，不经过任何服务器。
+     *
+     * 这是「真直连」里唯一在家庭宽带下可行的方式：IPv4 那条要公网 IPv4 + 端口映射，
+     * 而手机和家宽基本都在 NAT 后面，拨不进去；IPv6 没有 NAT，地址就是端到端可达。
+     */
+    private fun dialDirect6(stored: PairedPeer): Boolean {
+        val ip6 = stored.lastIp6
+        val port6 = stored.lastPort6
+        if (ip6.isBlank() || port6 <= 0) {
+            dialReport["direct6:${stored.id}"] = "IPv6 直连：还不知道对端 IPv6 地址（要手机先上报）"
+            return false
+        }
+        if (!hasGlobalIPv6()) {
+            dialReport["direct6:${stored.id}"] = "IPv6 直连：本机没有公网 IPv6，跳过"
+            return false
+        }
+        reported6 = "[$ip6]:$port6"
+        val socket = java.net.Socket()
+        return try {
+            socket.tcpNoDelay = true
+            socket.receiveBufferSize = 1 shl 20
+            socket.connect(java.net.InetSocketAddress(java.net.InetAddress.getByName(ip6), port6), 4_000)
+            socket.soTimeout = 8_000
+            val reader = java.io.BufferedReader(java.io.InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+            val writer = java.io.BufferedWriter(java.io.OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
+            val closer: () -> Unit = { runCatching { socket.close() } }
+            handshakeAsClient(stored, reader, writer)
+            socket.soTimeout = 0
+            adoption(stored, reader, writer, closer, "IPv6 直连", ip6, port6)
+            true
+        } catch (t: Throwable) {
+            runCatching { socket.close() }
+            dialReport["direct6:${stored.id}"] = "IPv6 直连 [$ip6]:$port6 — ${t.message ?: t.javaClass.simpleName}"
+            false
         }
     }
 
@@ -1080,10 +1133,16 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
                 // 对端自报的 IP 可能是它自己视角的地址（NAT/多网卡下未必可达），
                 // 只在本地还没有地址时才用它，别把发现/链路上拿到的可用地址洗掉。
                 val reportedIp = message.optString("ip")
+                val reportedIp6 = message.optString("ip6")
+                val reportedPort6 = message.optInt("port6")
                 store.upsert(
                     peer.copy(
                         name = message.optString("model", peer.name),
                         lastIp = if (reportedIp.isNotBlank() && peer.lastIp.isBlank()) reportedIp else peer.lastIp,
+                        // IPv6 地址和端口是「点对点直连」的唯一依据：手机每次重启端口都会变，
+                        // 所以只要对端报了新的就覆盖，不用旧值兜底（旧值几乎必然是失效的）。
+                        lastIp6 = if (reportedIp6.isNotBlank() && reportedPort6 > 0) reportedIp6 else peer.lastIp6,
+                        lastPort6 = if (reportedPort6 > 0) reportedPort6 else peer.lastPort6,
                         node = if (node.isNotBlank()) node else peer.node,
                     ),
                 )
