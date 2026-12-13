@@ -849,19 +849,36 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
                 val lanOk = usbOk || runCatching { dialLan(stored) }.getOrElse { false }
                 // 中继排在 iroh 之前：iroh 必须先拿到对端 node id，而账号接口不存 node，
                 // 这条路在当前服务端下只会空转 8 秒。先让真能跨网的中继拿机会。
-                // IPv6 直连优先于中继：手机有公网 IPv6 时这是真正的点对点，
-                // 延迟和带宽都比绕上海中继好得多。本机没有 IPv6 出网时这一步会快速失败。
-                val direct6Ok = lanOk || runCatching { dialDirect6(stored) }.getOrElse { false }
+                // iroh 排在自建 TCP 中继之前：它自己做 QUIC 打洞（IPv4/IPv6 都行），
+                // 打通了就是真点对点，打不通才退到它自己的 relay，吞吐也比裸 TCP 转发好。
+                // 以前把 TCP 中继放前面，只要中继能连，iroh 永远没机会试——这就是「iroh 好像不生效」的真正原因。
+                val irohAllowed = System.getenv("DEMU_DISABLE_IROH") == null
+                val irohDialed = lanOk || (irohAllowed && stored.node.isNotBlank() && runCatching { dialIroh(stored) }.getOrElse { false })
+                // iroh 打完洞还要确认链路真活着：UDP 被挡的环境里它可能「握手成功、转身就断」，
+                // 这时候必须继续往下走中继，否则整次连接就废在一条已经死掉的连接上。
+                val irohOk = irohDialed && runCatching {
+                    IrohLink.waitForPath(irohHandles[stored.id] ?: 0L, 3_000)
+                    IrohLink.isAlive(irohHandles[stored.id] ?: 0L)
+                }.getOrDefault(false)
+                if (irohDialed && !irohOk) {
+                    runCatching { IrohLink.close(irohHandles[stored.id] ?: 0L) }
+                    irohHandles.remove(stored.id)
+                    dialReport["iroh:${stored.id}"] = "iroh：连接建立后立刻断开（UDP 可能被网络拦截）"
+                }
+                val direct6Ok = irohOk || runCatching { dialDirect6(stored) }.getOrElse { false }
                 val relayOk = direct6Ok || runCatching { dialRelay(stored) }.getOrElse { false }
-                val irohOk = relayOk || (stored.node.isNotBlank() && runCatching { dialIroh(stored) }.getOrElse { false })
                 dialReport[peerId] = if (usbOk) "USB 数据线"
+                else if (irohOk) {
+                    // 把 iroh 自己的路径类型也标出来：direct 才是真打洞成功，relay 是它退到了中转
+                    val h = irohHandles[peerId] ?: 0L
+                    "iroh " + IrohLink.pathOf(h)
+                }
                 else if (direct6Ok) "IPv6 直连 $reported6"
                 else if (lanOk) {
                     val seen = discovered[peerId]
                     "局域网 ${seen?.ip?.takeIf { it.isNotBlank() } ?: stored.lastIp}:${seen?.port?.takeIf { it > 0 } ?: stored.lastPort}"
                 }
                 else if (relayOk) "公网中继 ${Relay.active}"
-                else if (irohOk) "iroh"
                 else listOfNotNull(
                     dialReport["usb:$peerId"],
                     dialReport["lan:$peerId"],
