@@ -25,7 +25,8 @@ class AppUiState(
     val localName: String,
     val localId: String,
 ) {
-    var page by mutableStateOf(0)
+    // 无头截图验收时用 DEMU_START_PAGE 指定初始页（例如 6 = 自检页）
+    var page by mutableStateOf(System.getenv("DEMU_START_PAGE")?.toIntOrNull() ?: 0)
     /** 流转页的页签：0 文件，1 消息。 */
     var flowTab by mutableStateOf(0)
 

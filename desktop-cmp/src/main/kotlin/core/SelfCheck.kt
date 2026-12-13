@@ -133,7 +133,10 @@ object SelfCheck {
         }
         val text = IrohLink.diagnose()
         val node = text.lineSequence().firstOrNull { it.startsWith("node=") }?.removePrefix("node=")?.trim().orEmpty()
-        val relay = text.lineSequence().firstOrNull { it.startsWith("中继=") }?.removePrefix("中继=")?.trim().orEmpty()
+        val relayFromCore = text.lineSequence().firstOrNull { it.startsWith("中继=") }
+            ?.removePrefix("中继=")?.trim().orEmpty()
+        // 内核有时还没建好中转状态，这时回退到我们配置的地址，别显示成空白
+        val relay = relayFromCore.ifBlank { relayConfigText().split(",").firstOrNull()?.trim().orEmpty() }
         emit(
             CheckItem(
                 "iroh 内核", CheckLevel.PASS,
