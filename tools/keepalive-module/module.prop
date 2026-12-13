@@ -1,0 +1,6 @@
+id=demu_keepalive
+name=Demu 后台保活
+version=v1.0
+versionCode=1
+author=wjx2951874
+description=让 DemuConnect 在 MIUI/HyperOS 上不被省电策略杀掉：免 Doze、后台不限、待机桶常驻 active、OOM 优先级锁死。电耗会略升，适合常插电的设备。
