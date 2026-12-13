@@ -304,7 +304,8 @@ private fun DeviceCard(
                         )
                         val subtitle = when {
                             !online -> " · " + statusText.ifBlank { "正在重连" }
-                            info == null -> " · 正在同步"
+                            // 电量/网络要靠链路拉取，没建链路时不该一直挂着「正在同步」
+                            info == null -> if (statusText.isNotBlank()) " · $statusText" else " · 在线"
                             info.network.isNotBlank() -> " · ${info.network}"
                             else -> ""
                         }
