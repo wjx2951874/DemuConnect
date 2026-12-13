@@ -62,6 +62,14 @@ tasks.named("compileKotlin") { dependsOn(generateBuildInfo) }
 
 compose.desktop {
     application {
+        // 关掉 release 的 ProGuard：
+        // Compose 插件默认会给 release 分发包跑一遍 ProGuard 再看产物，
+        // 它自带的 ProGuard 版本读不了 JDK 21 的 class 文件（major 65），
+        // 任务直接 exit 1 且不打印原因，历史上三个版本的安装包都是卡在这一步。
+        // 我们不做混淆，去掉它可以少一个必炸的环节。
+        buildTypes.release.proguard {
+            isEnabled = false
+        }
         mainClass = "ui.MainKt"
         jvmArgs += listOf(
             "--enable-native-access=ALL-UNNAMED",
