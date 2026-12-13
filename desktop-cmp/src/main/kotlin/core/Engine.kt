@@ -177,6 +177,9 @@ class Engine(val store: Store, private val onChange: () -> Unit) {
     /** 正在拨号的设备，避免每轮广播都叠一个几十秒的 iroh 拨号。 */
     private val dialing = ConcurrentHashMap.newKeySet<String>()
     private val discovered = ConcurrentHashMap<String, DiscoveredPeer>()
+
+    /** 自检用：当前通过 UDP 广播发现的同网段设备快照。 */
+    fun discoveredSnapshot(): List<DiscoveredPeer> = discovered.values.toList()
     private val infoCache = ConcurrentHashMap<String, JSONObject>()
 
     @Volatile var peers: List<PeerView> = emptyList()
