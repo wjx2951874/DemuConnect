@@ -633,6 +633,7 @@ class ScreenMirrorManager(
     }
 
     private suspend fun startSource(session: SourceSession) {
+        session.startedAt = System.currentTimeMillis()
         val directory = "/data/local/tmp/demu"
         val path = "$directory/scrcpy-server-v$SERVER_VERSION.jar"
         val asset = context.assets.open(ASSET_PATH).use { it.readBytes() }
@@ -698,7 +699,7 @@ class ScreenMirrorManager(
         val bitRate = if (relayed) 3_000_000 else 10_000_000
         val maxFps = if (relayed) 30 else 60
         val serverCommand = "CLASSPATH='$path' app_process -Djava.io.tmpdir=/data/local/tmp / " +
-            "com.genymobile.scrcpy.Server $SERVER_VERSION scid=$scid log_level=info " +
+            "com.genymobile.scrcpy.Server $SERVER_VERSION scid=$scid log_level=${session.logLevel} " +
             "max_size=0 video_bit_rate=$bitRate max_fps=$maxFps $videoParams " + audioParams +
             " control=true tunnel_forward=true cleanup=false power_on=true stay_awake=true " +
             // 别发 dummy byte 和设备名：这两段是给 scrcpy 自带客户端对齐用的，
@@ -765,6 +766,27 @@ class ScreenMirrorManager(
             }
             if (source == session) {
                 DLog.i(context, "screen server ended: ${session.serverLog.take(500)}")
+                val exitCode = runCatching { session.process?.exitValue() }.getOrNull()
+                val quickExit = System.currentTimeMillis() - session.startedAt < 6_000
+                val silentExit = session.serverLog.lines().none { line ->
+                    val lower = line.lowercase()
+                    lower.contains("error") || lower.contains("exception") || lower.contains("failed")
+                }
+                // 服务端只吐了个设备横幅就没了、一个字错误都没有：这不是正常收尾，
+                // 说明它在等观看端接管 socket 之前就被结束了。带 debug 日志重跑一次，
+                // 拿真实的报错行，而不是把横幅当原因给用户看。
+                if (quickExit && silentExit && !session.debugRetry && pairing.linkModeOf(session.peerId) != null) {
+                    session.debugRetry = true
+                    session.logLevel = "debug"
+                    DLog.i(context, "screen server exited quickly (code=$exitCode), retry with debug log")
+                    _state.update { it.copy(sharingMessage = "服务端刚启动就退出，正在带调试日志重试…") }
+                    session.sockets.forEach { runCatching { it.close() } }
+                    session.locals.forEach { runCatching { it.close() } }
+                    session.sockets.clear()
+                    session.locals.clear()
+                    scope.launch { runCatching { startSource(session) } }
+                    return@Thread
+                }
                 // 链路掉了导致 scrcpy 退出时别把共享整个关掉：等链路回来原地重开服务，
                 // 用户看到的是“正在恢复”，而不是必须退出重进。
                 if (pairing.linkModeOf(session.peerId) == null) {
@@ -789,7 +811,7 @@ class ScreenMirrorManager(
                 } else {
                     closeSource(
                         session,
-                        "屏幕服务退出：" + session.serverLog.lines()
+                        "屏幕服务退出（退出码 " + (exitCode ?: -1) + "）：" + session.serverLog.lines()
                             .filter { it.isNotBlank() }
                             .takeLast(8)
                             .joinToString(" · ")
@@ -1355,6 +1377,11 @@ class ScreenMirrorManager(
         /** 没抓声音时给观看端的明确原因，别让它干猜。 */
         @Volatile var audioNote: String = ""
         @Volatile var inputPermissionReported: Boolean = false
+        /** 服务端起于何时：用来判断「刚起来就退出」这种失败，别把正常收尾也当异常。 */
+        @Volatile var startedAt: Long = 0L
+        /** 已经带 debug 日志重试过一次，避免死循环。 */
+        @Volatile var debugRetry: Boolean = false
+        @Volatile var logLevel: String = "info"
     }
 
     companion object {
