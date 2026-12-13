@@ -702,9 +702,9 @@ class ScreenMirrorManager(
             "com.genymobile.scrcpy.Server $SERVER_VERSION scid=$scid log_level=${session.logLevel} " +
             "max_size=0 video_bit_rate=$bitRate max_fps=$maxFps $videoParams " + audioParams +
             " control=true tunnel_forward=true cleanup=false power_on=true stay_awake=true " +
-            // 别发 dummy byte 和设备名：这两段是给 scrcpy 自带客户端对齐用的，
-            // 我们只认「4 字节 codec + 12 字节帧头」，多发一段就整体错位一帧都解不出来。
-            "send_dummy_byte=false send_device_meta=false " +
+            // 恢复 scrcpy 默认首包：1 字节 dummy + 64 字节设备名 + codec。
+            // 之前为了桌面端 FFmpeg 关掉这两段，结果 App 播放端还按默认布局硬读 65 字节，
+            // 直接把码流读成了 codec。桌面端和网页端都能自适应，所以这里回默认最稳。
             "clipboard_autosync=false 2>&1"
         val command = contextRunner + serverCommand
         // 有 Root 就一定走 Root：Root 域连自己的抽象 socket、抓内部声音都不受限。
