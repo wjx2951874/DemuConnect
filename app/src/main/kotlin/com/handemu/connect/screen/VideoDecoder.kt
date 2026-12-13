@@ -36,12 +36,29 @@ class VideoDecoder(
     fun run() {
         var currentWidth = 0
         var currentHeight = 0
+        var codecId = ByteArray(0)
         try {
-            // tunnel_forward=false 的首个 socket 会先发 1 个 dummy byte + 64 字节设备名。
-            readExactly(1)
-            readExactly(64) // 64 字节设备名，仅用于保持协议边界。
-            val codecId = readExactly(4)
-            if (codecId.contentEquals(byteArrayOf(0x68, 0x32, 0x36, 0x34)).not()) {
+            // 首包有两种形态，取决于服务端有没有关掉 dummy byte / 设备名：
+            //   A) 1 字节 dummy + 64 字节设备名 + 4 字节 codec（scrcpy 默认）
+            //   B) 直接 4 字节 codec（服务端 send_dummy_byte=false send_device_meta=false）
+            // 以前这里只按 A 读，B 的情况就会跳过 65 字节真实数据，
+            // 读到的 codec 是一段 H.264 码流（例如 34d4da00），直接报「未提供 H.264」。
+            // 现在先探 4 个字节：是 codec 就按 B，否则回退按 A，再不行就在窗口里找 "h264"。
+            val first = readExactly(4)
+            if (first.contentEquals(H264) || first.contentEquals(H265)) {
+                codecId = first
+            } else {
+                // 按 A 的布局：这 4 字节属于 dummy+设备名，继续把剩下的读掉
+                readExactly(61)
+                val candidate = readExactly(4)
+                if (candidate.contentEquals(H264) || candidate.contentEquals(H265)) {
+                    codecId = candidate
+                } else {
+                    // 两种布局都不对：在接下来的 512 字节里找码流的起点，别再一上来就判死
+                    codecId = scanForCodec(candidate)
+                }
+            }
+            if (codecId.contentEquals(H264).not()) {
                 error("对端未提供 H.264 视频（codec=${codecId.toHex()}）")
             }
             val mediaCodec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
@@ -112,6 +129,28 @@ class VideoDecoder(
         }
     }
 
+    /**
+     * 已经读掉的前 4 字节 + 后续字节里逐位滑动，找到 "h264"/"h265" 标记。
+     * 找到就返回该标记（调用方据此当 codec 用），找不到返回原始 4 字节，交给上层报错。
+     */
+    private fun scanForCodec(seed: ByteArray): ByteArray {
+        val window = ArrayDeque<Byte>()
+        seed.forEach { window.addLast(it) }
+        var consumed = 0
+        while (consumed < 512) {
+            val next = try { input.read() } catch (t: Throwable) { -1 }
+            if (next < 0) break
+            window.addLast(next.toByte())
+            if (window.size > 4) window.removeFirst()
+            consumed++
+            if (window.size == 4) {
+                val candidate = window.toByteArray()
+                if (candidate.contentEquals(H264) || candidate.contentEquals(H265)) return candidate
+            }
+        }
+        return seed
+    }
+
     private fun readExactly(length: Int): ByteArray {
         val bytes = ByteArray(length)
         var offset = 0
@@ -138,5 +177,7 @@ class VideoDecoder(
     companion object {
         private const val CONFIG_FLAG = 1L shl 62
         private const val KEY_FLAG = 1L shl 61
+        private val H264 = byteArrayOf(0x68, 0x32, 0x36, 0x34)
+        private val H265 = byteArrayOf(0x68, 0x32, 0x36, 0x35)
     }
 }
