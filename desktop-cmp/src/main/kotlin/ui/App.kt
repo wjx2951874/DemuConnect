@@ -137,6 +137,7 @@ fun App(state: AppUiState) {
                         2 -> "设备跟账号走，换电脑不用重配"
                         4 -> state.screenPeerName.ifBlank { "远程控制" }
                         5 -> "短信与通知，端到端加密"
+                        6 -> "每条通道都真连一次，不通就说清原因"
                         else -> "接收、权限与外观"
                     },
                     expandable = true,
