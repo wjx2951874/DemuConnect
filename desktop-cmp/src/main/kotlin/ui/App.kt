@@ -61,7 +61,7 @@ import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import core.LocalTransfer
 
-private val PageTitles = listOf("设备", "流转", "账户", "设置", "控制", "消息")
+private val PageTitles = listOf("设备", "流转", "账户", "设置", "控制", "消息", "通道自检")
 
 @Composable
 fun App(state: AppUiState) {
@@ -108,6 +108,12 @@ fun App(state: AppUiState) {
                 )
             }
             NavigationRailItem(
+                selected = state.page == 6,
+                onClick = { state.page = 6 },
+                icon = MiuixIcons.Symbol.AccountsSync.toImageVector(),
+                label = "自检",
+            )
+            NavigationRailItem(
                 selected = state.page == 3,
                 onClick = { state.page = 3 },
                 icon = MiuixIcons.Symbol.AppSettings.toImageVector(),
@@ -150,6 +156,14 @@ fun App(state: AppUiState) {
                             .padding(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 20.dp),
                     ) {
                         ScreenPage(state)
+                    }
+                }
+                6 -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize().padding(padding)
+                            .padding(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 20.dp),
+                    ) {
+                        SelfCheckPage(state)
                     }
                 }
                 else -> {

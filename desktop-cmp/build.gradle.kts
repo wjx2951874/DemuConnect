@@ -117,6 +117,15 @@ tasks.register<JavaExec>("e2e") {
         jvmArgs("-Djavax.net.ssl.trustStore=$it", "-Djavax.net.ssl.trustStorePassword=changeit")
     }
 }
+tasks.register<JavaExec>("selfcheck") {
+    group = "verification"
+    mainClass.set("tools.SelfCheckRunKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    System.getenv("DEMU_TRUSTSTORE")?.let {
+        jvmArgs("-Djavax.net.ssl.trustStore=$it", "-Djavax.net.ssl.trustStorePassword=changeit")
+    }
+}
 tasks.register<JavaExec>("irohProbe") {
     group = "verification"
     mainClass.set("core.IrohProbeKt")
