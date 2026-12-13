@@ -711,12 +711,16 @@ class ScreenMirrorManager(
         // 以前这里优先 Shizuku，导致「明明有 Root」却仍以 shell 身份跑服务端，
         // Shizuku 一授权反而把能用的通道换成了不能用的那条。
         val rootReady = privilege.state.value.rootAvailable
-        var privilegedProcess: PrivilegedProcess = when {
-            rootReady -> privilege.openProcessAs(PrivilegeChannel.Root, command)
-                ?: privilege.openProcessAsShell(command)
-                ?: privilege.openProcess(command)
-            audio -> privilege.openProcessAsShell(command) ?: privilege.openProcess(command)
-            else -> privilege.openProcess(command)
+        var privilegedProcess: PrivilegedProcess = when (session.forceChannel) {
+            "shell" -> privilege.openProcessAsShell(command) ?: privilege.openProcess(command)
+            "root" -> privilege.openProcessAs(PrivilegeChannel.Root, command) ?: privilege.openProcess(command)
+            else -> when {
+                rootReady -> privilege.openProcessAs(PrivilegeChannel.Root, command)
+                    ?: privilege.openProcessAsShell(command)
+                    ?: privilege.openProcess(command)
+                audio -> privilege.openProcessAsShell(command) ?: privilege.openProcess(command)
+                else -> privilege.openProcess(command)
+            }
         }
         // 临时 root 常常「su 能返回 uid=0，但起不了 app_process」——进程起来就死，
         // 表现就是被控端一点反应都没有、对端只看到“服务未启用”。
@@ -775,6 +779,20 @@ class ScreenMirrorManager(
                 // 服务端只吐了个设备横幅就没了、一个字错误都没有：这不是正常收尾，
                 // 说明它在等观看端接管 socket 之前就被结束了。带 debug 日志重跑一次，
                 // 拿真实的报错行，而不是把横幅当原因给用户看。
+                if (quickExit && session.debugRetry && session.forceChannel == null &&
+                    pairing.linkModeOf(session.peerId) != null
+                ) {
+                    // debug 日志重试也秒退：说明问题不在参数上，换一条提权通道再试一次
+                    session.forceChannel = if (session.channel.contains("Root", true)) "shell" else "root"
+                    DLog.i(context, "screen server still exits quickly, switch channel to ${session.forceChannel}")
+                    _state.update { it.copy(sharingMessage = "换一条提权通道重试（${session.forceChannel}）…") }
+                    session.sockets.forEach { runCatching { it.close() } }
+                    session.locals.forEach { runCatching { it.close() } }
+                    session.sockets.clear()
+                    session.locals.clear()
+                    scope.launch { runCatching { startSource(session) } }
+                    return@Thread
+                }
                 if (quickExit && silentExit && !session.debugRetry && pairing.linkModeOf(session.peerId) != null) {
                     session.debugRetry = true
                     session.logLevel = "debug"
@@ -1382,6 +1400,8 @@ class ScreenMirrorManager(
         /** 已经带 debug 日志重试过一次，避免死循环。 */
         @Volatile var debugRetry: Boolean = false
         @Volatile var logLevel: String = "info"
+        /** 上一次通道刚起来就死了：下一次强制换另一条提权通道，别在同一条路上撞三次。 */
+        @Volatile var forceChannel: String? = null
     }
 
     companion object {
