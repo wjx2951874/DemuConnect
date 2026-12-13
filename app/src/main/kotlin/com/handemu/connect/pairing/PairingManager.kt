@@ -397,7 +397,16 @@ class PairingManager(
                 changed = true
             }
         }
-        if (changed) reloadPeers()
+        if (changed) {
+            reloadPeers()
+            // 账户表是后到的：这些设备可能早就挂在中继上（ONLINE 事件在合并之前就发过了），
+            // 不补这一次尝试，它们就永远只有「在线」、电量网络停在「正在同步」。
+            val online = _relayReachable.value
+            if (online.isNotEmpty()) {
+                store.load().filter { it.id in online && it.publicKey.isNotBlank() }
+                    .forEach { tryRelayLink(it) }
+            }
+        }
     }
 
     fun start() {
