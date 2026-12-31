@@ -302,7 +302,7 @@ private fun DemuConnectApp(
                 onboarded = true
                 // 引导里点「去登录」必须真的打开登录页：账户页是 detail 二级页，
                 // 只切 tab 是看不到它的（这是之前点了没反应的原因）。
-                if (openLogin && !account.state.value.loggedIn) detail = "账户登录"
+                if (openLogin && (!account.state.value.loggedIn || account.state.value.authStale)) detail = "账户登录"
             },
         )
         return

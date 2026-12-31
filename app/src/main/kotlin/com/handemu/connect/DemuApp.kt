@@ -96,7 +96,7 @@ class DemuApp : Application() {
         notifyApps = com.handemu.connect.messages.NotificationAppRegistry(this)
         clipboardSync = ClipboardSyncManager(this, pairing)
         clipboardSync.cloudSync = messageCenter::publishClipboard
-        clipboardSync.cloudActive = { account.state.value.loggedIn }
+        clipboardSync.cloudActive = { account.state.value.loggedIn && !account.state.value.authStale }
         messageCenter.onClipboard = { text, eventId ->
             clipboardSync.applyRemoteClipboard(text, eventId)
         }

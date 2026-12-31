@@ -1,6 +1,7 @@
 package com.handemu.connect.messages
 
 import android.content.Context
+import android.widget.Toast
 import com.handemu.connect.DLog
 import com.handemu.connect.account.DemuAccount
 import kotlinx.coroutines.CoroutineScope
@@ -119,6 +120,7 @@ class MessageCenter(
                 activeAccount = ""
                 _state.value = MessageCenterState(
                     loggedIn = state.loggedIn,
+                    authStale = state.authStale,
                     connection = if (state.loggedIn) "正在连接" else "未登录",
                     pending = loadOutbox().size,
                 )
@@ -130,7 +132,20 @@ class MessageCenter(
         }
     }
 
+    /**
+     * 令牌失效/未登录时拒绝再上报：消息到不了对端，别在本地假装发出去。
+     * 返回 true 表示这条消息直接丢弃。
+     */
+    private fun rejectIfStale(): Boolean {
+        if (_state.value.authStale || !_state.value.loggedIn) {
+            Toast.makeText(context, "登录凭证已失效，请先重新登录", Toast.LENGTH_LONG).show()
+            return true
+        }
+        return false
+    }
+
     fun sendText(text: String) {
+        if (rejectIfStale()) return
         val clean = normalizeForCompare(text).take(8_000)
         if (clean.isEmpty()) return
         val id = UUID.randomUUID().toString()
@@ -147,6 +162,7 @@ class MessageCenter(
      * 原图由 FileTransferManager 走 P2P 慢慢补，对方点开永远是清晰的那张。
      */
     fun sendImage(peerId: String, uri: android.net.Uri, transferId: String) {
+        if (rejectIfStale()) return
         scope.launch {
             val meta = imageMeta(uri) ?: return@launch
             val thumb = thumbnailBase64(uri) ?: return@launch
@@ -170,6 +186,7 @@ class MessageCenter(
      * 不依赖 P2P 传输，网页关掉也能在手机、桌面看到这张图。
      */
     fun sendImageBytes(name: String, bytes: ByteArray) {
+        if (rejectIfStale()) return
         scope.launch {
             val thumb = thumbnailBase64FromBytes(bytes) ?: return@launch
             val id = UUID.randomUUID().toString()
@@ -338,6 +355,7 @@ class MessageCenter(
     }
 
     fun publishClipboard(text: String) {
+        if (rejectIfStale()) return
         val clean = text.trim()
         // 单字符抖动（"1"、"%") 是输入法和广告 SDK 干的，不进群聊。
         if (clean.length < 2) return
@@ -458,6 +476,7 @@ class MessageCenter(
                 } catch (error: Exception) {
                     val message = error.message ?: "同步失败"
                     if (message.contains("AUTH_STALE")) {
+                        account.markStale()
                         _state.value = _state.value.copy(authStale = true, error = "")
                     } else {
                         _state.value = _state.value.copy(error = message)

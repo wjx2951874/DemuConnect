@@ -41,7 +41,9 @@ fun AccountScreen(
     var confirmLogout by remember { mutableStateOf(false) }
     BackHandler { onBack() }
 
-    if (state.loggedIn) {
+    // 令牌作废时本地登录态还在（为了保留历史消息），但不能再展示旧资料页，
+    // 否则点“重新登录”找不到表单；这里直接落登录页。
+    if (state.loggedIn && !state.authStale) {
         DemuAccountPage(
             api = api,
             profile = account.profile(),
@@ -52,8 +54,12 @@ fun AccountScreen(
     } else {
         DemuAccountScreen(
             api = api,
-            title = "登录 Demu 账户",
-            subtitle = "Demu 互联 · 登录后设备归入账户互联分组，不登录也能局域网配对",
+            title = if (state.authStale) "登录凭证已失效" else "登录 Demu 账户",
+            subtitle = if (state.authStale) {
+                "本机登录令牌已被云端作废，重新登录后即可恢复消息同步"
+            } else {
+                "Demu 互联 · 登录后设备归入账户互联分组，不登录也能局域网配对"
+            },
             showBrandHeader = false,
             compactTitle = false,
             showRegister = true,

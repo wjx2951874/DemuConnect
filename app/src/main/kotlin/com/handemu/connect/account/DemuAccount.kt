@@ -44,6 +44,8 @@ data class DemuAccountState(
     val createdAt: String = "",
     val busy: Boolean = false,
     val message: String = "",
+    /** 本地令牌被云端判废（401 AUTH_STALE）：账户本身正常，需要重新登录。 */
+    val authStale: Boolean = false,
 )
 
 /**
@@ -628,6 +630,11 @@ class DemuAccount(private val context: Context) {
         _state.value = DemuAccountState()
     }
 
+    /** 云端返回 401 令牌作废：标记失效，账户页据此直接弹出登录表单，不再卡在旧资料页。 */
+    fun markStale() {
+        _state.update { it.copy(authStale = true) }
+    }
+
     fun clearMessage() {
         _state.update { it.copy(message = "") }
     }
@@ -647,6 +654,7 @@ class DemuAccount(private val context: Context) {
                     nickname = user.optString("nickname").ifBlank { _state.value.nickname },
                     email = user.optString("email").ifBlank { _state.value.email },
                     busy = false,
+                    authStale = false,
                 )
                 saveSession(token, cookie, state)
                 _state.value = state
