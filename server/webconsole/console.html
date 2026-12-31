@@ -1591,6 +1591,22 @@
     }
   }
 
+  // 从 ICE candidate 字符串里解析候选类型和地址族，便于真机判断走 IPv4 还是 IPv6、是 host 还是打洞
+  function parseCand(line){
+    if (!line) return {typ: "?", fam: "?", addr: "?"};
+    var p = line.split(" ");
+  var typ = "?", addr = p[4] || "?";
+  for (var i = 0; i < p.length - 1; i++){
+    if (p[i] === "typ") { typ = p[i+1]; break; }
+  }
+  var fam = addr.indexOf(":") >= 0 ? "IPv6" : "IPv4";
+  return {typ: typ, fam: fam, addr: addr.replace(/%.*$/, "")};
+}
+  function candLog(tag, line){
+    var c = parseCand(line);
+    logEvent("", tag + "候选 " + c.typ + " " + c.fam + " " + c.addr);
+  }
+
   function closeRtc(){
     if (rtcDc){ try { rtcDc.close(); } catch(e){} }
     if (rtcPc){ try { rtcPc.close(); } catch(e){} }
@@ -1602,6 +1618,7 @@
     else if (msg.kind === "ice"){
       if (rtcPc && rtcPc.remoteDescription){
         try {
+          candLog("对端", msg.candidate);
           rtcPc.addIceCandidate({candidate: msg.candidate, sdpMid: msg.sdpMid, sdpMLineIndex: msg.sdpMLineIndex});
         } catch(e){}
       }
@@ -1622,10 +1639,15 @@
 
     rtcPc.onicecandidate = function(e){
       if (e.candidate){
+        candLog("本机", e.candidate.candidate);
         sendSig({kind:"ice", candidate: e.candidate.candidate, sdpMid: e.candidate.sdpMid, sdpMLineIndex: e.candidate.sdpMLineIndex});
       }
     };
     rtcPc.ondatachannel = function(e){ bindDc(e.channel); };
+    rtcPc.oniceconnectionstatechange = function(){
+      if (!rtcPc) return;
+      logEvent("", "ICE 状态：" + rtcPc.iceConnectionState);
+    };
     rtcPc.onconnectionstatechange = function(){
       if (!rtcPc) return;
       var st = rtcPc.connectionState;
