@@ -383,7 +383,7 @@ class WebConsole(
         val videoParams = "video_codec_options=i-frame-interval=1"
         val command = runner + "CLASSPATH='$path' app_process -Djava.io.tmpdir=/data/local/tmp / " +
             "com.genymobile.scrcpy.Server $SERVER_VERSION scid=$tag log_level=info " +
-            "max_size=1280 video_bit_rate=4000000 max_fps=60 $videoParams $audioParams " +
+            "max_size=1280 video_bit_rate=3000000 max_fps=30 $videoParams $audioParams " +
             "control=true tunnel_forward=true cleanup=false power_on=true stay_awake=true " +
             "clipboard_autosync=false 2>&1"
         DLog.i(context, "web console scrcpy start scid=$tag")
