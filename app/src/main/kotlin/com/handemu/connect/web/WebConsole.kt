@@ -379,9 +379,11 @@ class WebConsole(
             "audio=true audio_codec=opus audio_bit_rate=64000 audio_source=output audio_dup=true"
         else "audio=false"
         hasAudio = audio
+        // 周期关键帧：和手机互联链路一致，链路中途接上或丢过包后解码器能等到关键帧出画面。
+        val videoParams = "video_codec_options=i-frame-interval=1"
         val command = runner + "CLASSPATH='$path' app_process -Djava.io.tmpdir=/data/local/tmp / " +
-            "com.genymobile.scrcpy.Server $SERVER_VERSION scid=$tag log_level=warn " +
-            "max_size=1280 video_bit_rate=4000000 max_fps=60 $audioParams " +
+            "com.genymobile.scrcpy.Server $SERVER_VERSION scid=$tag log_level=info " +
+            "max_size=1280 video_bit_rate=4000000 max_fps=60 $videoParams $audioParams " +
             "control=true tunnel_forward=true cleanup=false power_on=true stay_awake=true " +
             "clipboard_autosync=false 2>&1"
         DLog.i(context, "web console scrcpy start scid=$tag")

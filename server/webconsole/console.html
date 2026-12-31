@@ -1804,9 +1804,9 @@
           dc: rtcDc ? rtcDc.readyState : "none"}));
       }
     }
-    if (!lastVideoAt && Date.now() - session.startedAt > 6000 && !window.__triedRelay){
+    if (!lastVideoAt && Date.now() - session.startedAt > 12000 && !window.__triedRelay){
       window.__triedRelay = true;
-      logEvent("warn", "6 秒没收到画面，改为强制中继重试");
+      logEvent("warn", "12 秒没收到画面，改为强制中继重试");
       if (session.ws && session.ws.readyState === 1) session.ws.send(JSON.stringify({t: "force-relay"}));
     }
   }, 5000);
