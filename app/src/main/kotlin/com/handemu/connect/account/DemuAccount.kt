@@ -291,7 +291,7 @@ class DemuAccount(private val context: Context) {
         val json = okJson(response, "读取账户资料失败")
         val user = json.optJSONObject("data") ?: json.optJSONObject("user") ?: json
         avatarPrevious = user.optString("avatar_previous").takeIf { it.isNotBlank() }
-        applyUser(user, null)
+        applyUser(user, json.optString("token").ifBlank { null })
     }
 
     /** 清空头像：当前图移入历史，之后可以恢复。 */
@@ -645,6 +645,8 @@ class DemuAccount(private val context: Context) {
         scope.launch {
             try {
                 val user = fetchMe(token, cookie)
+                // 服务端校验通过后会回发新令牌（滑动续期），落地后把旧令牌换掉。
+                val renewed = user.optString("token").ifBlank { token }
                 val state = _state.value.copy(
                     loggedIn = true,
                     accountId = user.optString("uid")
@@ -656,7 +658,7 @@ class DemuAccount(private val context: Context) {
                     busy = false,
                     authStale = false,
                 )
-                saveSession(token, cookie, state)
+                saveSession(renewed, cookie, state)
                 _state.value = state
             } catch (_: Exception) {
                 // 网络暂时不可用时保留本地登录态，真正 401 时才清除。
