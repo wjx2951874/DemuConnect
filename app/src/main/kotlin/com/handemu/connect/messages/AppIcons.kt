@@ -8,6 +8,7 @@ import android.graphics.drawable.Drawable
 import android.os.Build
 import android.util.Base64
 import android.util.LruCache
+import com.handemu.connect.DLog
 import java.io.ByteArrayOutputStream
 
 /**
@@ -27,7 +28,7 @@ object AppIcons {
         renderCache.get(key)?.let { return it }
         val bitmap = runCatching {
             render(context.packageManager.getApplicationIcon(packageName), sizePx)
-        }.getOrNull()
+        }.onFailure { DLog.i(context, "icon load failed for $packageName: ${it.message}") }.getOrNull()
         if (bitmap != null) renderCache.put(key, bitmap)
         return bitmap
     }
@@ -47,6 +48,8 @@ object AppIcons {
      * 因为 WebP 有损压缩会把细线条和渐变抹掉，小图上尤其明显。应用图标是纯色块加细边，
      * 无损压出来也就十几 KB，没必要为这点体积牺牲观感。
      * API 30 起用无损 WebP，再老的系统退回 PNG。
+     * 原图压到 12KB 以内：base64 约 16K 字符，低于消息传输层的 24K 字符上限，
+     * 不会被截成解不开的坏图；压不进去就放弃传输图，由本机渲染兜底。
      */
     fun transferable(context: Context, packageName: String): String {
         if (packageName.isBlank()) return ""
@@ -59,7 +62,7 @@ object AppIcons {
             Bitmap.CompressFormat.PNG
         }
         runCatching { bitmap.compress(format, 100, out) }
-        if (out.size() !in 1..64_000) return ""
+        if (out.size() !in 1..12_000) return ""
         val text = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
         if (text.isNotEmpty()) transferCache.put(packageName, text)
         return text

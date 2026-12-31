@@ -35,6 +35,15 @@
 
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
+        <!--
+            通知转发要读取来源应用的名称和图标。Android 11+ 默认看不到普通用户应用，
+            不声明的话 getApplicationIcon / getApplicationInfo 会抛异常，图标采过来就是空的。
+            这里放开所有带桌面入口的应用；无入口的后台服务图标本就取不到，不影响消息文字。
+        -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:mimeType="application/vnd.android.package-archive" />
