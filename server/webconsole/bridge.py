@@ -544,14 +544,6 @@ async def handle(request_line, headers, reader, writer):
         except Exception:
             payload = {}
         device = str(payload.get("device") or "")
-        entry = devices.get((owner, device))
-        dev = entry["conn"] if entry else None
-        if dev is None or dev.closed:
-            http_response(writer, "409 Conflict",
-                          json.dumps({"detail": "这台设备现在不在线"}).encode(),
-                          "application/json; charset=utf-8")
-            writer.close()
-            return
         kind = str(payload.get("kind") or "USER_TEXT")
         forward = {"t": "send", "kind": kind}
         if kind == "IMAGE":
@@ -563,15 +555,44 @@ async def handle(request_line, headers, reader, writer):
             http_response(writer, "400 Bad Request", b'{"detail":"empty"}', "application/json")
             writer.close()
             return
-        try:
-            await dev.send_text(json.dumps(forward, ensure_ascii=False))
-        except Exception as exc:
-            log("forward send failed", repr(exc))
+        # 目标：指定 device 就单发那台；不指定就转一台在线设备即可，
+        # 其余终端由账号同步收到——广播多台会让同一消息在各端重复入库。
+        online_entries = []
+        for (own, dev_id), entry in devices.items():
+            if own == owner and entry.get("conn") is not None and not entry["conn"].closed:
+                online_entries.append((dev_id, entry))
+        if device:
+            targets = [e for d, e in online_entries if d == device]
+            if not targets:
+                http_response(writer, "409 Conflict",
+                              json.dumps({"detail": "这台设备现在不在线"}).encode(), "application/json")
+                writer.close()
+                return
+        else:
+            targets = [e for _, e in online_entries[:1]]
+            if not targets:
+                http_response(writer, "409 Conflict",
+                              json.dumps({"detail": "没有在线设备"}).encode(), "application/json")
+                writer.close()
+                return
+
+        forward_text = json.dumps(forward, ensure_ascii=False)
+        ok = 0
+        for entry in targets:
+            try:
+                await entry["conn"].send_text(forward_text)
+                ok += 1
+            except Exception as exc:
+                log("forward send failed", repr(exc))
+        if ok == 0:
             http_response(writer, "502 Bad Gateway", b'{"detail":"device unreachable"}', "application/json")
             writer.close()
             return
-        log("web -> device", device[:8], kind, len(forward.get("body") or forward.get("data") or ""))
-        http_response(writer, "200 OK", b'{"ok":true}', "application/json; charset=utf-8")
+        log("web ->", ("broadcast" if not device else device[:8]), kind,
+            len(forward.get("body") or forward.get("data") or ""), f"{ok}/{len(targets)}")
+        http_response(writer, "200 OK",
+                      json.dumps({"ok": True, "sent": ok, "total": len(targets)}).encode(),
+                      "application/json; charset=utf-8")
         writer.close()
         return
 

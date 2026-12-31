@@ -1946,18 +1946,19 @@
     return (devices || []).filter(function(d){ return d.online; });
   }
 
-  function sendTarget(){
-    if (current && current.online) return current;
-    var list = onlineDevices();
-    return list.length ? list[0] : null;
-  }
-
   function refreshComposer(){
     var input = $("msgInput"), sendBtn = $("btnSend");
     if (!input || !sendBtn) return;
-    var target = sendTarget();
-    input.placeholder = target ? ("发送到 " + (target.name || "设备")) : "没有在线设备，先让设备上线";
-    sendBtn.disabled = !input.value.trim() || !target;
+    var list = onlineDevices();
+    if (!list.length){
+      input.placeholder = "没有在线设备，先让设备上线";
+      sendBtn.disabled = true;
+      return;
+    }
+    input.placeholder = list.length === 1
+      ? ("发送到 " + (list[0].name || "设备"))
+      : ("发给所有在线设备（" + list.length + " 台）");
+    sendBtn.disabled = !input.value.trim();
   }
 
   function pullFlows(){
@@ -1987,15 +1988,14 @@
     if (!input) return;
     var text = input.value.trim();
     if (!text) return;
-    var target = sendTarget();
-    if (!target){ toast("没有在线设备，消息发不出去", true); return; }
+    if (!onlineDevices().length){ toast("没有在线设备，消息发不出去", true); return; }
     var btn = $("btnSend");
     if (btn) btn.disabled = true;
     var tmpId = "tmp-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6);
     var optimistic = { id: tmpId, kind: "USER_TEXT", title: "", body: text, at: Date.now(), own: true, src: "我" };
     flows.push(optimistic); pendingOwn.push(optimistic);
     renderFlowSources(); renderFlows();
-    api("/api/send", { method: "POST", body: { device: target.device_id, body: text } })
+    api("/api/send", { method: "POST", body: { body: text } })
       .then(function(){ afterSend(); })
       .catch(function(err){
         removeOptimistic(tmpId);
@@ -2008,8 +2008,7 @@
   /** 图片先在浏览器里压到长边 1280 的 JPEG 再发，几十 KB，手机上直接就是一张图。 */
   function sendImageFile(file){
     if (!file) return;
-    var target = sendTarget();
-    if (!target){ toast("没有在线设备，图片发不出去", true); return; }
+    if (!onlineDevices().length){ toast("没有在线设备，图片发不出去", true); return; }
     var reader = new FileReader();
     reader.onload = function(){
       var img = new Image();
@@ -2025,7 +2024,7 @@
         if (!data){ toast("图片处理失败", true); return; }
         toast("正在发送图片…");
         api("/api/send", { method: "POST", body: {
-          device: target.device_id, kind: "IMAGE", name: file.name || "图片", data: data
+          kind: "IMAGE", name: file.name || "图片", data: data
         } }).then(function(){ afterSend(); })
           .catch(function(err){ toast(err.message || "图片发送失败", true); });
       };
