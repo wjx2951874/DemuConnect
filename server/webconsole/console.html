@@ -153,6 +153,19 @@
   .bub .txt.clamp{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
   .bub .more{margin-top:6px;font-size:12px;color:var(--blue);cursor:pointer}
   .row.own .bub .more{color:#dbe6ff}
+
+  /* 镜像类消息（通知/短信/剪贴板）：浅灰卡片靠左弱化，不占用蓝色气泡 */
+  .row.k-APP_NOTIFICATION .bub,
+  .row.k-SMS .bub,
+  .row.k-CLIPBOARD .bub{background:#f7f8fa;border-color:transparent;border-radius:14px;max-width:min(560px,88%)}
+  .row.k-APP_NOTIFICATION .bub .ttl{color:var(--ink)}
+  .row.k-APP_NOTIFICATION .bub .txt{color:var(--ink2)}
+  .row.k-APP_NOTIFICATION .bub .top{color:var(--ink3)}
+  /* 主动收发的文字/图片保持聊天气泡 */
+  .row.k-USER_TEXT .bub,
+  .row.k-IMAGE .bub{background:#fff;border:1px solid var(--line)}
+  .row.own.k-USER_TEXT .bub,
+  .row.own.k-IMAGE .bub{background:var(--blue);color:#fff;border-color:transparent}
   .flow-empty{padding:60px 20px;text-align:center;color:var(--ink3);font-size:13.5px;line-height:1.9}
   .flow-empty b{display:block;color:var(--ink2);font-size:15px;margin-bottom:6px}
 
@@ -2215,7 +2228,9 @@
       var day = dayOf(f.at);
       if (day !== lastDay){ html += '<div class="daylabel">' + day + '</div>'; lastDay = day; }
       var mark = KIND_MARK[f.kind] || "·";
-      var who = f.own ? "我" : (f.src || "本机");
+  // 只有用户主动发出的文字/图片才算作"我方气泡"靠右；通知、短信、剪贴板是本机镜像数据，一律靠左弱化。
+  var isOut = f.own && (f.kind === "USER_TEXT" || f.kind === "IMAGE");
+      var who = isOut ? "我" : (f.src || "本机");
       var label = KIND_LABEL[f.kind] || "";
       var title = f.title || (f.address || "");
       var body = f.body || "";
@@ -2228,8 +2243,8 @@
       if (!/\.(jpe?g|png|gif|webp)$/i.test(fname)) fname += ".jpg";
       var thumb = f.thumb
         ? '<img class="thumb" alt="" data-name="' + esc(fname) + '" src="data:image/jpeg;base64,' + esc(f.thumb) + '">' : "";
-      html += '<div class="row' + (f.own ? " own" : "") + '">' +
-        (f.own ? "" : icon) +
+      html += '<div class="row' + (isOut ? " own" : "") + ' k-' + f.kind + '">' +
+        (isOut ? "" : icon) +
         '<div class="bub" data-i="' + idx + '">' +
           '<div class="top"><span>' + esc(who) + '</span><span>' + esc(label) + '</span><span>' + hm(f.at) + '</span></div>' +
           (title ? '<div class="ttl">' + esc(title) + '</div>' : "") +
