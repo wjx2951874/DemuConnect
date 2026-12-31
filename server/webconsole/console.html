@@ -124,6 +124,11 @@
   .stat .s{font-size:12px;color:var(--ink3);margin-top:6px}
 
   /* 消息 */
+  .filter-btn.active{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .filter-panel{display:none;flex-direction:column;gap:10px;margin:2px 0 12px;padding:12px;
+    background:var(--card);border:1px solid var(--line);border-radius:16px}
+  .filter-panel.open{display:flex}
+  .filter-panel .flowbar{margin:0}
   .flowbar{display:flex;gap:8px;flex-wrap:wrap;margin:2px 0 14px}
   .searchbar{margin:0 0 12px}
   .searchbar input{width:100%;padding:11px 14px;border:1px solid var(--line);border-radius:14px;background:#fff;
@@ -302,6 +307,7 @@
     .topbar .right{gap:6px;flex:0 0 auto}
     .topbar .right .pill{padding:5px 9px;font-size:11px}
     .topbar .right .btn{padding:6px 10px;font-size:12px}
+    .filter-btn .ftext{display:none}
     .content{padding:2px 14px 92px}
     .stats{grid-template-columns:1fr 1fr;gap:10px}
     .stat{padding:14px 15px;border-radius:18px}
@@ -379,6 +385,10 @@
       <div class="crumb" id="crumb"><b>消息</b></div>
       <div class="right">
         <span class="pill" id="connPill" style="display:none"><i></i><span>未连接</span></span>
+        <button class="btn sm filter-btn" id="btnFilter" title="筛选消息">
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor"><path d="M2.2 3h11.6L9 8.2v3.3L7 13V8.2L2.2 3z"/></svg>
+          <span class="ftext">筛选</span>
+        </button>
         <button class="btn sm" id="btnRefresh">刷新</button>
       </div>
     </div>
@@ -386,16 +396,18 @@
     <div class="content">
       <!-- 消息 -->
       <section class="view on" id="view-flows">
-        <div class="flowbar" id="flowFilters">
-          <button class="chip on" data-kind="">全部</button>
-          <button class="chip" data-kind="SMS">短信</button>
-          <button class="chip" data-kind="APP_NOTIFICATION">通知</button>
-          <button class="chip" data-kind="CLIPBOARD">剪贴板</button>
-          <button class="chip" data-kind="USER_TEXT">文字</button>
-          <button class="chip" data-kind="IMAGE">图片</button>
+        <div class="filter-panel" id="flowPanel">
+          <div class="flowbar" id="flowFilters">
+            <button class="chip on" data-kind="">全部</button>
+            <button class="chip" data-kind="SMS">短信</button>
+            <button class="chip" data-kind="APP_NOTIFICATION">通知</button>
+            <button class="chip" data-kind="CLIPBOARD">剪贴板</button>
+            <button class="chip" data-kind="USER_TEXT">文字</button>
+            <button class="chip" data-kind="IMAGE">图片</button>
+          </div>
+          <div class="flowbar" id="flowDevices"></div>
+          <div class="searchbar"><input id="flowSearch" type="search" placeholder="搜索消息内容、标题或设备名…"></div>
         </div>
-        <div class="flowbar" id="flowDevices" style="margin-top:-6px"></div>
-        <div class="searchbar"><input id="flowSearch" type="search" placeholder="搜索消息内容、标题或设备名…"></div>
         <div id="flowList"><div class="flow-empty"><b>还没有消息</b>设备连上后，短信验证码、应用通知、剪贴板会在这里按时间排好。</div></div>
 
         <div class="composer" id="composer">
@@ -2187,6 +2199,7 @@
     // 贴底时新消息来了自动跟随；搜索或手动上翻历史时不拉回
     var scroller = document.querySelector(".content");
     if (scroller && stickBottom && !flowQuery) scroller.scrollTop = scroller.scrollHeight;
+    syncFilterBtn();
   }
 
   function renderConn(){
@@ -2240,6 +2253,16 @@
       renderFlows();
     });
   });
+
+  var filterBtn = $("btnFilter"), flowPanel = $("flowPanel");
+  if (filterBtn && flowPanel){
+    filterBtn.addEventListener("click", function(){
+      flowPanel.classList.toggle("open");
+    });
+  }
+  function syncFilterBtn(){
+    if (filterBtn) filterBtn.classList.toggle("active", !!(flowKind || flowSrc || flowQuery));
+  }
 
   var searchEl = $("flowSearch");
   if (searchEl){
