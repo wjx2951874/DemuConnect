@@ -481,14 +481,15 @@ fun OnboardingScreen(
                 }
             }
 
-            NormalModeDialog(
-                show = skipDialog,
-                onDismiss = { skipDialog = false },
-                onConfirm = {
-                    skipDialog = false
-                    step = STEP_PERMISSIONS
-                },
-            )
+            if (skipDialog) {
+                NormalModeDialog(
+                    onDismiss = { skipDialog = false },
+                    onConfirm = {
+                        skipDialog = false
+                        step = STEP_PERMISSIONS
+                    },
+                )
+            }
 
             // 欢迎页的圆键画在页面内部（按屏宽比例定位），底部条只服务其余步骤。
             if (step != STEP_WELCOME) {
@@ -755,9 +756,9 @@ private fun PrivilegePanel(
 
 /** 普通权限说明：Miuix 原生底部弹层（OverlayBottomSheet），从下往上推。 */
 @Composable
-private fun NormalModeDialog(show: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+private fun NormalModeDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
     OverlayBottomSheet(
-        show = show,
+        show = true,
         title = "以普通权限继续",
         onDismissRequest = onDismiss,
     ) {
