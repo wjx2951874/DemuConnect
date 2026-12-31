@@ -139,6 +139,15 @@ class SmsNotificationListener : NotificationListenerService() {
             notification.contentIntent,
         )
         notification.contentIntent?.let { active[current.key] = it }
+        // 图标优先用通知自带的大图（不经过包管理器，可见性受限时也能取到）；
+        // 没有再按包名取应用图标。
+        val extraLarge = runCatching {
+            notification.extras?.getParcelable(Notification.EXTRA_LARGE_ICON) as? android.graphics.Bitmap
+        }.getOrNull()
+        val icon = when {
+            extraLarge != null -> com.handemu.connect.messages.AppIcons.transferableFromBitmap(extraLarge)
+            else -> com.handemu.connect.messages.AppIcons.transferable(applicationContext, current.packageName)
+        }
         app.messageCenter.publishNotification(
             notificationKey = current.key,
             packageName = current.packageName,
@@ -146,7 +155,7 @@ class SmsNotificationListener : NotificationListenerService() {
             title = title.ifBlank { appName },
             text = body,
             occurredAt = current.postTime,
-            icon = com.handemu.connect.messages.AppIcons.transferable(applicationContext, current.packageName),
+            icon = icon,
         )
     }
 }

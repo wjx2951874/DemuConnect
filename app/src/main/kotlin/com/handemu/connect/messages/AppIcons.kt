@@ -55,6 +55,19 @@ object AppIcons {
         if (packageName.isBlank()) return ""
         transferCache.get(packageName)?.let { return it }
         val bitmap = bitmap(context, packageName, 192) ?: return ""
+        return encode(bitmap)
+    }
+
+    /**
+     * 通知自带大图（extras 里的 largeIcon）走这条：不经过包管理器，
+     * 包可见性受限或应用图标取不到时，用通知自己带的图兜底。
+     */
+    fun transferableFromBitmap(src: Bitmap): String {
+        val scaled = Bitmap.createScaledBitmap(src, 192, 192, true)
+        return encode(scaled).also { if (scaled != src) scaled.recycle() }
+    }
+
+    private fun encode(bitmap: Bitmap): String {
         val out = ByteArrayOutputStream()
         val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Bitmap.CompressFormat.WEBP_LOSSLESS
@@ -63,9 +76,7 @@ object AppIcons {
         }
         runCatching { bitmap.compress(format, 100, out) }
         if (out.size() !in 1..12_000) return ""
-        val text = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-        if (text.isNotEmpty()) transferCache.put(packageName, text)
-        return text
+        return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 
     private fun render(drawable: Drawable, size: Int): Bitmap {
