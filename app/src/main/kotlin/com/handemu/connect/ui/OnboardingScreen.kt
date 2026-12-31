@@ -258,14 +258,16 @@ fun OnboardingScreen(
                 onLoggedIn = { _ -> step = STEP_DONE },
                 onClose = { step = STEP_DONE },
             )
-            TextButton(
-                text = "跳过，稍后登录",
+            Button(
                 onClick = { step = STEP_DONE },
+                colors = ButtonDefaults.buttonColors(),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = 8.dp),
-            )
+                    .padding(bottom = 28.dp),
+            ) {
+                Text("跳过，稍后登录")
+            }
         }
         return
     }
