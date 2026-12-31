@@ -1829,8 +1829,8 @@
       $("stUptime").textContent = fmtDur(Date.now() - session.startedAt);
       $("stBytes").innerHTML = fmtBytes(session.bytes);
       $("inBytes").textContent = fmtBytes(session.bytes);
-      if (lastVideoAt && Date.now() - lastVideoAt > 6000 && reconnectAttempt < 3 && !manualStop){
-        logEvent("warn", "超过 6 秒没有新画面，主动重连");
+      if (lastVideoAt && Date.now() - lastVideoAt > 10000 && reconnectAttempt < 3 && !manualStop){
+        logEvent("warn", "超过 10 秒没有新画面，主动重连");
         lastVideoAt = Date.now();
         connect();
       }
