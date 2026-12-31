@@ -188,7 +188,17 @@
   .row.own .bub .code b{color:#fff}
   .bub .code button{margin-left:auto;flex:0 0 auto;border:0;border-radius:10px;padding:7px 11px;
     font-size:12px;font-weight:650;background:var(--blue-soft);color:var(--blue);cursor:pointer}
-  .bub .thumb{display:block;max-width:220px;max-height:220px;border-radius:12px;margin-top:7px}
+  .bub .thumb{display:block;max-width:220px;max-height:220px;border-radius:12px;margin-top:7px;cursor:pointer}
+
+  /* 大图预览 */
+  #lightbox{position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;
+    background:rgba(8,12,20,.92)}
+  #lightbox.on{display:flex}
+  #lightbox img{max-width:94vw;max-height:86vh;border-radius:14px;object-fit:contain}
+  .lb-btn{position:absolute;top:16px;border:0;border-radius:12px;padding:10px 14px;font-size:14px;
+    font-weight:650;cursor:pointer;color:#fff}
+  .lb-close{right:16px;background:rgba(255,255,255,.16)}
+  .lb-down{left:16px;background:var(--blue)}
 
   /* 设备卡 */
   .devcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(268px,1fr));gap:14px}
@@ -2135,6 +2145,39 @@
     ta.remove();
   }
 
+  // 大图预览 + 下载
+  var lbCurrentName = "图片.jpg";
+  function openLightbox(src, name){
+    var lb = $("lightbox"), img = $("lbImg");
+    if (!lb) return;
+    lbCurrentName = name || "图片.jpg";
+    img.src = src;
+    lb.classList.add("on");
+  }
+  function closeLightbox(){
+    var lb = $("lightbox"); if (lb) lb.classList.remove("on");
+    var img = $("lbImg"); if (img) img.src = "";
+  }
+  async function downloadLightbox(){
+    var img = $("lbImg");
+    if (!img || !img.src) return;
+    try {
+      var res = await fetch(img.src);
+      var blob = await res.blob();
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = lbCurrentName;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function(){ URL.revokeObjectURL(a.href); }, 4000);
+    } catch(e){ logEvent("error", "下载图片失败：" + e); }
+  }
+  (function bindLightbox(){
+    var lb = $("lightbox"); if (!lb) return;
+    $("lbClose").addEventListener("click", closeLightbox);
+    $("lbDown").addEventListener("click", downloadLightbox);
+    lb.addEventListener("click", function(ev){ if (ev.target === lb) closeLightbox(); });
+  })();
+
   function renderFlows(){
     var box = $("flowList");
     if (!box) return;
@@ -2165,8 +2208,10 @@
       var icon = f.icon
         ? '<div class="ricon"><img alt="" src="data:image/png;base64,' + esc(f.icon) + '"></div>'
         : '<div class="ricon">' + mark + '</div>';
+      var fname = (f.body || "").trim() || "图片.jpg";
+      if (!/\.(jpe?g|png|gif|webp)$/i.test(fname)) fname += ".jpg";
       var thumb = f.thumb
-        ? '<img class="thumb" alt="" src="data:image/jpeg;base64,' + esc(f.thumb) + '">' : "";
+        ? '<img class="thumb" alt="" data-name="' + esc(fname) + '" src="data:image/jpeg;base64,' + esc(f.thumb) + '">' : "";
       html += '<div class="row' + (f.own ? " own" : "") + '">' +
         (f.own ? "" : icon) +
         '<div class="bub" data-i="' + idx + '">' +
@@ -2186,6 +2231,12 @@
         copyText(el.getAttribute("data-code") || "");
         el.textContent = "已复制";
         setTimeout(function(){ el.textContent = "复制"; }, 1400);
+      });
+    });
+    Array.prototype.forEach.call(box.querySelectorAll(".thumb"), function(el){
+      el.addEventListener("click", function(ev){
+        ev.stopPropagation();
+        openLightbox(el.src, el.getAttribute("data-name") || "图片.jpg");
       });
     });
     Array.prototype.forEach.call(box.querySelectorAll(".bub"), function(el){
@@ -2301,5 +2352,10 @@
 })();
 
 </script>
+<div id="lightbox">
+  <button class="lb-btn lb-down" id="lbDown">下载</button>
+  <button class="lb-btn lb-close" id="lbClose">关闭</button>
+  <img id="lbImg" alt="图片大图">
+</div>
 </body>
 </html>
