@@ -630,10 +630,7 @@ class DemuAccount(private val context: Context) {
         _state.value = DemuAccountState()
     }
 
-    /** 云端返回 401 令牌作废：标记失效，账户页据此直接弹出登录表单，不再卡在旧资料页。 */
-    fun markStale() {
-        _state.update { it.copy(authStale = true) }
-    }
+
 
     fun clearMessage() {
         _state.update { it.copy(message = "") }
@@ -644,9 +641,18 @@ class DemuAccount(private val context: Context) {
         val cookie = prefs.getString("cookie", null)
         scope.launch {
             try {
-                val user = fetchMe(token, cookie)
+                val response = request("/api/auth/me", "GET", null, token, cookie)
+                // 401 = 令牌作废/过期：直接退出本地登录态，回到未登录引导页，
+                // 不再挂着“已登录但云端失效”的半成品状态。历史消息存在本机，不受影响。
+                if (response.code == 401) {
+                    logout()
+                    return@launch
+                }
+                if (response.code !in 200..299) return@launch
+                val json = JSONObject(response.body)
+                val user = json.optJSONObject("data") ?: json.optJSONObject("user") ?: json
                 // 服务端校验通过后会回发新令牌（滑动续期），落地后把旧令牌换掉。
-                val renewed = user.optString("token").ifBlank { token }
+                val renewed = json.optString("token").ifBlank { token }
                 val state = _state.value.copy(
                     loggedIn = true,
                     accountId = user.optString("uid")

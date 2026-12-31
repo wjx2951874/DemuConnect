@@ -281,7 +281,8 @@ class WebConsole(
                 DLog.i(context, "web console ws failed: ${t.message} / ${response?.code}")
                 socket = null
                 if (response?.code == 401) {
-                    // token 被拒：重试没有意义，让用户重新登录一次
+                    // token 被拒：直接退出本地登录态，回到未登录引导页，重试没有意义
+                    account.logout()
                     _state.update { it.copy(running = false, message = "账号登录已失效，请重新登录") }
                     teardown()
                     return

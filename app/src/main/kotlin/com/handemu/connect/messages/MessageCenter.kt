@@ -476,8 +476,10 @@ class MessageCenter(
                 } catch (error: Exception) {
                     val message = error.message ?: "同步失败"
                     if (message.contains("AUTH_STALE")) {
-                        account.markStale()
-                        _state.value = _state.value.copy(authStale = true, error = "")
+                        // 令牌被云端作废：直接退出本地登录态，回到未登录引导页；
+                        // 历史消息留在本机，不受退出影响。
+                        account.logout()
+                        return@launch
                     } else {
                         _state.value = _state.value.copy(error = message)
                     }
