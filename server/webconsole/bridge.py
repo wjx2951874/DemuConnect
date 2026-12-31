@@ -121,6 +121,12 @@ PEER_IDLE_TIMEOUT = 600  # 一方断开后保留另一方的等待窗口
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 ACCOUNT = "https://account.handemu.com"
 
+# token → owner_id 短 TTL 缓存：网页每个请求都先验权，不缓存的话每请求都要
+# 反代一次 /api/auth/me 到 Worker。缓存命中就少跑一次 Worker 往返；失效/改密
+# 最多延迟一个 TTL 生效，30 秒可接受。
+AUTH_TTL = 30
+AUTH_CACHE = {}
+
 # (owner_id, device_id) -> {"conn": WsConn|None, "peer": WsConn|None, "name": str}
 devices = {}
 
@@ -254,9 +260,12 @@ def account_call(path, method="GET", token=None, body=None):
 
 
 def owner_of(token):
-    """token 换成账户 id；无效就返回 None。"""
+    """token 换成账户 id；无效就返回 None。验权结果缓存短 TTL，命中不再反代 Worker。"""
     if not token:
         return None
+    cached = AUTH_CACHE.get(token)
+    if cached and cached[1] > now():
+        return cached[0]
     code, body = account_call("/api/auth/me", token=token)
     if code not in (200, 201):
         return None
@@ -269,7 +278,14 @@ def owner_of(token):
         return None
     raw = user.get("id") or user.get("uid") or user.get("demuUserId")
     # 账号服务返回的 id 可能是数字，统一转字符串，后面都拿它当 key 用
-    return str(raw) if raw is not None else None
+    owner = str(raw) if raw is not None else None
+    if owner is not None:
+        if len(AUTH_CACHE) > 256:
+            for k, v in list(AUTH_CACHE.items()):
+                if v[1] <= now():
+                    AUTH_CACHE.pop(k, None)
+        AUTH_CACHE[token] = (owner, now() + AUTH_TTL)
+    return owner
 
 
 def flow_db():

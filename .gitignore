@@ -12,6 +12,8 @@ captures/
 *.keystore
 *.jks
 *.hprof
+__pycache__/
+*.pyc
 node_modules/
 .wrangler/
 .env

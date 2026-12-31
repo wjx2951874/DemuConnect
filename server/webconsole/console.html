@@ -687,19 +687,14 @@
       $("app").classList.add("on");
     }
 
-    return api("/acct/api/auth/me").then(function(json){
+    // 账户信息和设备列表互不依赖，同时发起，不串行互相等待
+    var mePromise = api("/acct/api/auth/me").then(function(json){
       me = json.data || json.user || json;
       localStorage.setItem(ME_KEY, JSON.stringify(me));
       fillAccount();
       $("login").style.display = "none";
       $("app").classList.add("on");
       logEvent("ok", "已登录：" + (me.nickname || me.username || ""));
-      // 设备列表拿不到不影响登录态，别因为一次网络抖动把人踢回登录页
-      return refreshDevices().catch(function(err){
-        logEvent("warn", "设备列表加载失败：" + (err.message || "网络异常"));
-      });
-    }).then(function(){
-      logEvent("", "已加载 " + devices.length + " 台设备，在线 " + devices.filter(function(d){ return d.online; }).length + " 台");
     }).catch(function(err){
       if (err && err.kind === "auth"){
         // 令牌真的失效了，才回登录页
@@ -712,7 +707,15 @@
       }
       // 网络问题：保持登录态，界面可用，稍后自己会再拉
       logEvent("warn", "账户信息暂时拉不到：" + (err.message || "网络异常"));
-      if (!token) throw err;
+    });
+
+    // 设备列表拿不到不影响登录态，别因为一次网络抖动把人踢回登录页
+    var devPromise = refreshDevices().catch(function(err){
+      logEvent("warn", "设备列表加载失败：" + (err.message || "网络异常"));
+    });
+
+    return Promise.all([mePromise, devPromise]).then(function(){
+      logEvent("", "已加载 " + devices.length + " 台设备，在线 " + devices.filter(function(d){ return d.online; }).length + " 台");
     });
   }
 
