@@ -1485,7 +1485,7 @@ private fun SettingsPage(
                 )
                 SwitchPreference(
                     title = "通知栏提醒",
-                    summary = "对方通知流转过来时直接在本机通知栏弹出；关掉后只在消息页可见",
+                    summary = "收到对方通知、验证码或互发的文字/图片时在通知栏弹出；关掉后只在消息页可见",
                     checked = notifyBannerEnabled,
                     onCheckedChange = onNotifyBannerChange,
                 )

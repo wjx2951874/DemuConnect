@@ -89,8 +89,9 @@ object FlowNotifier {
      */
     fun show(context: Context, message: FlowMessage) {
         if (message.own) return
-        // 通知和验证码短信都要弹：验证码有时效，等用户主动打开 Demu 再看就晚了。
-        if (message.kind != FlowKind.APP_NOTIFICATION && message.kind != FlowKind.SMS) return
+        // 通知、验证码短信、主动互发的文字和图片都弹；剪贴板是后台状态，不打扰。
+        if (message.kind != FlowKind.APP_NOTIFICATION && message.kind != FlowKind.SMS &&
+            message.kind != FlowKind.USER_TEXT && message.kind != FlowKind.IMAGE) return
         if (message.title.isBlank() && message.body.isBlank()) return
         // 只有标题的通知在对方那儿没有可用信息，不占通知栏。
         if (message.body.isBlank()) return
@@ -101,17 +102,20 @@ object FlowNotifier {
         ensureChannel(context)
 
         val id = idOf(message)
+        val from = message.sourceName.trim()
         val title = when (message.kind) {
             // 短信没有应用名，用发件号码当标题，一眼知道是哪个平台发的码。
             FlowKind.SMS -> message.address.ifBlank { "验证码短信" }
+            FlowKind.USER_TEXT -> from.ifBlank { "消息" }
+            FlowKind.IMAGE -> "来自 ${from.ifBlank { "对方设备" }} 的图片"
             else -> message.title.ifBlank { message.appPackage.ifBlank { "通知" } }
         }
         val body = message.body.ifBlank { "（无正文）" }
-        val from = message.sourceName.trim()
-        // HyperOS 的通知不显示 subText，设备名直接拼进标题，一眼看出是哪台设备发来的。
-        // 用半角竖线 + 单空格：全角「｜」在标题里占的宽度差不多是两个字符，
-        // 看着像隔了一条缝，和小米官方通知那种紧凑感差很远。
-        val displayTitle = if (from.isNotBlank() && !title.contains(from)) "$title | $from" else title
+        // HyperOS 的通知不显示 subText，设备名直接拼进标题。文字/图片标题已带设备名，不再重复拼。
+        val displayTitle = when (message.kind) {
+            FlowKind.USER_TEXT, FlowKind.IMAGE -> title
+            else -> if (from.isNotBlank() && !title.contains(from)) "$title | $from" else title
+        }
 
         // 主体点击改成「镜像对方 App」：这正是用户看到这条通知时九成想做的事——
         // 顺着会话回一句。只想读文字的人走下面那个「查看消息」动作。
@@ -149,6 +153,10 @@ object FlowNotifier {
         // 传输图兜底也先缩到这个尺寸再交给系统。
         val iconSize = largeIconSize(context)
         val bigIcon = AppIcons.bitmap(context, message.appPackage, iconSize)
+            ?: decodeImageFile(context, message.imagePath)?.let {
+                if (it.width == iconSize && it.height == iconSize) it
+                else Bitmap.createScaledBitmap(it, iconSize, iconSize, true)
+            }
             ?: decodeIcon(message.icon)?.let {
                 if (it.width == iconSize && it.height == iconSize) it
                 else Bitmap.createScaledBitmap(it, iconSize, iconSize, true)
@@ -262,6 +270,16 @@ object FlowNotifier {
         return runCatching {
             val bytes = Base64.decode(icon, Base64.DEFAULT)
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
+    }
+
+    /** 图片消息的本地缩略图：相对 filesDir 的路径，读不到就返回 null。 */
+    private fun decodeImageFile(context: Context, rel: String): Bitmap? {
+        if (rel.isBlank()) return null
+        return runCatching {
+            val file = java.io.File(context.filesDir, rel)
+            if (!file.exists()) return null
+            BitmapFactory.decodeFile(file.absolutePath)
         }.getOrNull()
     }
 
