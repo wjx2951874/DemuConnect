@@ -2088,10 +2088,11 @@
     items.forEach(function(f){
       if (!f || !f.id || known[f.id]) return;
       known[f.id] = 1;
-      // 回推命中本地乐观发送项：保留成自己（靠右），并撤掉临时项；其余一律按对方（靠左）。
+      // 回推命中本地乐观发送项：保留成自己（靠右），撤掉临时项；其余沿用后端算好的 own，
+      // 后端 own=true 表示本账号设备发出，网页里同样靠右，不要在这里抹成对方。
       var optimistic = matchOptimistic(f);
       if (optimistic){ f.own = true; removeOptimistic(optimistic.id); flows = flows.filter(function(x){ return x.id !== optimistic.id; }); }
-      else { f.own = false; }
+      else { f.own = !!f.own; }
       flows.push(f);
       added++;
     });
