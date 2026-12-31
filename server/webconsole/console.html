@@ -125,6 +125,10 @@
 
   /* 消息 */
   .flowbar{display:flex;gap:8px;flex-wrap:wrap;margin:2px 0 14px}
+  .searchbar{margin:0 0 12px}
+  .searchbar input{width:100%;padding:11px 14px;border:1px solid var(--line);border-radius:14px;background:#fff;
+    font-size:14px;color:var(--ink);outline:none;transition:.16s}
+  .searchbar input:focus{background:#fff;border-color:#b9ccff;box-shadow:0 0 0 4px rgba(47,107,255,.10)}
   .chip{padding:8px 14px;border-radius:999px;background:#fff;border:1px solid var(--line);
     font-size:13px;color:var(--ink2);transition:.15s}
   .chip.on{background:var(--ink);color:#fff;border-color:var(--ink);font-weight:600}
@@ -374,7 +378,7 @@
     <div class="topbar">
       <div class="crumb" id="crumb"><b>消息</b></div>
       <div class="right">
-        <span class="pill" id="connPill"><i></i><span>未连接</span></span>
+        <span class="pill" id="connPill" style="display:none"><i></i><span>未连接</span></span>
         <button class="btn sm" id="btnRefresh">刷新</button>
       </div>
     </div>
@@ -391,6 +395,7 @@
           <button class="chip" data-kind="IMAGE">图片</button>
         </div>
         <div class="flowbar" id="flowDevices" style="margin-top:-6px"></div>
+        <div class="searchbar"><input id="flowSearch" type="search" placeholder="搜索消息内容、标题或设备名…"></div>
         <div id="flowList"><div class="flow-empty"><b>还没有消息</b>设备连上后，短信验证码、应用通知、剪贴板会在这里按时间排好。</div></div>
 
         <div class="composer" id="composer">
@@ -1812,7 +1817,6 @@
   function showView(name){
     Array.prototype.forEach.call(document.querySelectorAll(".view"), function(v){ v.classList.remove("on"); });
     var c = document.querySelector(".content");
-    if (c) c.scrollTop = 0;
     $("view-" + name).classList.add("on");
     Array.prototype.forEach.call(document.querySelectorAll(".nav a"), function(a){
       a.classList.toggle("active", a.getAttribute("data-view") === name);
@@ -1822,11 +1826,16 @@
       : name === "settings" ? "<b>设置</b>"
       : name === "devices" ? "<b>设备</b>"
       : name === "flows" ? "<b>消息</b>" : "<b>设备</b>";
+    // 顶部那个"未连接"状态是远控会话状态，消息/设备/设置页不需要，只在设备详情页显示
+    var pill = $("connPill");
+    if (pill) pill.style.display = name === "device" ? "" : "none";
     if (name === "device") {
       Array.prototype.forEach.call(document.querySelectorAll(".nav a"), function(a){
         a.classList.toggle("active", a.getAttribute("data-view") === "devices");
       });
     }
+    if (c && name !== "flows") c.scrollTop = 0;
+    if (name === "flows"){ stickBottom = true; renderFlows(); }
   }
 
   function openDevice(id){
@@ -2027,7 +2036,8 @@
   }
 
   /* ================= 消息（由设备推送解密后的正文） ================= */
-  var flows = [], flowKind = "", flowSrc = "", unseen = 0, connLog = [];
+  var flows = [], flowKind = "", flowSrc = "", flowQuery = "", unseen = 0, connLog = [];
+  var stickBottom = true;
   var KIND_LABEL = { SMS: "短信", APP_NOTIFICATION: "通知", CLIPBOARD: "剪贴板", USER_TEXT: "文字", IMAGE: "图片" };
   var KIND_MARK = { SMS: "信", APP_NOTIFICATION: "通", CLIPBOARD: "贴", USER_TEXT: "字", IMAGE: "图" };
 
@@ -2116,6 +2126,10 @@
     var list = flows.filter(function(f){
       if (flowKind && f.kind !== flowKind) return false;
       if (flowSrc && (f.own ? "own" : (f.src || "?")) !== flowSrc) return false;
+      if (flowQuery){
+        var hay = [f.body, f.title, f.src, f.address].join(" ").toLowerCase();
+        if (hay.indexOf(flowQuery) < 0) return false;
+      }
       return true;
     });
     if (!list.length){
@@ -2168,6 +2182,9 @@
         more.textContent = open ? "展开全文" : "收起";
       });
     });
+    // 贴底时新消息来了自动跟随；搜索或手动上翻历史时不拉回
+    var scroller = document.querySelector(".content");
+    if (scroller && stickBottom && !flowQuery) scroller.scrollTop = scroller.scrollHeight;
   }
 
   function renderConn(){
@@ -2221,6 +2238,21 @@
       renderFlows();
     });
   });
+
+  var searchEl = $("flowSearch");
+  if (searchEl){
+    searchEl.addEventListener("input", function(){
+      flowQuery = this.value.trim().toLowerCase();
+      renderFlowSources(); renderFlows();
+    });
+  }
+
+  var scroller = document.querySelector(".content");
+  if (scroller){
+    scroller.addEventListener("scroll", function(){
+      stickBottom = (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight) < 40;
+    });
+  }
 
   document.addEventListener("visibilitychange", function(){
     if (!document.hidden && session && session.ready) requestKeyframe("切回页面");
