@@ -15,7 +15,7 @@
     --bg:#f4f5f7;--card:#fff;--line:#eceef2;--line2:#f3f4f7;
     --ink:#14161b;--ink2:#5e6572;--ink3:#9aa1ad;
     --blue:#2f6bff;--blue-soft:#eaf0ff;--ok:#12a150;--warn:#c07a00;--err:#d13b3b;
-    --r:20px;
+    --r:20px;--vvh:100vh;--vvo:0px;
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   html,body{max-width:100%;overflow-x:hidden}
@@ -300,7 +300,8 @@
   @media (max-width:760px){
     body{font-size:15px}
     .app.on{flex-direction:column}
-    .rail{width:100%;flex-direction:row;align-items:center;order:2;position:fixed;left:0;right:0;bottom:0;
+    .rail{width:100%;flex-direction:row;align-items:center;order:2;position:fixed;left:0;right:0;
+      bottom:calc(100vh - var(--vvh,100vh) - var(--vvo,0px));
       height:62px;z-index:30;border-right:0;border-top:1px solid var(--line);padding:0 6px;
       padding-bottom:env(safe-area-inset-bottom);background:rgba(251,251,253,.95);backdrop-filter:blur(14px)}
     .rail .blogo{display:none}
@@ -311,7 +312,7 @@
     .nav a .badge{position:absolute;transform:translate(16px,-12px);margin:0;min-width:16px;height:16px;
       font-size:10px;display:none}
     .railfoot{display:none}
-    .main{order:1;height:calc(100% - 62px)}
+    .main{order:1;height:calc(var(--vvh,100vh) - 62px)}
     .topbar{height:58px;padding:0 14px;gap:8px}
     .topbar .crumb{font-size:22px;flex:1;min-width:0}
     .topbar .right{gap:6px;flex:0 0 auto}
@@ -689,6 +690,9 @@
         input.style.height = "26px";
         input.style.height = Math.min(110, input.scrollHeight) + "px";
         refreshComposer();
+      });
+      input.addEventListener("focus", function(){
+        setTimeout(function(){ input.scrollIntoView({block:"end", behavior:"auto"}); }, 140);
       });
       input.addEventListener("keydown", function(ev){
         if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing){ ev.preventDefault(); sendText(); }
@@ -1946,6 +1950,18 @@
 
   /* ================= 启动 ================= */
   window.addEventListener("resize", fitCanvas);
+  // 软键盘弹起时可视视口收缩，把可视高度/偏移写进 CSS 变量，底部输入框和导航才会浮到键盘上方
+  (function bindViewport(){
+    var vv = window.visualViewport;
+    if (!vv) return;
+    var apply = function(){
+      document.documentElement.style.setProperty("--vvh", vv.height + "px");
+      document.documentElement.style.setProperty("--vvo", vv.offsetTop + "px");
+    };
+    vv.addEventListener("resize", apply);
+    vv.addEventListener("scroll", apply);
+    apply();
+  })();
   window.addEventListener("orientationchange", function(){ setTimeout(fitCanvas, 250); });
   document.addEventListener("fullscreenchange", function(){ setTimeout(fitCanvas, 120); });
   document.addEventListener("webkitfullscreenchange", function(){ setTimeout(fitCanvas, 120); });
