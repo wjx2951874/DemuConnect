@@ -27,6 +27,7 @@ import json
 import os
 import random
 import secrets
+import sqlite3
 import struct
 import time
 import urllib.error
@@ -41,8 +42,12 @@ PAGE = os.path.join(HERE, "console.html")
 # 设备端日志：实时落盘 + 内存环形缓冲，网页里能直接翻，出问题不用靠截图
 LOG_DIR = os.environ.get("LOG_DIR", os.path.join(HERE, "logs"))
 DEVICE_LOGS = {}
-# 消息 / 互联记录缓存：设备推上来的 flows 存在服务端，
-# 这样网页不用先绑一台设备就能翻历史，也能在设备离线时看到最近的消息。
+# 消息 flows 持久化到本地 SQLite：设备推上来的快照落盘，网页登录直接读库，
+# 不再依赖这次会话有没有连过设备，也不怕 bridge 重启清空。
+FLOW_DB_PATH = os.environ.get("FLOWS_DB", os.path.join(HERE, "flows.db"))
+FLOW_DB = None
+FLOW_KEEP = 200
+# 互联记录（connlog）仍是内存环形缓冲，不持久化
 FLOW_CACHE = {}
 try:
     os.makedirs(LOG_DIR, exist_ok=True)
@@ -267,21 +272,74 @@ def owner_of(token):
     return str(raw) if raw is not None else None
 
 
+def flow_db():
+    global FLOW_DB
+    if FLOW_DB is None:
+        FLOW_DB = sqlite3.connect(FLOW_DB_PATH, check_same_thread=False)
+        FLOW_DB.execute(
+            """CREATE TABLE IF NOT EXISTS flows(
+                 owner TEXT NOT NULL, device TEXT NOT NULL, id TEXT NOT NULL,
+                 kind TEXT, title TEXT, body TEXT, address TEXT, pkg TEXT,
+                 at INTEGER, own INTEGER, src TEXT, icon TEXT, thumb TEXT,
+                 PRIMARY KEY(owner, device, id))"""
+        )
+        FLOW_DB.commit()
+    return FLOW_DB
+
+
+def db_save_flows(owner, device, items, reset):
+    """设备推来的明文快照落盘；reset 表示设备整批重推，先清旧再写。"""
+    rows = []
+    for item in items:
+        if not item or not item.get("id"):
+            continue
+        rows.append((
+            owner, device, item.get("id"),
+            item.get("kind"), item.get("title"), item.get("body"),
+            item.get("address"), item.get("pkg"), item.get("at") or 0,
+            1 if item.get("own") else 0, item.get("src"),
+            item.get("icon"), item.get("thumb"),
+        ))
+    if not rows:
+        return
+    db = flow_db()
+    with db:
+        if reset:
+            db.execute("DELETE FROM flows WHERE owner=? AND device=?", (owner, device))
+        db.executemany(
+            """INSERT OR REPLACE INTO flows
+               (owner, device, id, kind, title, body, address, pkg, at, own, src, icon, thumb)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""", rows)
+        # 每台设备只留最近 FLOW_KEEP 条，超出按时间删旧
+        db.execute(
+            """DELETE FROM flows WHERE owner=? AND device=? AND id NOT IN (
+                 SELECT id FROM flows WHERE owner=? AND device=? ORDER BY at DESC LIMIT ?)""",
+            (owner, device, owner, device, FLOW_KEEP))
+
+
+def db_load_flows(owner):
+    """按账号读出所有设备的历史 flows，返回 {device: [flow, ...]}，按时间升序。"""
+    db = flow_db()
+    rows = db.execute(
+        """SELECT device, id, kind, title, body, address, pkg, at, own, src, icon, thumb
+           FROM flows WHERE owner=? ORDER BY at ASC""", (owner,)).fetchall()
+    by = {}
+    for r in rows:
+        f = {
+            "id": r[1], "kind": r[2], "title": r[3], "body": r[4], "address": r[5],
+            "pkg": r[6], "at": r[7], "own": bool(r[8]), "src": r[9],
+            "icon": r[10], "thumb": r[11],
+        }
+        by.setdefault(r[0], []).append(f)
+    return by
+
+
 def cache_push(owner, device, msg):
-    """把设备推来的消息存一份：flows 增量按 id 合并，connlog 整体覆盖。"""
+    """把设备推来的消息存一份：flows 落盘合并，connlog 整体覆盖到内存。"""
     slot = FLOW_CACHE.setdefault((owner, device), {"flows": [], "conn": [], "seen": 0})
     slot["seen"] = time.time()
     if msg.get("t") == "flows":
-        items = msg.get("items") or []
-        if msg.get("reset"):
-            slot["flows"] = list(items)[-400:]
-        else:
-            known = {f.get("id") for f in slot["flows"]}
-            for item in items:
-                if item.get("id") not in known:
-                    slot["flows"].append(item)
-                    known.add(item.get("id"))
-            slot["flows"] = slot["flows"][-400:]
+        db_save_flows(owner, device, msg.get("items") or [], bool(msg.get("reset")))
     else:
         slot["conn"] = list(msg.get("items") or [])[-300:]
 
@@ -443,7 +501,7 @@ async def handle(request_line, headers, reader, writer):
         writer.close()
         return
 
-    # ---------- 消息：服务端缓存的 flows ----------
+    # ---------- 消息：服务端落盘的 flows 历史 ----------
     if route == "/api/flows":
         auth = headers.get("authorization", "")
         token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
@@ -452,17 +510,19 @@ async def handle(request_line, headers, reader, writer):
             http_response(writer, "401 Unauthorized", b'{"detail":"bad token"}', "application/json")
             writer.close()
             return
+        by = db_load_flows(owner)
+        online = {d: e for (own, d), e in devices.items() if own == owner}
+        device_ids = set(by.keys()) | set(online.keys())
         out = []
-        for (own, device), slot in list(FLOW_CACHE.items()):
-            if own != owner:
-                continue
-            entry = devices.get((own, device)) or {}
+        for device in sorted(device_ids):
+            entry = online.get(device) or {}
+            slot = FLOW_CACHE.get((owner, device)) or {}
             out.append({
                 "device_id": device,
                 "name": entry.get("name") or device[:8],
                 "online": entry.get("conn") is not None and not entry["conn"].closed,
                 "seen": int(slot.get("seen") or 0),
-                "flows": slot.get("flows") or [],
+                "flows": by.get(device) or [],
                 "conn": slot.get("conn") or [],
             })
         body_out = json.dumps({"devices": out}, ensure_ascii=False).encode()

@@ -1982,11 +1982,17 @@
     if (!target){ toast("没有在线设备，消息发不出去", true); return; }
     var btn = $("btnSend");
     if (btn) btn.disabled = true;
+    var tmpId = "tmp-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6);
+    var optimistic = { id: tmpId, kind: "USER_TEXT", title: "", body: text, at: Date.now(), own: true, src: "我" };
+    flows.push(optimistic); pendingOwn.push(optimistic);
+    renderFlowSources(); renderFlows();
     api("/api/send", { method: "POST", body: { device: target.device_id, body: text } })
       .then(function(){ afterSend(); })
       .catch(function(err){
+        removeOptimistic(tmpId);
+        flows = flows.filter(function(x){ return x.id !== tmpId; });
         toast(err.message || "发送失败", true);
-        refreshComposer();
+        renderFlowSources(); renderFlows(); refreshComposer();
       });
   }
 
@@ -2025,6 +2031,17 @@
   var KIND_LABEL = { SMS: "短信", APP_NOTIFICATION: "通知", CLIPBOARD: "剪贴板", USER_TEXT: "文字", IMAGE: "图片" };
   var KIND_MARK = { SMS: "信", APP_NOTIFICATION: "通", CLIPBOARD: "贴", USER_TEXT: "字", IMAGE: "图" };
 
+  // 浏览器是旁观者：设备/库里来的消息都算对方（靠左）；只有本会话刚发出、还没等到回推的算自己（靠右）。
+  var pendingOwn = [];
+  function matchOptimistic(f){
+    for (var i = pendingOwn.length - 1; i >= 0; i--){
+      var p = pendingOwn[i];
+      if (p.body === f.body && Math.abs((p.at || 0) - (f.at || 0)) < 3000) return p;
+    }
+    return null;
+  }
+  function removeOptimistic(id){ pendingOwn = pendingOwn.filter(function(p){ return p.id !== id; }); }
+
   function dayOf(ts){
     var d = new Date(ts || Date.now());
     var t = new Date();
@@ -2047,6 +2064,10 @@
     items.forEach(function(f){
       if (!f || !f.id || known[f.id]) return;
       known[f.id] = 1;
+      // 回推命中本地乐观发送项：保留成自己（靠右），并撤掉临时项；其余一律按对方（靠左）。
+      var optimistic = matchOptimistic(f);
+      if (optimistic){ f.own = true; removeOptimistic(optimistic.id); flows = flows.filter(function(x){ return x.id !== optimistic.id; }); }
+      else { f.own = false; }
       flows.push(f);
       added++;
     });
