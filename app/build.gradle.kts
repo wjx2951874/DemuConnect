@@ -91,6 +91,8 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc02")
     implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.5-rc02")
     implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.5-rc02")
+    implementation("top.yukonga.miuix.kmp:miuix-material-android:0.9.5-rc02")
+    implementation("top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc02")
     implementation("top.yukonga.miuix.kmp:miuix-squircle-android:0.9.5-rc02")
     // 仅 Android 13+ 使用；低版本通过 tools:overrideLibrary + 运行时分支隔离，不加载该类
     implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.5-rc02")
