@@ -587,7 +587,9 @@ private fun DemuConnectApp(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    // 远控页要吃整块屏幕：系统栏已在页面内隐藏，不能再套 Scaffold 的
+                    // 顶栏/导航 inset，否则可用区域被压小，等比画面四周多出一圈黑边。
+                    .then(if (inScreenControl) Modifier else Modifier.padding(innerPadding))
                     // 顶栏折叠按官方用法绑在内容容器上（而不是 Scaffold 本身），
                     // 页面里的 verticalScroll 会把滚动量派发到这里。
                     .nestedScroll(topBarScroll.nestedScrollConnection)
