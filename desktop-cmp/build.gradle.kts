@@ -14,7 +14,7 @@ kotlin {
 }
 
 // 与 miuix 官方 example 保持同一套版本，避免 Compose 运行时与组件库错配
-val miuixVersion = "0.9.5-rc02"
+val miuixVersion = "0.9.5-rc06"
 
 dependencies {
     implementation(compose.desktop.currentOs)
