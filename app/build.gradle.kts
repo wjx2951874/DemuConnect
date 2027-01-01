@@ -5,7 +5,11 @@ plugins {
 
 android {
     namespace = "com.handemu.connect"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "com.handemu.connect"
@@ -84,12 +88,12 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.core:core-ktx:1.13.1")
 
-    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.4")
-    implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.4")
-    implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.4")
-    implementation("top.yukonga.miuix.kmp:miuix-squircle-android:0.9.4")
+    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc02")
+    implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.5-rc02")
+    implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.5-rc02")
+    implementation("top.yukonga.miuix.kmp:miuix-squircle-android:0.9.5-rc02")
     // 仅 Android 13+ 使用；低版本通过 tools:overrideLibrary + 运行时分支隔离，不加载该类
-    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.4")
+    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.5-rc02")
     implementation("androidx.navigationevent:navigationevent-compose:1.2.0")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
