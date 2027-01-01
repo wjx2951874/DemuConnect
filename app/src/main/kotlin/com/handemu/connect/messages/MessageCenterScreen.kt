@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Photo
 import com.handemu.connect.transfer.FileTransferState
 import com.handemu.connect.transfer.TransferDirection
 import com.handemu.connect.transfer.TransferStatus
+import com.handemu.connect.ui.DemuBottomSheet
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -313,9 +314,8 @@ private fun mirrorable(item: FlowMessage): Boolean =
         (item.appPackage.isNotBlank() || item.kind == FlowKind.SMS)
 
 /**
- * 长按消息弹出的操作面板。
- * 用自绘的底部卡片，不引 material 的 Dialog：这里只有三行按钮，自绘更好控制圆角、底色和
- * 与 Miuix 主题的贴合度，也能顺着底部胶囊留出安全距离。
+ * 长按消息弹出的操作面板：直接复用 DemuBottomSheet（官方玻璃抽屉），
+ * 背景遮罩、圆角、安全边距都由玻璃抽屉统一承担，这里只排信息行和动作行。
  */
 @Composable
 private fun MessageActionSheet(
@@ -327,41 +327,31 @@ private fun MessageActionSheet(
     onCopy: () -> Unit,
     onToggleExpand: () -> Unit,
 ) {
-    Box(Modifier.fillMaxSize().clickable { onDismiss() }) {
-        Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 10.dp)
-                .padding(bottom = NavBarReserved)
-                .clip(RoundedCornerShape(22.dp))
-                .background(MiuixTheme.colorScheme.surface)
-                .clickable { }
-                .padding(vertical = 8.dp),
+    DemuBottomSheet(onDismiss = onDismiss) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SourceIcon(item)
-                Spacer(Modifier.width(10.dp))
-                Column {
-                    Text(appLabel(item), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis)
-                    Text(
-                        if (item.sourceName.isBlank()) "同账户设备" else item.sourceName,
-                        fontSize = 11.sp,
-                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
-                    )
-                }
+            SourceIcon(item)
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(appLabel(item), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (item.sourceName.isBlank()) "同账户设备" else item.sourceName,
+                    fontSize = 11.sp,
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                )
             }
-            if (canMirror) {
-                SheetAction("镜像对方 App", Icons.Filled.Smartphone, primary = true, onClick = onMirror)
-            }
-            if (needsExpand(item)) {
-                SheetAction(if (expanded) "收起全文" else "展开全文", Icons.Filled.Notifications, onClick = onToggleExpand)
-            }
-            SheetAction("复制正文", Icons.Filled.ContentCopy, enabled = item.body.isNotBlank(), onClick = onCopy)
-            SheetAction("取消", Icons.Filled.Close, onClick = onDismiss)
         }
+        if (canMirror) {
+            SheetAction("镜像对方 App", Icons.Filled.Smartphone, primary = true, onClick = onMirror)
+        }
+        if (needsExpand(item)) {
+            SheetAction(if (expanded) "收起全文" else "展开全文", Icons.Filled.Notifications, onClick = onToggleExpand)
+        }
+        SheetAction("复制正文", Icons.Filled.ContentCopy, enabled = item.body.isNotBlank(), onClick = onCopy)
+        SheetAction("取消", Icons.Filled.Close, onClick = onDismiss)
     }
 }
 

@@ -83,9 +83,8 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.OverlaySpinnerPreference
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -116,6 +115,7 @@ import com.handemu.connect.ui.BAR_GLASS
 import kotlinx.coroutines.launch
 import java.util.Locale
 import com.handemu.connect.ui.DemuBottomSheet
+import com.handemu.connect.ui.LocalLiquidBackdrop
 import com.handemu.connect.ui.DevicesScreen
 import com.handemu.connect.ui.DiagnosticsScreen
 import com.handemu.connect.ui.ScreenControlScreen
@@ -1529,25 +1529,20 @@ private fun SettingsPage(
         GroupTitle("主题")
         Card(Modifier.fillMaxWidth()) {
             Column {
-                // 外观：跟随系统 / 浅色 / 深色（页内 Overlay 气泡，Scaffold 默认宿主托管）
+                // 外观：跟随系统 / 浅色 / 深色（玻璃下拉选择器，Scaffold 宿主托管浮层）
                 val themeOptions = listOf("跟随系统", "浅色", "深色")
                 val themeValues = listOf("system", "light", "dark")
                 val themeIndex = themeValues.indexOf(themeMode).coerceAtLeast(0)
-                OverlaySpinnerPreference(
+                GlassDropdownPreference(
                     title = "界面外观",
                     summary = "可单独设置App的界面外观",
-                    items = themeOptions.mapIndexed { i, label ->
-                        DropdownItem(
-                            text = label,
-                            selected = i == themeIndex,
-                            onClick = { onThemeModeChange(themeValues[i]) },
-                        )
-                    },
+                    items = themeOptions,
                     selectedIndex = themeIndex,
                     onSelectedIndexChange = { i -> onThemeModeChange(themeValues[i]) },
+                    backdrop = LocalLiquidBackdrop.current,
                 )
 
-                // 底栏形态：默认 / 悬浮 / 液态玻璃（外观同款 OverlaySpinnerPreference 勾选式）
+                // 底栏形态：默认 / 悬浮 / 柔光玻璃（玻璃下拉勾选式）
                 val barOptions = if (Build.VERSION.SDK_INT >= 33) {
                     listOf("柔光玻璃", "悬浮", "默认")
                 } else {
@@ -1559,22 +1554,17 @@ private fun SettingsPage(
                     listOf(BAR_FLOATING, BAR_DEFAULT)
                 }
                 val barIndex = barValues.indexOf(barMode).coerceAtLeast(0)
-                OverlaySpinnerPreference(
+                GlassDropdownPreference(
                     title = "底栏形态",
                     summary = if (Build.VERSION.SDK_INT >= 33) {
                         "柔光玻璃带模糊背景，悬浮为胶囊样式"
                     } else {
                         "悬浮导航栏为胶囊样式"
                     },
-                    items = barOptions.mapIndexed { i, label ->
-                        DropdownItem(
-                            text = label,
-                            selected = i == barIndex,
-                            onClick = { onBarModeChange(barValues[i]) },
-                        )
-                    },
+                    items = barOptions,
                     selectedIndex = barIndex,
                     onSelectedIndexChange = { i -> onBarModeChange(barValues[i]) },
+                    backdrop = LocalLiquidBackdrop.current,
                 )
             }
         }

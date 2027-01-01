@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import com.handemu.connect.system.SystemControlManager
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassCard
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -979,10 +981,9 @@ private fun GroupCard(title: String? = null, content: @Composable () -> Unit) {
                 modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
             )
         }
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.035f), RoundedCornerShape(16.dp)),
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            insideMargin = PaddingValues(0.dp),
         ) {
             content()
         }
