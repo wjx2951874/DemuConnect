@@ -43,7 +43,12 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.runtime.Composable
@@ -531,7 +536,11 @@ private fun DemuConnectApp(
     }
     // 二级页系统返回：优先回上级页面，不再直接 finish 整个 Activity。
     val inScreenControl = detail?.startsWith(SCREEN_PREFIX) == true
-    BackHandler(enabled = detail != null && !inScreenControl) { goBack() }
+    BackHandler(enabled = detail != null) {
+        // 远控页吞掉边缘手势返回：手滑从屏幕边缘带一下不该直接退出远控，
+        // 退出只能走悬浮菜单里的「退出远控」。
+    if (!inScreenControl) goBack()
+    }
 
     // 账户页交给共享库整屏接管：它自带 TopAppBar（大标题 + 滚动折叠）和状态栏内边距。
     // 之前塞在外层 Scaffold 里，宿主给了个不画顶栏却仍在收滚动量的 nestedScroll，
@@ -961,19 +970,19 @@ private fun DemuConnectApp(
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(14.dp))
-            MoreSheetRow("刷新设备信息") {
+            MoreSheetRow("刷新设备信息", "重新拉取电量、网络与系统版本", Icons.Filled.Refresh) {
                 moreFor = null
                 pairing.requestDeviceInfo(target.id)
             }
-            MoreSheetRow("网页控制台") {
+            MoreSheetRow("网页控制台", "浏览器登录同账号即可查看操作", Icons.Filled.Language) {
                 moreFor = null
                 webConsoleOpen = true
             }
-            MoreSheetRow("连接诊断") {
+            MoreSheetRow("连接诊断", "链路、权限与输入注入状态", Icons.Filled.ReportProblem) {
                 moreFor = null
                 detail = "诊断"
             }
-            MoreSheetRow("iroh 直连测试") {
+            MoreSheetRow("iroh 直连测试", "探测节点直连延迟", Icons.Filled.Public) {
                 moreFor = null
                 val node = target.node
                 if (node.isBlank()) {
@@ -1066,7 +1075,7 @@ private fun DemuConnectApp(
                     )
                 } else {
                     Spacer(Modifier.height(8.dp))
-                    MoreSheetRow("生成一次性配对码") {
+                    MoreSheetRow("生成一次性配对码", "3 分钟内有效，断开即失效", Icons.Filled.Key) {
                         app.web.manualOffline = false
                         app.web.start()
                     }
@@ -1705,16 +1714,58 @@ private fun SettingsPage(
 }
 
 @Composable
-private fun MoreSheetRow(label: String, onClick: () -> Unit) {
+@Composable
+private fun MoreSheetRow(
+    title: String,
+    subtitle: String = "",
+    icon: ImageVector = Icons.Filled.Check,
+    onClick: () -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 14.dp),
+            .padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-        Text("›", fontSize = 17.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.3f))
+        Box(
+            Modifier
+                .size(40.dp)
+                .background(
+                    MiuixTheme.colorScheme.primary.copy(alpha = 0.12f),
+                    RoundedCornerShape(12.dp),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, tint = MiuixTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotEmpty()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    subtitle,
+                    fontSize = 11.sp,
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Icon(
+            Icons.Filled.KeyboardArrowRight,
+            null,
+            tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.3f),
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 
