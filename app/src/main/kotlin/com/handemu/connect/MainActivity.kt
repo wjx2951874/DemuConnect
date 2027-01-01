@@ -227,17 +227,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             val pendingLaunch by launchIntent.collectAsState()
             var themeMode by remember { mutableStateOf("system") }
-            val settingsPrefs = remember {
-                LocalContext.current.getSharedPreferences("demu_settings", Context.MODE_PRIVATE)
-            }
+            val ctx = LocalContext.current
+            val settingsPrefs = remember { ctx.getSharedPreferences("demu_settings", Context.MODE_PRIVATE) }
             // Android 13 以下没有玻璃类形态，默认走“默认”导航；其余默认柔光玻璃。
+            val defaultBarStyle = if (Build.VERSION.SDK_INT >= 33) BAR_MIUIXGLASS else BAR_STANDARD
             var barStyle by remember {
-                mutableStateOf(
-                    settingsPrefs.getString(
-                        "bar_style",
-                        if (Build.VERSION.SDK_INT >= 33) BAR_MIUIXGLASS else BAR_STANDARD
-                    )
-                )
+                mutableStateOf(settingsPrefs.getString("bar_style", null) ?: defaultBarStyle)
             }
             val controller = remember(themeMode) {
                 ThemeController(
