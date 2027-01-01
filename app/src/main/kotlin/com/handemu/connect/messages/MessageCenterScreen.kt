@@ -13,7 +13,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
@@ -715,11 +717,38 @@ private fun MessageRow(
                 Spacer(Modifier.height(9.dp))
                 CodeCard(it, onCopy)
             }
+            if (mine) {
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SendStatusIcon(item.sendState)
+                }
+            }
         }
         if (mine) {
             Spacer(Modifier.width(10.dp))
             SourceIcon(item)
         }
+    }
+}
+
+/** 本机发出消息的发送状态：发送中转圈、已同步小勾、失败红点；收到的消息不显示。 */
+@Composable
+private fun SendStatusIcon(state: String) {
+    when (state) {
+        "pending" -> CircularProgressIndicator(modifier = Modifier.size(11.dp))
+        "sent" -> Icon(
+            Icons.Filled.Check, "已发送", Modifier.size(13.dp),
+            tint = MiuixTheme.colorScheme.primary.copy(alpha = 0.7f),
+        )
+        "failed" -> Icon(
+            Icons.Filled.ReportProblem, "发送失败", Modifier.size(13.dp),
+            tint = Color(0xFFE5484D),
+        )
+        else -> {}
     }
 }
 
@@ -789,11 +818,21 @@ private fun ChatBubble(
                 )
             }
             Spacer(Modifier.height(2.dp))
-            Text(
-                formatTime(item.occurredAt),
-                fontSize = 9.5.sp,
-                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.34f),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    formatTime(item.occurredAt),
+                    fontSize = 9.5.sp,
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.34f),
+                )
+                if (mine) {
+                    Spacer(Modifier.width(5.dp))
+                    SendStatusIcon(item.sendState)
+                }
+            }
         }
     }
 }
@@ -1184,10 +1223,20 @@ private fun ImageBubble(
             }
         }
         Spacer(Modifier.height(4.dp))
-        Text(
-            caption, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                caption, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+            )
+            if (item.own) {
+                Spacer(Modifier.width(5.dp))
+                SendStatusIcon(item.sendState)
+            }
+        }
     }
 }
 

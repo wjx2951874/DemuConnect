@@ -64,6 +64,11 @@ data class FlowMessage(
     /** 图片/文件消息对应的传输 id，用来在传输列表里找进度。 */
     val transferId: String = "",
     val own: Boolean = false,
+    /**
+     * 自己发出的消息在本端的发送状态：""=收到的/无需显示；pending=发送中；sent=已同步到云端；
+     * failed=本轮发送失败、仍在待发队列等重试。只对 own 消息有意义。
+     */
+    val sendState: String = "",
 )
 
 data class MessageCenterState(
@@ -152,7 +157,7 @@ class MessageCenter(
         val now = System.currentTimeMillis()
         val payload = JSONObject().put("type", FlowKind.USER_TEXT.name).put("text", clean)
         // 本地群聊立即上屏；网络失败时密文留在待发队列，重连继续发送。
-        accept(payload, id, crypto.deviceId, crypto.deviceName, now, true)
+        accept(payload, id, crypto.deviceId, crypto.deviceName, now, true, "pending")
         enqueue(id, now, payload)
         requestSync()
     }
@@ -175,7 +180,7 @@ class MessageCenter(
                 .put("thumb", thumb)
                 .put("transferId", transferId)
                 .put("peerId", peerId)
-            accept(payload, id, crypto.deviceId, "本机", now, own = true)
+            accept(payload, id, crypto.deviceId, "本机", now, own = true, sendState = "pending")
             enqueue(id, now, payload)
             requestSync()
         }
@@ -196,7 +201,7 @@ class MessageCenter(
                 .put("text", name.ifBlank { "图片" }.take(60))
                 .put("size", bytes.size.toLong())
                 .put("thumb", thumb)
-            accept(payload, id, crypto.deviceId, "本机", now, own = true)
+            accept(payload, id, crypto.deviceId, "本机", now, own = true, sendState = "pending")
             enqueue(id, now, payload)
             requestSync()
         }
@@ -349,7 +354,7 @@ class MessageCenter(
             .put("body", clean.take(16_000))
         // 发出设备自己也要在列表里看到这一条：之前只进 outbox，只有对端看得到，
         // 本机像是「什么都没发生」，用户没法判断到底转出去没有。
-        accept(payload, eventId, crypto.deviceId, "本机", occurredAt, own = true)
+        accept(payload, eventId, crypto.deviceId, "本机", occurredAt, own = true, sendState = "pending")
         enqueue(eventId, occurredAt, payload)
         requestSync()
     }
@@ -572,15 +577,23 @@ class MessageCenter(
     private suspend fun flushOutbox(accountId: String) {
         if (crypto.groupKey(accountId) == null) return
         val pending = loadOutbox()
+        var failedAny = false
         pending.forEach { item ->
             val event = CipherEvent.fromJson(item)
-            account.syncRequest("/api/sync/events", "POST", event.toJson())
-            removeOutbox(event.eventId)
+            try {
+                account.syncRequest("/api/sync/events", "POST", event.toJson())
+                removeOutbox(event.eventId)
+                markSendState(event.eventId, "sent")
+            } catch (error: Exception) {
+                // 这一条没发出去：留在 outbox 下轮重试，先在消息上标失败，别让它看起来像已发出。
+                failedAny = true
+                markSendState(event.eventId, "failed")
+            }
         }
         val left = loadOutbox().size
         _state.value = _state.value.copy(
             pending = left,
-            lastUploadAt = if (left == 0 && pending.isNotEmpty()) System.currentTimeMillis() else _state.value.lastUploadAt,
+            lastUploadAt = if (left == 0 && pending.isNotEmpty() && !failedAny) System.currentTimeMillis() else _state.value.lastUploadAt,
         )
     }
 
@@ -684,6 +697,7 @@ class MessageCenter(
         sourceName: String,
         occurredAt: Long,
         own: Boolean,
+        sendState: String = "",
     ) {
         // 自己发出的消息经云端同步回来时，来源设备就是本机——一律算“我发的”，
         // 否则同一条会既出现在发送侧又出现在接收侧，看着像两台设备各说一句。
@@ -717,6 +731,7 @@ class MessageCenter(
             imagePath = if (kind == FlowKind.IMAGE) saveThumbnail(id, payload.optString("thumb")) else "",
             transferId = payload.optString("transferId"),
             own = mine,
+            sendState = sendState,
         )
         var updated = _messages.value.filterNot { it.id == id } + item
         val window = when (kind) {
@@ -743,6 +758,15 @@ class MessageCenter(
             runCatching { FlowNotifier.show(context, item) }
                 .onFailure { DLog.i(context, "flow notify failed: ${it.message}") }
         }
+    }
+
+    /** 刷新某条本机发出消息的发送状态（发送中 / 已同步 / 失败），同步落盘避免重启后状态丢失。 */
+    private fun markSendState(id: String, state: String) {
+        val current = _messages.value
+        if (current.none { it.id == id }) return
+        val next = current.map { if (it.id == id) it.copy(sendState = state) else it }
+        _messages.value = next
+        saveMessages(next)
     }
 
     /** 缩略图存成文件，不塞进 SharedPreferences：500 条消息各带 40KB 会把偏好文件撑爆。 */
@@ -847,6 +871,7 @@ class MessageCenter(
                 imagePath = json.optString("imagePath"),
                 transferId = json.optString("transferId"),
                 own = json.optBoolean("own"),
+                sendState = json.optString("sendState"),
             )
         }.getOrNull()
     }.let(::cleanClipboardHistory)
@@ -872,6 +897,7 @@ class MessageCenter(
                 .put("occurredAt", item.occurredAt).put("title", item.title)
                 .put("body", item.body).put("address", item.address)
                 .put("appPackage", item.appPackage).put("own", item.own)
+                .put("sendState", item.sendState)
                 .put("notificationKey", item.notificationKey)
                 .put("imagePath", item.imagePath).put("transferId", item.transferId)
                 .put("icon", item.icon))
