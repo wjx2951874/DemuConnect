@@ -97,6 +97,11 @@ class WebRtcLink(
             listOf(
                 PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer(),
                 PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
+                // P2P 打洞失败时回落到自建 TURN 中继兜底（非直连，保证连通）
+                PeerConnection.IceServer.builder("turn:47.86.39.70:3478")
+                    .setUsername("demu")
+                    .setPassword("cb5be70fce8713eb0eede3f94cd281a8")
+                    .createIceServer(),
             )
         ).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
