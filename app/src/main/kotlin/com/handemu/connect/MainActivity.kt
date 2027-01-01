@@ -110,9 +110,10 @@ import com.handemu.connect.privilege.ShizukuRequestResult
 import com.handemu.connect.ui.OnboardingScreen
 import com.handemu.connect.ui.AccountScreen
 import com.handemu.connect.ui.AppShell
-import com.handemu.connect.ui.BAR_DEFAULT
+import com.handemu.connect.ui.BAR_STANDARD
 import com.handemu.connect.ui.BAR_FLOATING
-import com.handemu.connect.ui.BAR_GLASS
+import com.handemu.connect.ui.BAR_LIQUID
+import com.handemu.connect.ui.BAR_MIUIXGLASS
 import kotlinx.coroutines.launch
 import java.util.Locale
 import com.handemu.connect.ui.DemuBottomSheet
@@ -226,6 +227,18 @@ class MainActivity : ComponentActivity() {
         setContent {
             val pendingLaunch by launchIntent.collectAsState()
             var themeMode by remember { mutableStateOf("system") }
+            val settingsPrefs = remember {
+                LocalContext.current.getSharedPreferences("demu_settings", Context.MODE_PRIVATE)
+            }
+            // Android 13 以下没有玻璃类形态，默认走“默认”导航；其余默认柔光玻璃。
+            var barStyle by remember {
+                mutableStateOf(
+                    settingsPrefs.getString(
+                        "bar_style",
+                        if (Build.VERSION.SDK_INT >= 33) BAR_MIUIXGLASS else BAR_STANDARD
+                    )
+                )
+            }
             val controller = remember(themeMode) {
                 ThemeController(
                     when (themeMode) {
@@ -245,6 +258,8 @@ class MainActivity : ComponentActivity() {
                     DemuConnectApp(
                         themeMode,
                         onThemeModeChange = { themeMode = it },
+                        barStyle = barStyle,
+                        onBarStyleChange = { barStyle = it; settingsPrefs.edit().putString("bar_style", it).apply() },
                         launchIntent = pendingLaunch,
                         onLaunchConsumed = { launchIntent.value = null },
                     )
@@ -266,6 +281,8 @@ private val bottomTabs = listOf(
 private fun DemuConnectApp(
     themeMode: String,
     onThemeModeChange: (String) -> Unit,
+    barStyle: String,
+    onBarStyleChange: (String) -> Unit,
     launchIntent: Intent? = null,
     onLaunchConsumed: () -> Unit = {},
 ) {
@@ -278,8 +295,6 @@ private fun DemuConnectApp(
     // 设备详情页和底部面板都在这个作用域内用它。
     var moreFor by remember { mutableStateOf<PairedPeer?>(null) }
     var webConsoleOpen by remember { mutableStateOf(false) }
-    // Android 13 以下没有“柔光玻璃”选项，默认走“默认”导航。
-    var barMode by remember { mutableIntStateOf(if (Build.VERSION.SDK_INT >= 33) BAR_GLASS else BAR_DEFAULT) }
     val context = LocalContext.current.applicationContext
     val app = context as DemuApp
     val account = app.account
@@ -583,7 +598,7 @@ private fun DemuConnectApp(
         // HyperFlow 结构：Scaffold 在外，页面内容录制层和胶囊是同一内容 Box 的兄弟节点。
         // 这样玻璃采样坐标正确；弹窗宿主在 Scaffold 的 popupHost 槽，不会被录进 backdrop。
         AppShell(
-            barMode = barMode,
+            barMode = barStyle,
             selected = tabIndex,
             tabs = tabs,
             showBar = detail == null,
@@ -918,10 +933,10 @@ private fun DemuConnectApp(
                         onStopSharing = { app.screen.stopSharing() },
                     )
                     else -> SettingsPage(
-                        barMode = barMode,
-                        onBarModeChange = { mode ->
-                            DLog.i(context, "bar mode change: from=$barMode to=$mode sdk=${Build.VERSION.SDK_INT}")
-                            barMode = mode
+                        barStyle = barStyle,
+                        onBarStyleChange = { mode ->
+                            DLog.i(context, "bar style change: from=$barStyle to=$mode sdk=${Build.VERSION.SDK_INT}")
+                            onBarStyleChange(mode)
                         },
                         themeMode = themeMode,
                         onThemeModeChange = onThemeModeChange,
@@ -1352,8 +1367,8 @@ private fun agoLabel(at: Long): String {
 
 @Composable
 private fun SettingsPage(
-    barMode: Int,
-    onBarModeChange: (Int) -> Unit,
+    barStyle: String,
+    onBarStyleChange: (String) -> Unit,
     themeMode: String,
     onThemeModeChange: (String) -> Unit,
     accountState: DemuAccountState,
@@ -1543,28 +1558,16 @@ private fun SettingsPage(
                     backdrop = LocalLiquidBackdrop.current,
                 )
 
-                // 底栏形态：默认 / 悬浮 / 柔光玻璃（玻璃下拉勾选式）
-                val barOptions = if (Build.VERSION.SDK_INT >= 33) {
-                    listOf("柔光玻璃", "悬浮", "默认")
-                } else {
-                    listOf("悬浮", "默认")
-                }
-                val barValues = if (Build.VERSION.SDK_INT >= 33) {
-                    listOf(BAR_GLASS, BAR_FLOATING, BAR_DEFAULT)
-                } else {
-                    listOf(BAR_FLOATING, BAR_DEFAULT)
-                }
-                val barIndex = barValues.indexOf(barMode).coerceAtLeast(0)
+                // 底栏形态：默认 / 悬浮 / 液态玻璃（iOS）/ 柔光玻璃（玻璃下拉勾选式）
+                val barOptions = listOf("默认", "悬浮", "液态玻璃（iOS）", "柔光玻璃")
+                val barValues = listOf(BAR_STANDARD, BAR_FLOATING, BAR_LIQUID, BAR_MIUIXGLASS)
+                val barIndex = barValues.indexOf(barStyle).coerceAtLeast(0)
                 GlassDropdownPreference(
                     title = "底栏形态",
-                    summary = if (Build.VERSION.SDK_INT >= 33) {
-                        "柔光玻璃带模糊背景，悬浮为胶囊样式"
-                    } else {
-                        "悬浮导航栏为胶囊样式"
-                    },
+                    summary = "悬浮为胶囊样式；液态玻璃是 iOS 风格折射，柔光玻璃是 Miuix 官方模糊材质",
                     items = barOptions,
                     selectedIndex = barIndex,
-                    onSelectedIndexChange = { i -> onBarModeChange(barValues[i]) },
+                    onSelectedIndexChange = { i -> onBarStyleChange(barValues[i]) },
                     backdrop = LocalLiquidBackdrop.current,
                 )
             }

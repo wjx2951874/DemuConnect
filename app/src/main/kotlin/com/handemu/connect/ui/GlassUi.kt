@@ -13,23 +13,23 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-const val BAR_GLASS = 0
-const val BAR_FLOATING = 1
-const val BAR_DEFAULT = 2
-
+// 底栏形态四值（对齐 HyperFlow 1.2.0）：
+const val BAR_STANDARD = "standard"       // 默认：Miuix NavigationBar 贴底
+const val BAR_FLOATING = "floating"       // 悬浮：FloatingBottomBar 仅模糊
+const val BAR_LIQUID = "liquid"           // 液态玻璃（iOS）：折射色散全开
+const val BAR_MIUIXGLASS = "miuixglass"  // 柔光玻璃：官方 GlassNavigationBar 采样页面
 
 private fun glassAvailable(): Boolean = Build.VERSION.SDK_INT >= 33
 
 /**
- * 底栏宿主，结构与 HyperFlow MainActivity 逐行对齐：
+ * 底栏宿主，结构与 HyperFlow MainActivity 对齐：
  * - 内容页先录进 glassBackdrop（先铺 surface，再 drawContent，避免玻璃黑底）；
  * - 胶囊放在录制容器之外，采样不会卷入自身，递归重录会闪退；
- * - 三态：默认 = Miuix NavigationBar；悬浮 = FloatingBottomBar(mode=None)；
- *   柔光玻璃 = FloatingBottomBar(mode=LiquidGlass)，不再自绘 backdrop 胶囊。
+ * - 四态在 LiquidNavBar 内部分流：standard 贴底导航栏，其余三种浮动态。
  */
 @Composable
 fun AppShell(
-    barMode: Int,
+    barMode: String,
     selected: Int,
     tabs: List<Pair<String, ImageVector>>,
     onSelect: (Int) -> Unit,
@@ -37,7 +37,13 @@ fun AppShell(
     content: @Composable () -> Unit,
 ) {
     val surface = MiuixTheme.colorScheme.surface
-    val glass = glassAvailable() && barMode == BAR_GLASS
+    val glassOk = glassAvailable()
+    val isStandard = barMode == BAR_STANDARD
+    val miuixGlass = glassOk && barMode == BAR_MIUIXGLASS
+    val iosLiquid = glassOk && barMode == BAR_LIQUID
+    val floatEnabled = !isStandard && glassOk
+    // 悬浮/液态/柔光都吃真实 backdrop（悬浮=模糊，液态=折射，柔光=官方材质）。
+    val glassEnabled = !isStandard && glassOk
     val glassBackdrop = rememberLayerBackdrop {
         drawRect(surface)
         drawContent()
@@ -64,9 +70,11 @@ fun AppShell(
                         selectedTabIndex = selected,
                         onTabSelected = onSelect,
                         items = tabs.map { it.second to it.first },
-                        floatEnabled = barMode != BAR_DEFAULT,
-                        glassEnabled = glass,
-                        backdrop = if (glass) glassBackdrop else null,
+                        floatEnabled = floatEnabled,
+                        glassEnabled = glassEnabled,
+                        backdrop = if (glassEnabled) glassBackdrop else null,
+                        miuixGlass = miuixGlass,
+                        iosLiquid = iosLiquid,
                     )
                 }
             }
