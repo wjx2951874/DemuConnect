@@ -37,7 +37,6 @@ fun AppShell(
     content: @Composable () -> Unit,
 ) {
     val surface = MiuixTheme.colorScheme.surface
-<<<<<<< HEAD
     val glassOk = glassAvailable()
     val isStandard = barMode == BAR_STANDARD
     val miuixGlass = glassOk && barMode == BAR_MIUIXGLASS
@@ -45,14 +44,7 @@ fun AppShell(
     val floatEnabled = !isStandard && glassOk
     // 悬浮/液态/柔光都吃真实 backdrop（悬浮=模糊，液态=折射，柔光=官方材质）。
     val glassEnabled = !isStandard && glassOk
-    val glassBackdrop = rememberLayerBackdrop {
-        drawRect(surface)
-        drawContent()
-    }
-=======
-    val glass = glassAvailable() && barMode == BAR_GLASS
     val glassBackdrop = rememberLayerBackdrop(backgroundColor = surface)
->>>>>>> 9dbfb85 (build(miuix): 升到 0.9.5-rc08（图标迁 symbol 体系）)
     Box(Modifier.fillMaxSize().background(surface)) {
         // 同一个 backdrop 既给底栏胶囊采样，也通过 LocalLiquidBackdrop 透传给页内
         // 玻璃抽屉/对话框/下拉。浮层挂在 Scaffold 的 popupHost 槽，不在录制层内，

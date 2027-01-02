@@ -15,13 +15,8 @@ android {
         applicationId = "com.handemu.connect"
         minSdk = 24
         targetSdk = 35
-<<<<<<< HEAD
         versionCode = 240
         versionName = "0.1.240"
-=======
-        versionCode = 236
-        versionName = "0.1.235"
->>>>>>> 9dbfb85 (build(miuix): 升到 0.9.5-rc08（图标迁 symbol 体系）)
     }
 
     buildFeatures {
