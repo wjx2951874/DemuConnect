@@ -410,27 +410,36 @@ private fun StatusLine(state: MessageCenterState, onLogin: () -> Unit, onRefresh
     }
 }
 
+/** 顶部筛选 / 设备条共用的小胶囊：主色浅底为选中，灰底为未选中。 */
+@Composable
+private fun SectionChip(active: Boolean, label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.clip(RoundedCornerShape(12.dp))
+            .background(
+                if (active) MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)
+                else MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 6.dp),
+    ) {
+        Text(
+            label, fontSize = 12.sp,
+            color = if (active) MiuixTheme.colorScheme.primary
+            else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+        )
+    }
+}
+
 @Composable
 private fun FilterRow(selected: MessageFilter, onSelect: (MessageFilter) -> Unit) {
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
             .padding(horizontal = 14.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         MessageFilter.entries.forEach { item ->
-            val active = item == selected
-            Box(
-                Modifier.clip(RoundedCornerShape(10.dp))
-                    .background(if (active) MiuixTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
-                    .clickable { onSelect(item) }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-            ) {
-                Text(
-                    item.label, fontSize = 12.sp,
-                    color = if (active) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.45f),
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                )
-            }
+            SectionChip(active = item == selected, label = item.label, onClick = { onSelect(item) })
         }
     }
 }
@@ -486,13 +495,13 @@ private fun DeviceStrip(devices: List<DeviceBadge>, selected: String?, onSelect:
         devices.forEach { device ->
             val active = selected == device.id
             Row(
-                Modifier.clip(RoundedCornerShape(11.dp))
+                Modifier.clip(RoundedCornerShape(12.dp))
                     .background(
                         if (active) MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)
                         else MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f)
                     )
                     .clickable { onSelect(device.id) }
-                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                    .padding(horizontal = 11.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
@@ -589,6 +598,29 @@ private fun CodeCard(code: String, onCopy: (String) -> Unit) {
     }
 }
 
+/** 类型小标签：短信 / 通知 / 剪贴板 / 图片统一一个样式，纯文字消息不带标签。 */
+@Composable
+private fun KindTag(item: FlowMessage) {
+    val (icon, label) = when (item.kind) {
+        FlowKind.SMS -> Icons.Filled.Sms to "短信"
+        FlowKind.APP_NOTIFICATION -> Icons.Filled.Notifications to "通知"
+        FlowKind.CLIPBOARD -> Icons.Filled.ContentPaste to "剪贴板"
+        FlowKind.IMAGE -> Icons.Filled.Image to "图片"
+        FlowKind.USER_TEXT -> return
+    }
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.10f))
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(10.dp), tint = MiuixTheme.colorScheme.primary)
+        Spacer(Modifier.width = 3.dp)
+        Text(label, fontSize = 9.sp, color = MiuixTheme.colorScheme.primary)
+    }
+}
+
 /** 一条消息：应用图标 + 应用名 + 正文，右侧是“设备 时间”。 */
 @Composable
 private fun MessageRow(
@@ -617,13 +649,13 @@ private fun MessageRow(
         Column(
             Modifier.widthIn(max = 292.dp)
                 .clip(
-                    if (mine) RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp)
-                    else RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp),
+                    if (mine) RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp)
+                    else RoundedCornerShape(18.dp, 18.dp, 18.dp, 4.dp),
                 )
                 .background(
                     when {
                         highlighted -> MiuixTheme.colorScheme.primary.copy(alpha = 0.14f)
-                        mine -> MiuixTheme.colorScheme.primary.copy(alpha = 0.10f)
+                        mine -> MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)
                         else -> MiuixTheme.colorScheme.surfaceContainer
                     },
                 )
@@ -631,27 +663,18 @@ private fun MessageRow(
                     onClick = onTap,
                     onLongClick = onLongPress,
                 )
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 13.dp, vertical = 10.dp),
             horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (item.kind == FlowKind.SMS) {
-                    Text(
-                        "短信", fontSize = 9.sp,
-                        color = MiuixTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.10f))
-                            .padding(horizontal = 4.dp, vertical = 1.dp),
-                    )
-                    Spacer(Modifier.width(5.dp))
-                }
+                KindTag(item)
+                Spacer(Modifier.width = 6.dp)
                 Text(
                     appLabel(item), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.88f),
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width = 6.dp)
                 Text(
                     metaText(item), fontSize = 10.sp, maxLines = 1,
                     color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.3f),
@@ -678,7 +701,7 @@ private fun MessageRow(
                 }
             } else {
                 Text(
-                    displayBody(item), fontSize = 14.5.sp, lineHeight = 21.sp,
+                    displayBody(item), fontSize = 15.sp, lineHeight = 22.sp,
                     maxLines = if (expanded) Int.MAX_VALUE else if (item.kind == FlowKind.SMS) 6 else 4,
                     overflow = TextOverflow.Ellipsis,
                     color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.92f),
@@ -769,18 +792,18 @@ private fun ChatBubble(
         Column(
             Modifier.widthIn(max = 290.dp)
                 .clip(
-                    if (mine) RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp)
-                    else RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp)
+                    if (mine) RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp)
+                    else RoundedCornerShape(18.dp, 18.dp, 18.dp, 4.dp)
                 )
                 .background(
-                    if (mine) MiuixTheme.colorScheme.primary.copy(alpha = 0.14f)
+                    if (mine) MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)
                     else MiuixTheme.colorScheme.surfaceContainer
                 )
                 .combinedClickable(
                     onClick = { if (long) onToggleExpand() },
                     onLongClick = onLongPress,
                 )
-                .padding(horizontal = 13.dp, vertical = 9.dp),
+                .padding(horizontal = 13.dp, vertical = 10.dp),
             horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
         ) {
             if (!mine) {
@@ -1116,10 +1139,10 @@ private fun TransferRow(transfer: FileTransferState, peerName: String, onOpen: (
     val active = transfer.status == TransferStatus.Transferring || transfer.status == TransferStatus.Waiting
     Row(
         Modifier.fillMaxWidth().padding(vertical = 4.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f))
             .clickable(enabled = transfer.savedPath.isNotBlank()) { onOpen(transfer.savedPath) }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 13.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
