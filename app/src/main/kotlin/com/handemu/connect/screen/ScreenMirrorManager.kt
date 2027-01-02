@@ -199,7 +199,8 @@ class ScreenMirrorManager(
                 return@launch
             }
             val sent = pairing.sendToPeer(peerId, JSONObject()
-                .put("type", "SCREEN_OFFER").put("id", id).put("version", SERVER_VERSION))
+                .put("type", "SCREEN_OFFER").put("id", id).put("version", SERVER_VERSION)
+                .put("audio", true))
             if (!sent && viewer === session) {
                 failViewer(gen, "对方不在线，无法发起屏幕控制")
             }

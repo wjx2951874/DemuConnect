@@ -967,7 +967,12 @@ private fun Composer(
             } else pending = uri to false
         }
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .imePadding(),
+    ) {
         // 选好文件但有多台设备时，就地挑一个，不再弹大对话框
         pending?.let { (uri, isImage) ->
             Row(
