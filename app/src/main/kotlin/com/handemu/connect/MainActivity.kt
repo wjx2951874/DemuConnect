@@ -89,7 +89,7 @@ import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.symbol.Back
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
@@ -579,7 +579,7 @@ private fun DemuConnectApp(
                         if (detail != null) {
                             IconButton(onClick = goBack) {
                                 Icon(
-                                    imageVector = MiuixIcons.Back,
+                                    imageVector = rememberMiuixIcon(MiuixIcons.Symbol.Back),
                                     contentDescription = "返回",
                                     tint = MiuixTheme.colorScheme.onSurface,
                                 )

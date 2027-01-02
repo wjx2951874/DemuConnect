@@ -79,14 +79,14 @@ import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Contacts
-import top.yukonga.miuix.kmp.icon.extended.Lock
-import top.yukonga.miuix.kmp.icon.extended.Ok
-import top.yukonga.miuix.kmp.icon.extended.Settings
-import top.yukonga.miuix.kmp.icon.extended.Unlock
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Close
+import top.yukonga.miuix.kmp.icon.symbol.Contacts
+import top.yukonga.miuix.kmp.icon.symbol.Lock
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.icon.symbol.Settings
+import top.yukonga.miuix.kmp.icon.symbol.Unlock
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.PI
 import kotlin.math.sin
@@ -285,7 +285,7 @@ fun OnboardingScreen(
                     STEP_WELCOME -> WelcomePage(onContinue = { step = STEP_TERMS })
 
                     STEP_TERMS -> StepPage(
-                        icon = MiuixIcons.Lock,
+                        icon = rememberMiuixIcon(MiuixIcons.Symbol.Lock),
                         title = "条款与声明",
                         subtitle = "请先阅读以下说明，同意后继续",
                     ) {
@@ -298,7 +298,7 @@ fun OnboardingScreen(
                     }
 
                     STEP_PRIVILEGE -> StepPage(
-                        icon = MiuixIcons.Unlock,
+                        icon = rememberMiuixIcon(MiuixIcons.Symbol.Unlock),
                         title = "提升权限",
                         subtitle = "授予后可免确认控制系统画面、声音与通知，未授予时部分功能不可用",
                     ) {
@@ -343,7 +343,7 @@ fun OnboardingScreen(
                     }
 
                     STEP_PERMISSIONS -> StepPage(
-                        icon = MiuixIcons.Settings,
+                        icon = rememberMiuixIcon(MiuixIcons.Symbol.Settings),
                         title = "更多权限",
                         subtitle = if (state.anyReady) {
                             "可自动完成的会直接生效，其余需在系统设置中开启\n当前通道：${state.primary.label}"
@@ -428,7 +428,7 @@ fun OnboardingScreen(
                                         }
                                         Spacer(Modifier.width(8.dp))
                                         Icon(
-                                            imageVector = MiuixIcons.ChevronForward,
+                                            imageVector = rememberMiuixIcon(MiuixIcons.Symbol.ChevronForward),
                                             contentDescription = null,
                                             tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                         )
@@ -458,7 +458,7 @@ fun OnboardingScreen(
                                     "省电策略 → 无限制；自启动 → 允许；最近任务里把本应用下拉加锁",
                                 endActions = {
                                     Icon(
-                                        imageVector = MiuixIcons.ChevronForward,
+                                        imageVector = rememberMiuixIcon(MiuixIcons.Symbol.ChevronForward),
                                         contentDescription = null,
                                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                     )
@@ -544,7 +544,7 @@ private fun OnboardingHeader(onBack: () -> Unit) {
     ) {
         IconButton(onClick = onBack) {
             Icon(
-                imageVector = MiuixIcons.ChevronBackward,
+                imageVector = rememberMiuixIcon(MiuixIcons.Symbol.ChevronBackward),
                 contentDescription = "上一步",
                 tint = MiuixTheme.colorScheme.onSurface,
             )

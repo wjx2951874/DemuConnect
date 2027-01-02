@@ -15,8 +15,13 @@ android {
         applicationId = "com.handemu.connect"
         minSdk = 24
         targetSdk = 35
+<<<<<<< HEAD
         versionCode = 240
         versionName = "0.1.240"
+=======
+        versionCode = 236
+        versionName = "0.1.235"
+>>>>>>> 9dbfb85 (build(miuix): 升到 0.9.5-rc08（图标迁 symbol 体系）)
     }
 
     buildFeatures {
@@ -78,7 +83,7 @@ android {
 
 dependencies {
     // 共享账户 UI：JitPack 独立仓库，改一处三工程跟随
-    implementation("com.github.wjx2951874:demu-account-ui:v1.0.2")
+    implementation("com.github.wjx2951874:demu-account-ui:v1.0.3")
     implementation(platform("androidx.compose:compose-bom:2025.06.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
@@ -88,14 +93,14 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.core:core-ktx:1.13.1")
 
-    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc02")
-    implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.5-rc02")
-    implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.5-rc02")
-    implementation("top.yukonga.miuix.kmp:miuix-material-android:0.9.5-rc02")
-    implementation("top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc02")
-    implementation("top.yukonga.miuix.kmp:miuix-squircle-android:0.9.5-rc02")
+    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc08")
+    implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.5-rc08")
+    implementation("top.yukonga.miuix.kmp:miuix-icons-symbol-android:0.9.5-rc08")
+    implementation("top.yukonga.miuix.kmp:miuix-material-android:0.9.5-rc08")
+    implementation("top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc08")
+    implementation("top.yukonga.miuix.kmp:miuix-squircle-android:0.9.5-rc08")
     // 仅 Android 13+ 使用；低版本通过 tools:overrideLibrary + 运行时分支隔离，不加载该类
-    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.5-rc02")
+    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.5-rc08")
     implementation("androidx.navigationevent:navigationevent-compose:1.2.0")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")

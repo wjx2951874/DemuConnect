@@ -44,10 +44,7 @@ val LocalLiquidBackdrop = compositionLocalOf<Backdrop?> { null }
 fun BarBlurHost(enabled: Boolean, content: @Composable () -> Unit) {
     val surface = MiuixTheme.colorScheme.surface
     val backdrop = if (enabled) {
-        rememberLayerBackdrop {
-            drawRect(surface)
-            drawContent()
-        }
+        rememberLayerBackdrop(backgroundColor = surface)
     } else {
         null
     }
