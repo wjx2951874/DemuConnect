@@ -673,11 +673,10 @@ private fun DemuConnectApp(
                         }
                     }
                     DisposableEffect(screenState.peerId) {
-                        // 返回键短按就退出远控——这是所有人的第一直觉，之前反过来：
-                        // 短按把「返回」发给被控机，想退出的用户只会把对方 App 退掉，还得长按才能走。
-                        // 现在短按退出，长按才把返回键发给对端（进阶用法），菜单里也有显式的「远程返回键」。
+                        // 短按不退出远控：返回键短按直接吞掉，退出只能走悬浮菜单里的「退出远控」，
+                        // 避免手一靠近返回键就误退出去。长按才把返回键发给对端（进阶用法），菜单里也有显式的「远程返回键」。
                         RemoteBackRouter.route = { isLong ->
-                            if (isLong) app.screen.sendKey(4) else goBack()
+                            if (isLong) app.screen.sendKey(4)
                         }
                         onDispose { RemoteBackRouter.clear() }
                     }
