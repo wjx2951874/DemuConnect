@@ -1004,23 +1004,22 @@ private fun Composer(
                 Modifier.fillMaxWidth().padding(bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("发送到", fontSize = 11.5.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-                Spacer(Modifier.width(8.dp))
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     targets.forEach { device ->
                         Box(
-                            Modifier.clip(RoundedCornerShape(10.dp))
+                            Modifier.clip(RoundedCornerShape(12.dp))
                                 .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f))
                                 .clickable {
                                     dispatch(device.id, uri, isImage)
                                     pending = null
                                 }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                .padding(horizontal = 11.dp, vertical = 6.dp),
                         ) {
                             Text(device.name, fontSize = 12.sp, color = MiuixTheme.colorScheme.primary, maxLines = 1)
                         }
                     }
                 }
+                Spacer(Modifier.width(8.dp))
                 Box(
                     Modifier.size(26.dp).clip(CircleShape)
                         .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f))
@@ -1105,14 +1104,14 @@ private fun Composer(
 private fun AttachChip(label: String, icon: ImageVector, onClick: () -> Unit) {
     Row(
         Modifier.clip(RoundedCornerShape(12.dp))
-            .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.10f))
+            .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f))
             .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, Modifier.size(16.dp), tint = MiuixTheme.colorScheme.primary)
         Spacer(Modifier.width(6.dp))
-        Text(label, fontSize = 12.5.sp, color = MiuixTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
+        Text(label, fontSize = 12.sp, color = MiuixTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
     }
 }
 
