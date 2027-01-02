@@ -4,6 +4,7 @@ import android.graphics.SurfaceTexture
 import android.view.Surface
 import android.view.TextureView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -366,9 +367,10 @@ fun ScreenControlScreen(
                 Modifier.align(Alignment.TopStart)
                     .offset { dotOffset }
                     .padding(10.dp)
-                    .size(30.dp)
+                    .size(32.dp)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.40f))
+                    .background(Color.Black.copy(alpha = 0.32f))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.12f), CircleShape)
                     .pointerInput(Unit) { detectTapGestures { showMenu = true } }
                     .pointerInput(Unit) {
                         detectDragGestures { change, drag ->
@@ -381,7 +383,7 @@ fun ScreenControlScreen(
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Box(Modifier.size(10.dp).background(dotColor, CircleShape))
+                Box(Modifier.size(11.dp).background(dotColor, CircleShape))
             }
         }
 
@@ -403,10 +405,11 @@ fun ScreenControlScreen(
             modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(start = 10.dp, top = 6.dp),
         ) {
             Column(
-                Modifier.width(248.dp)
+                Modifier.width(256.dp)
                     .heightIn(max = 560.dp)
                     .verticalScroll(rememberScrollState())
-                    .background(Color.Black.copy(alpha = 0.90f), RoundedCornerShape(28.dp))
+                    .background(Color.Black.copy(alpha = 0.66f), RoundedCornerShape(26.dp))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(26.dp))
                     .padding(10.dp),
             ) {
                 Row(
@@ -474,8 +477,8 @@ fun ScreenControlScreen(
                 )
                 Row(
                     Modifier.fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(Color(0xFFFF453A).copy(alpha = 0.14f))
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFFFF453A).copy(alpha = 0.12f))
                         .clickable { showMenu = false; onBack() }
                         .padding(vertical = 12.dp),
                     horizontalArrangement = Arrangement.Center,
@@ -502,8 +505,8 @@ private class RemoteTile(val label: String, val icon: ImageVector, val onClick: 
 private fun RemoteTileCell(tile: RemoteTile, modifier: Modifier = Modifier) {
     Column(
         modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color.White.copy(alpha = 0.08f))
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.White.copy(alpha = 0.06f))
             .clickable { tile.onClick() }
             .padding(vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
