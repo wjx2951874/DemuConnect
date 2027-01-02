@@ -110,6 +110,8 @@ class MessageCenter(
     private val recentClipboard = mutableMapOf<String, Long>()
     private val publishLock = Any()
     private val syncRequested = AtomicLong(0)
+    /** 上次设备目录注册时间：同步循环每轮都重注册是无效请求，节流到 60 秒一次。 */
+    private var lastDirectoryRefresh = 0L
     /** 有新消息要发/要收时立刻叫醒同步循环，不用等下一轮 15 秒。 */
     private val syncSignal = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
     var onClipboard: ((text: String, eventId: String) -> Unit)? = null
@@ -473,7 +475,7 @@ class MessageCenter(
             var previousRequest = -1L
             while (true) {
                 try {
-                    refreshDirectory(accountId)
+                    maybeRefreshDirectory(accountId)
                     flushHolding(accountId)
                     flushOutbox(accountId)
                     pull(accountId)
@@ -509,6 +511,19 @@ class MessageCenter(
                 }
                 delay(3_000)
             }
+        }
+    }
+
+    /**
+     * 同步循环里的常规注册走节流：目录为空、刚换设备或距上次满 60 秒才真正请求，
+     * 避免每 4~15 秒就打一次 /api/sync/register。密钥轮换、吊销设备这类事件触发的刷新
+     * 仍直接调 [refreshDirectory]，不受节流限制。
+     */
+    private suspend fun maybeRefreshDirectory(accountId: String) {
+        val now = System.currentTimeMillis()
+        if (directory.isEmpty() || now - lastDirectoryRefresh >= 60_000L) {
+            refreshDirectory(accountId)
+            lastDirectoryRefresh = now
         }
     }
 
