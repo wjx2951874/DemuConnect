@@ -601,11 +601,13 @@ private fun CodeCard(code: String, onCopy: (String) -> Unit) {
 /** 类型小标签：短信 / 通知 / 剪贴板 / 图片统一一个样式，纯文字消息不带标签。 */
 @Composable
 private fun KindTag(item: FlowMessage) {
-    val (icon, label) = when (item.kind) {
-        FlowKind.SMS -> Icons.Filled.Sms to "短信"
-        FlowKind.APP_NOTIFICATION -> Icons.Filled.Notifications to "通知"
-        FlowKind.CLIPBOARD -> Icons.Filled.ContentPaste to "剪贴板"
-        FlowKind.IMAGE -> Icons.Filled.Image to "图片"
+    val icon: ImageVector
+    val label: String
+    when (item.kind) {
+        FlowKind.SMS -> { icon = Icons.Filled.Sms; label = "短信" }
+        FlowKind.APP_NOTIFICATION -> { icon = Icons.Filled.Notifications; label = "通知" }
+        FlowKind.CLIPBOARD -> { icon = Icons.Filled.ContentPaste; label = "剪贴板" }
+        FlowKind.IMAGE -> { icon = Icons.Filled.Image; label = "图片" }
         FlowKind.USER_TEXT -> return
     }
     Row(
