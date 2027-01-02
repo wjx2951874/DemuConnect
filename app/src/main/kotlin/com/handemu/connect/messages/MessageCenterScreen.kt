@@ -618,7 +618,7 @@ private fun KindTag(item: FlowMessage) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, Modifier.size(10.dp), tint = MiuixTheme.colorScheme.primary)
-        Spacer(Modifier.width = 3.dp)
+        Spacer(Modifier.width(3.dp))
         Text(label, fontSize = 9.sp, color = MiuixTheme.colorScheme.primary)
     }
 }
@@ -670,13 +670,13 @@ private fun MessageRow(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 KindTag(item)
-                Spacer(Modifier.width = 6.dp)
+                Spacer(Modifier.width(6.dp))
                 Text(
                     appLabel(item), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.88f),
                 )
-                Spacer(Modifier.width = 6.dp)
+                Spacer(Modifier.width(6.dp))
                 Text(
                     metaText(item), fontSize = 10.sp, maxLines = 1,
                     color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.3f),
